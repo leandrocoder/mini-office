@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+    />
+    <title>Mini Office</title>
+    <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header id="topbar">
+      <div class="tb-left">
+        <button id="nav-back" class="tb-button" type="button" data-i18n-title="nav.back" disabled>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg>
+        </button>
+        <button id="nav-forward" class="tb-button" type="button" data-i18n-title="nav.forward" disabled>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>
+        </button>
+      </div>
+      <div class="tb-search">
+        <svg class="tb-search-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></svg>
+        <input
+          id="search"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          data-i18n-placeholder="search.placeholder"
+          data-i18n-aria-label="search.placeholder"
+        />
+        <kbd class="tb-kbd">⌘K</kbd>
+        <div id="search-panel" class="hidden" role="listbox"></div>
+      </div>
+      <div></div>
+    </header>
+
+    <div id="app">
+      <aside id="sidebar">
+        <div class="sidebar-header">
+          <img class="app-logo" src="assets/logo.png" alt="Mini Office" draggable="false" />
+          <div class="header-buttons">
+            <button id="open-settings" data-i18n-title="sidebar.settings" data-i18n-aria-label="settings.title">⚙︎</button>
+            <button id="new-agent" data-i18n-title="sidebar.newAgent">+</button>
+          </div>
+        </div>
+        <div id="agent-list"></div>
+        <button id="me-row" type="button" data-i18n-title="me.edit">
+          <img id="me-avatar" alt="" draggable="false" />
+          <span id="me-name"></span>
+        </button>
+        <section id="usage" data-i18n-aria-label="usage.title">
+          <h3 data-i18n="usage.title"></h3>
+          <div id="usage-accounts"></div>
+        </section>
+        <div class="sidebar-hint" data-i18n="sidebar.hint"></div>
+      </aside>
+
+      <main id="main">
+        <div id="terminals"></div>
+        <div id="away" class="hidden">
+          <canvas id="away-avatar"></canvas>
+          <p id="away-title"></p>
+          <p id="away-sub">
+            <span class="role-row"><span id="away-level" class="level"></span><span id="away-role" class="profession"></span></span>
+            <span id="away-office"></span>
+          </p>
+          <a id="away-task" class="task-tag hidden"></a>
+          <p id="away-missing" role="alert" hidden></p>
+          <button id="away-relink" type="button" data-i18n="away.relink" hidden></button>
+          <button id="away-start" type="button" data-i18n="away.start"></button>
+          <button id="away-resume" type="button" class="link-button" hidden></button>
+          <div id="away-tasks" class="hidden">
+            <h3 data-i18n="away.recentTasks"></h3>
+            <ul></ul>
+          </div>
+        </div>
+        <div id="board" class="hidden">
+          <div class="board-head">
+            <h2 id="board-title"></h2>
+            <span id="board-path"></span>
+            <span class="spacer"></span>
+            <button id="board-close" type="button" data-i18n-title="board.close" data-i18n-aria-label="board.close">×</button>
+          </div>
+          <div id="board-filter" role="group" data-i18n-aria-label="board.filter"></div>
+          <div id="board-columns"></div>
+        </div>
+        <div id="notes" class="hidden">
+          <div class="notes-head">
+            <button id="notes-to-project" type="button" hidden></button>
+            <img id="notes-avatar" alt="" draggable="false" hidden />
+            <div class="notes-heading">
+              <h2 id="notes-title"></h2>
+              <span id="notes-sub"></span>
+            </div>
+            <span class="spacer"></span>
+            <span class="notes-autosave" data-i18n="notes.autosave"></span>
+            <button id="notes-close" type="button" data-i18n-title="notes.close" data-i18n-aria-label="notes.close">×</button>
+          </div>
+          <section id="notes-agents" hidden>
+            <h3 data-i18n="notes.agentsHeading"></h3>
+            <div id="notes-agent-list"></div>
+            <p id="notes-no-agents" class="hint" data-i18n="notes.noAgents"></p>
+          </section>
+          <textarea id="notes-text" spellcheck="false" data-i18n-placeholder="notes.placeholder"></textarea>
+        </div>
+        <div id="empty">
+          <p data-i18n="empty.none"></p>
+          <button id="empty-new" data-i18n="empty.create"></button>
+        </div>
+      </main>
+    </div>
+
+    <div id="modal" class="modal hidden">
+      <form id="agent-form" class="dialog" autocomplete="off">
+        <h2 id="form-title"></h2>
+
+        <div class="form-columns">
+          <section class="look">
+            <div class="look-head">
+              <div class="preview-box"><canvas id="f-preview"></canvas></div>
+              <button type="button" id="f-random" data-i18n="form.random"></button>
+            </div>
+            <div id="f-parts" class="parts"></div>
+          </section>
+
+          <section class="details">
+            <label for="f-name" data-i18n="form.name"></label>
+            <div class="name-field">
+              <input id="f-name" type="text" data-i18n-placeholder="form.namePlaceholder" maxlength="40" required />
+              <button type="button" id="f-random-name" class="agent-only" data-i18n="form.randomName"></button>
+            </div>
+
+            <p class="hint me-only" data-i18n="me.hint"></p>
+
+            <label for="f-profession" class="agent-only" data-i18n="form.profession"></label>
+            <input id="f-profession" class="agent-only" type="text" data-i18n-placeholder="form.professionPlaceholder" maxlength="60" />
+
+            <div class="level-row agent-only">
+              <div class="level-field">
+                <label for="f-model" data-i18n="form.model"></label>
+                <select id="f-model">
+                  <option value="" data-i18n="form.claudeDefault"></option>
+                  <option value="haiku">Haiku</option>
+                  <option value="sonnet">Sonnet</option>
+                  <option value="opus">Opus</option>
+                  <option value="fable">Fable</option>
+                </select>
+              </div>
+              <div class="level-field">
+                <label for="f-effort" data-i18n="form.effort"></label>
+                <select id="f-effort">
+                  <option value="" data-i18n="form.claudeDefault"></option>
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                  <option value="xhigh">Extra high</option>
+                  <option value="max">Max</option>
+                </select>
+              </div>
+              <span id="f-level" class="level"></span>
+            </div>
+
+            <label class="agent-only" data-i18n="form.folder"></label>
+            <div class="folder-row agent-only">
+              <span id="f-cwd" class="folder-path"></span>
+              <button type="button" id="f-pick" data-i18n="form.pick"></button>
+            </div>
+
+            <label for="f-instructions" class="agent-only" data-i18n="form.instructions"></label>
+            <textarea
+              id="f-instructions"
+              class="agent-only"
+              data-i18n-placeholder="form.instructionsPlaceholder"
+            ></textarea>
+            <p class="hint agent-only" id="f-hint"></p>
+          </section>
+        </div>
+
+        <div class="form-actions">
+          <button type="button" id="f-delete" class="danger agent-only" data-i18n="form.fire"></button>
+          <span class="spacer"></span>
+          <button type="button" id="f-cancel" data-i18n="form.cancel"></button>
+          <button type="submit" id="f-save" class="primary"></button>
+        </div>
+      </form>
+    </div>
+
+    <div id="agent-menu" class="menu hidden" role="menu">
+      <button type="button" role="menuitem" data-action="edit" data-i18n="menu.edit"></button>
+      <button type="button" role="menuitem" data-action="task" data-i18n="menu.task"></button>
+      <button type="button" role="menuitem" data-action="notes" data-i18n="menu.notes"></button>
+      <button type="button" role="menuitem" data-action="stop" data-i18n="menu.stop"></button>
+      <div class="menu-sep"></div>
+      <button type="button" role="menuitem" data-action="delete" class="danger" data-i18n="menu.fire"></button>
+    </div>
+
+    <div id="task-modal" class="modal hidden">
+      <form id="task-form" class="dialog" autocomplete="off">
+        <h2 id="t-title" data-i18n="task.title"></h2>
+
+        <label for="t-text" data-i18n="task.text"></label>
+        <input id="t-text" type="text" maxlength="60" data-i18n-placeholder="task.textPlaceholder" />
+
+        <label for="t-url" data-i18n="task.url"></label>
+        <input id="t-url" type="text" data-i18n-placeholder="task.urlPlaceholder" />
+
+        <div class="form-actions">
+          <button type="button" id="t-clear" class="danger" data-i18n="task.clear"></button>
+          <span class="spacer"></span>
+          <button type="button" id="t-cancel" data-i18n="form.cancel"></button>
+          <button type="submit" class="primary" data-i18n="form.save"></button>
+        </div>
+      </form>
+    </div>
+
+
+    <div id="office-modal" class="modal hidden">
+      <form id="office-form" class="dialog" autocomplete="off">
+        <h2 data-i18n="officeForm.title"></h2>
+
+        <label for="o-name" data-i18n="officeForm.name"></label>
+        <input id="o-name" type="text" maxlength="40" required />
+
+        <label for="o-description" data-i18n="officeForm.description"></label>
+        <textarea
+          id="o-description"
+          rows="5"
+          data-i18n-placeholder="officeForm.descriptionPlaceholder"
+        ></textarea>
+
+        <label data-i18n="officeForm.folder"></label>
+        <span id="o-cwd" class="folder-path"></span>
+
+        <div class="form-actions">
+          <span class="spacer"></span>
+          <button type="button" id="o-cancel" data-i18n="form.cancel"></button>
+          <button type="submit" class="primary" data-i18n="form.save"></button>
+        </div>
+      </form>
+    </div>
+
+    <div id="settings-modal" class="modal hidden">
+      <form id="settings-form" class="dialog" autocomplete="off">
+        <h2 data-i18n="settings.title"></h2>
+
+        <nav class="settings-tabs" role="tablist">
+          <button type="button" role="tab" data-tab="general" class="on" data-i18n="settings.tab.general"></button>
+          <button type="button" role="tab" data-tab="agents" data-i18n="settings.tab.agents"></button>
+          <button type="button" role="tab" data-tab="terminal" data-i18n="settings.tab.terminal"></button>
+          <button type="button" role="tab" data-tab="alerts" data-i18n="settings.tab.alerts"></button>
+          <button type="button" role="tab" data-tab="about" data-i18n="settings.tab.about"></button>
+        </nav>
+
+        <section class="settings-pane" data-pane="general">
+          <label for="s-language" data-i18n="settings.language"></label>
+          <select id="s-language"></select>
+          <p class="hint" data-i18n="settings.languageHint"></p>
+        </section>
+
+        <section class="settings-pane hidden" data-pane="agents">
+          <label for="s-command" data-i18n="settings.command"></label>
+          <textarea id="s-command" rows="3" spellcheck="false" class="mono" required></textarea>
+          <p class="hint" data-i18n-html="settings.commandHint"></p>
+
+          <label for="s-visibility" data-i18n="settings.visibility"></label>
+          <select id="s-visibility">
+            <option value="all" data-i18n="settings.visibilityAll"></option>
+            <option value="office" data-i18n="settings.visibilityOffice"></option>
+          </select>
+          <p class="hint" data-i18n="settings.visibilityHint"></p>
+
+          <label data-i18n="settings.defaultCwd"></label>
+          <div class="folder-row">
+            <span id="s-cwd" class="folder-path"></span>
+            <button type="button" id="s-pick" data-i18n="form.pick"></button>
+          </div>
+
+          <div class="level-row">
+            <div class="level-field">
+              <label for="s-model" data-i18n="settings.defaultModel"></label>
+              <select id="s-model">
+                <option value="" data-i18n="form.claudeDefault"></option>
+                <option value="haiku">Haiku</option>
+                <option value="sonnet">Sonnet</option>
+                <option value="opus">Opus</option>
+                <option value="fable">Fable</option>
+              </select>
+            </div>
+            <div class="level-field">
+              <label for="s-effort" data-i18n="settings.defaultEffort"></label>
+              <select id="s-effort">
+                <option value="" data-i18n="form.claudeDefault"></option>
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="xhigh">Extra high</option>
+                <option value="max">Max</option>
+              </select>
+            </div>
+          </div>
+          <p class="hint" data-i18n="settings.defaultsHint"></p>
+        </section>
+
+        <section class="settings-pane hidden" data-pane="terminal">
+          <label for="s-font" data-i18n="settings.font"></label>
+          <input id="s-font" type="text" spellcheck="false" class="mono" required />
+
+          <div class="level-row">
+            <div class="level-field">
+              <label for="s-size" data-i18n="settings.fontSize"></label>
+              <input id="s-size" type="number" min="9" max="28" step="1" required />
+            </div>
+            <div class="level-field">
+              <label for="s-scrollback" data-i18n="settings.scrollback"></label>
+              <input id="s-scrollback" type="number" min="1000" max="100000" step="1000" required />
+            </div>
+          </div>
+
+          <label class="check"><input id="s-blink" type="checkbox" /> <span data-i18n="settings.cursorBlink"></span></label>
+          <p class="hint" data-i18n="settings.terminalHint"></p>
+        </section>
+
+        <section class="settings-pane hidden" data-pane="alerts">
+          <p class="hint settings-intro" data-i18n="settings.alertsIntro"></p>
+          <label class="check"><input id="s-badge" type="checkbox" /> <span data-i18n="settings.dockBadge"></span></label>
+          <label class="check"><input id="s-bounce" type="checkbox" /> <span data-i18n="settings.dockBounce"></span></label>
+          <label class="check"><input id="s-notify" type="checkbox" /> <span data-i18n="settings.notifications"></span></label>
+          <p class="hint" data-i18n="settings.alertsHint"></p>
+        </section>
+
+        <section class="settings-pane hidden" data-pane="about">
+          <dl class="about-info">
+            <dt data-i18n="settings.aboutCreatedBy"></dt>
+            <dd id="about-author"></dd>
+            <dt data-i18n="settings.aboutVersion"></dt>
+            <dd id="about-version"></dd>
+          </dl>
+        </section>
+
+        <div class="form-actions">
+          <button type="button" id="s-reset" class="danger" data-i18n="settings.reset"></button>
+          <button type="button" id="s-reveal" class="link">settings.json</button>
+          <span class="spacer"></span>
+          <button type="button" id="s-cancel" data-i18n="form.cancel"></button>
+          <button type="submit" class="primary" data-i18n="form.save"></button>
+        </div>
+      </form>
+    </div>
+
+    <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
+    <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+    <script src="../../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
+    <script src="vendor/habblaud-avatar.js"></script>
+    <script src="renderer.js"></script>
+  </body>
+</html>

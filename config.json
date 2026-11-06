@@ -1,0 +1,4 @@
+{
+  "agentCommand": "if whence _is_personal_project >/dev/null && _is_personal_project; then claude-personal {args}; else claude {args}; fi",
+  "defaultCwd": "~/jobs/leandro"
+}

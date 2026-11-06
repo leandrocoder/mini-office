@@ -1,0 +1,306 @@
+# Mini Office
+
+Terminal em Electron com uma lista lateral de agentes Claude. Cada agente tem
+nome, profissão, pasta de trabalho e instruções de personalidade/atribuições, e é um shell
+de verdade (zsh de login, via node-pty) que já inicia o Claude Code.
+
+Os agentes ficam agrupados por pasta: cada pasta é um **escritório**, com nome e
+descrição editáveis (✎ no cabeçalho; o + do cabeçalho cria um agente já naquela
+pasta). Clicar no cabeçalho recolhe/expande o escritório. Escritórios e agentes
+são reordenados arrastando (agentes só dentro do próprio escritório). A ordem e
+o estado recolhido ficam salvos.
+
+Agentes e escritórios ficam salvos em `~/Library/Application Support/mini-office/agents.json`
+e voltam quando o app reabre. As instruções vão para o Claude via
+`--append-system-prompt`, junto com o nome e a profissão.
+
+**Iniciar trabalho** sempre começa uma conversa nova. Embaixo dele, o link
+**Continuar a última sessão de onde parou** retoma a conversa anterior
+(`--resume`); ele só aparece se essa conversa ainda existe. O app guarda o ID da
+sessão em que o agente está a cada evento de hook (`session_id`). Assim, quando
+o agente inicia, retoma, compacta ou faz `/clear` (que cria uma sessão nova), o
+"continuar" aponta para a sessão certa. O reinício depois de editar o agente
+também continua a conversa.
+
+Modelo e effort são escolhidos por agente (`--model` / `--effort`; "Padrão do
+Claude" não passa nada). A combinação vira um selo de senioridade na lista e na
+tela de ausência. A pontuação é a do modelo (haiku 0, sonnet 2, opus 3, fable 4)
+mais a do effort (low 0 até max 4), e o padrão conta como opus/high. Os selos ficam assim: 7 ou
+mais é **Principal**, 6 é **Staff**, 5 é **Senior**, 3 ou 4 é **Mid-level** e abaixo disso é **Junior**.
+
+Cada agente também tem um visual em pixel art (pele, cabelo, barba, olhos,
+roupa, sapatos e acessório), editado no formulário e mostrado na lista lateral.
+A arte vem do [Habblaud](https://github.com/marmottajr/habblaud) (MIT), copiada
+em `vendor/habblaud/` e compilada pelo `npm run build:avatar` (roda sozinho
+antes do `npm start`).
+
+## Atividade e últimas tarefas
+
+Cada sessão recebe hooks do Claude Code via `--settings` (SessionStart,
+UserPromptSubmit, PreToolUse, Notification, Stop, SubagentStop). Eles mandam o evento por
+`curl` para um servidor HTTP local do app (`127.0.0.1`, porta aleatória, com
+token). `src/activity.js` traduz o evento numa frase com emoji, mostrada embaixo
+da profissão (ex.: `🧪 Rodando testes`, `🎨 Desenhando styles.css`). Os pedidos
+enviados ao agente viram as "últimas tarefas" da tela de fora do expediente;
+para conversas anteriores a esse recurso, elas vêm do histórico `.jsonl` da
+sessão.
+
+Se um dia você configurar hooks próprios no `settings.json`, confira se eles
+continuam rodando nas sessões do Mini Office: a documentação não garante que o
+`hooks` do `--settings` soma com o do arquivo em vez de substituí-lo.
+
+## Tarefas em background
+
+Quando o agente deixa algo rodando em background (comando com
+`run_in_background`, subagente assíncrono ou `Monitor`), aparece um anel verde
+girando ao lado do nome, com a quantidade se for mais de uma. Passar o mouse
+mostra quais são.
+
+Nenhum hook avisa quando essas tarefas terminam, então `src/background.js` lê o
+histórico `.jsonl` da sessão (a cada 2 segundos e a cada evento de hook, só o
+que entrou desde a última leitura). A tarefa abre quando o resultado da
+ferramenta traz o id dela e fecha quando chega o `<task-notification>` com
+status final, ou quando o Claude chama `TaskStop`/`KillShell` para ela. Ao
+iniciar ou encerrar o agente a lista zera, porque as tarefas morrem com a
+sessão.
+
+Uma tarefa parada pela interface do Claude Code (sem passar pelo `TaskStop`) não
+deixa registro no histórico, então há mais duas checagens:
+
+- **Comandos e `Monitor`**: a saída deles vai para `tasks/<id>.output`, e o
+  processo da tarefa mantém esse arquivo aberto enquanto roda. A cada 5
+  segundos o app pergunta ao `lsof` quem está com esses arquivos abertos; se
+  ninguém estiver, a tarefa acabou. Nos primeiros 5 segundos de cada tarefa
+  essa checagem não roda.
+- **Subagentes**: rodam dentro do processo do Claude, então não têm arquivo
+  para checar. Para eles vale o hook `SubagentStop`. Se o Claude Code não
+  disparar esse hook quando o subagente é parado pela interface, o anel dele
+  fica até a sessão acabar.
+
+## Consumo das contas
+
+O rodapé da lista lateral mostra quanto de cada assinatura já foi usado nos limites de
+5 horas e 7 dias, e quanto falta para cada um reiniciar. A barra fica laranja a partir
+de 75% e vermelha a partir de 90%. Passar o mouse na barra mostra a data do reinício e a da
+última atualização; passar no nome mostra o e-mail e o plano.
+
+Ao abrir o app, e depois a cada 15 minutos, `src/usage-probe.js` procura as instalações
+(`~/.claude`, `~/.claude-*`, `~/.codex`, `~/.codex-*`, `$CLAUDE_CONFIG_DIR`, `$CODEX_HOME`) e
+pergunta o consumo para as próprias CLIs, sem precisar de nenhum agente:
+
+- **Claude**: `claude auth status` e `claude -p /usage`. É um comando local, sem turno de
+  modelo e sem custo. O app lê o texto dessa saída, então uma mudança de formato na CLI
+  aparece como "Não foi possível ler o consumo".
+- **Codex**: `account/rateLimits/read` do `codex app-server`.
+
+O app não lê credenciais nem chama a API. Com os agentes rodando, o Claude também atualiza
+pelo `rate_limits` que entrega ao comando de status line: cada sessão recebe um `statusLine`
+via `--settings`, que manda esses dados para o servidor local do app e não imprime nada. Se
+você já tem uma status line própria no `settings.json` (de qualquer perfil ou do projeto), o
+app não mexe nela e o agente não manda esses dados.
+
+O ✎ ao lado do nome (aparece ao passar o mouse) define uma label para a conta. Labels e
+últimos valores ficam em `~/Library/Application Support/mini-office/usage.json`.
+
+## Avisos
+
+Quando um agente para e espera você (pede aprovação, faz uma pergunta ou
+termina o que estava fazendo), o app avisa:
+
+- **Número no ícone do Dock**: quantos agentes estão esperando você.
+- **Balão de fala 💬 pulsando** no canto do avatar do agente na lista: ele tem algo para te falar.
+- **Ícone no card do agente**, do lado direito: 💬 balão laranja quando tem
+  resposta nova, ✋ quando pede aprovação e 🙋 quando faz uma pergunta. Some no
+  hover para dar lugar ao `⋯`.
+- **Ícone pulando no Dock**, só com a janela em segundo plano: pula até você
+  voltar ao app quando é pedido de aprovação ou pergunta, e uma vez só quando o
+  agente terminou.
+- **Notificação do sistema**, também só com a janela em segundo plano. Clicar
+  nela abre o agente.
+
+O aviso some quando você abre o agente com a janela em foco ou quando ele volta a
+trabalhar. Se você já está olhando para o agente, ele não avisa.
+
+O Electron instalado pelo npm só tem assinatura ad hoc, e o macOS recusa
+notificações de apps assim (`UNErrorDomain error 1`). Quando isso acontece, o
+app manda a notificação pelo `osascript`: ela aparece normalmente, mas em nome
+do Editor de Scripts, e clicar nela não abre o agente. Se não aparecer nada,
+libere o Editor de Scripts em Ajustes do Sistema → Notificações.
+
+## Tarefa atual
+
+Em `⋯` → **Tarefa atual…** você põe uma tag no agente com um texto e, se quiser, um
+link (ex.: o card no Linear ou o PR). A tag aparece no card da lista e na tela de
+ausência, e clicar nela abre o link no navegador. Se você colar só o link no campo
+da tarefa, o texto é sugerido a partir dele. A tag fica salva junto com o agente e
+não reinicia a sessão.
+
+## Eu
+
+Você também tem um avatar, na linha logo acima do consumo da conta, na lista lateral. Clicar nela
+abre o editor de nome e aparência. Na primeira vez o nome é **Eu** e a aparência é sorteada. Os
+dados ficam no `agents.json` e valem para todos os escritórios.
+
+## Quadro de tarefas
+
+Cada escritório tem um quadro próprio, aberto pelo ícone de colunas no cabeçalho dele
+(aparece ao passar o mouse). As colunas são **A fazer**, uma para cada agente da pasta e
+**Concluído**. Digite na caixa de **A fazer** e aperte `Enter` para criar uma tarefa,
+arraste para mudar de coluna ou de posição, dê dois cliques para editar. `Esc` ou clicar
+num agente fecha o quadro.
+
+Os chips acima das colunas filtram o quadro: clique em você ou em um ou mais agentes para ver
+só as colunas deles, e em **Todos** para voltar. **A fazer** e
+**Concluído** continuam sempre visíveis e completos, porque um card nessas colunas não guarda
+de qual agente veio. O filtro vale para cada escritório enquanto o app está aberto.
+
+Ao lado de **A fazer** fica a coluna **Base de carbono**, a do humano, com seu nome e seu avatar.
+Como você não pertence a uma pasta, ela aparece no quadro de todos os escritórios. Arraste um card
+para ela para atribuir a tarefa a você. Ela não tem **Iniciar tarefa**: quando terminar, mova o
+card para **Concluído**.
+
+Arrastar para a coluna de um agente só registra quem vai fazer. Para ele começar, clique
+em **Iniciar tarefa** no card: o título chega ao agente como um pedido seu. Se ele estiver
+fora do escritório, o app inicia uma sessão nova antes. A entrega é recusada, com um aviso,
+se ele estiver parado numa aprovação ou pergunta sua. Mudar o card de coluna libera o botão
+de novo, e mover para **Concluído** continua manual.
+
+Se o agente for demitido, as tarefas dele voltam para **A fazer**. Um escritório sem agentes
+continua na lista enquanto tiver tarefa pendente (qualquer card fora de **Concluído**) ou notas
+do projeto. No lugar dos agentes aparece **Tarefas pendentes**, **Notas** ou **Tarefas pendentes e
+notas**: com tarefas, clicar abre o quadro; só com notas, abre as notas. Quando não sobra nada, ele
+sai da lista ao fechar o quadro ou as notas. Os cards concluídos continuam salvos e voltam a
+aparecer se um agente entrar nessa pasta. O quadro fica salvo no
+`agents.json`, e acompanha a pasta se ela for renomeada.
+
+## Notas
+
+Texto livre, com um espaço para cada projeto e um para cada agente. Salva sozinho enquanto
+você digita.
+
+- **Notas do projeto:** ícone de folha no cabeçalho do escritório. Em cima do texto fica a
+  lista, com a carinha, dos agentes que têm notas próprias. Clicar em um abre as notas dele.
+- **Notas do agente:** `⋯` → **Notas…** no card do agente. O botão **← Notas do projeto**
+  volta para as notas da pasta dele.
+
+As notas ficam no `agents.json`: as do projeto acompanham a pasta se ela for renomeada, e as
+do agente são apagadas se ele for demitido, com um aviso na confirmação. Os agentes não leem
+as notas.
+
+## Barra de cima
+
+A barra de cima segura a janela para arrastar. À esquerda ficam **voltar** e
+**avançar** (`⌘[` e `⌘]`), que andam pelos agentes na ordem em que você abriu.
+
+No meio fica a busca de agentes (`⌘K` ou `Ctrl+K`), por nome, profissão, escritório e
+tarefa atual. Digite o nome e aperte `Enter` para abrir o agente; `↑`/`↓` escolhe outro
+resultado e `Esc` fecha.
+
+## Equipe: agentes passando tarefas
+
+Cada agente recebe duas ferramentas do Mini Office (MCP, sem pedir aprovação):
+- `list_agents`: lista os colegas, inclusive os que estão fora do escritório;
+- `send_task`: passa uma tarefa para um colega. Se ele estiver fora, o app inicia
+  uma conversa nova e envia. A tarefa começa direto, e quem enviou não recebe resposta.
+
+Em **Ajustes → Agentes** você escolhe se cada agente enxerga todos os agentes ou só
+os da mesma pasta. Agentes que já estavam rodando quando essas ferramentas entraram
+precisam reiniciar para recebê-las.
+
+Para não virar uma corrente, um agente cujo último pedido veio de outro agente não
+pode passar a tarefa adiante. A entrega também é recusada, e quem enviou fica sabendo,
+quando o colega está parado numa aprovação ou pergunta sua, porque o Enter da
+tarefa responderia a ela.
+
+## Rodar
+
+```sh
+npm install
+npm start
+```
+
+Para gerar o `.app` e instalar em `/Applications` (fecha o app aberto e troca pelo novo):
+
+```sh
+npm run install:app
+```
+
+O `npm run package` só gera o app em `dist/`. O `node-pty` fica fora do `app.asar` porque o `spawn-helper` precisa ser um arquivo de verdade.
+
+## Uso
+
+- `+` ou `⌘T`: novo agente (nome, profissão, pasta e instruções)
+- `⋯` no agente: Editar, Finalizar expediente (encerra a sessão do Claude e
+  mantém o agente na lista) e Demitir (tira o agente da lista)
+- Duplo clique: inicia uma sessão nova se o agente estiver fora do escritório; se já estiver
+  trabalhando, edita o agente
+- `⌘E`: editar o agente
+- `⌘1`–`⌘9`: alternar entre agentes
+- `⌘,`: ajustes
+- `⌘K` ou `Ctrl+K`: buscar um agente; `⌘[` / `⌘]`: voltar e avançar entre agentes
+- Agente fora do expediente mostra "não está no escritório", o botão
+  **Iniciar trabalho** (conversa nova) e o link **Continuar a última sessão**;
+  o Claude só sobe quando você clica em um deles
+- Arrastar arquivos para o terminal: cola o caminho escapado
+- `Shift+Enter`: nova linha no prompt do Claude Code
+
+## Idiomas
+
+O app vem em inglês e pode ser trocado para português ou espanhol em
+**Ajustes → Geral → Idioma**. A troca vale na hora, sem reiniciar as sessões.
+
+Cada idioma é um arquivo em `src/locales/<código>.json`, com chaves simples
+(`"menu.fire": "Fire"`). `{nome}` no texto é trocado pelo valor na hora de
+mostrar (`"away.title": "{name} is not in the office"`). O `en.json` é o
+padrão: chave que faltar em outro idioma aparece em inglês.
+
+Para incluir um idioma novo, copie o `en.json` para `<código>.json` (ex.:
+`fr.json`), troque o `_meta` (`name` aparece no seletor, `locale` formata datas
+e horas) e traduza os valores. Ele aparece sozinho na lista de idiomas.
+
+Todo texto novo precisa entrar em **todos** os arquivos de idioma. No HTML, use
+`data-i18n` (texto), `data-i18n-title`, `data-i18n-placeholder`,
+`data-i18n-aria-label` ou `data-i18n-html`; no código, `t('chave', { ... })`.
+O `npm run check:i18n` confere se todos os idiomas têm as mesmas chaves e se
+toda chave usada no código existe. Ele roda sozinho antes do `npm run package`
+e barra o build se faltar alguma.
+
+O texto que o app manda para o Claude junto com as instruções do agente
+(`persona.*`) também segue o idioma escolhido.
+
+## Ajustes
+
+O ⚙︎ no topo da lista (ou `⌘,`) abre os ajustes do app:
+
+- **Agentes**: o comando que cada agente executa, a pasta sugerida para novos
+  agentes e o modelo/effort que já vêm escolhidos no formulário de novo agente.
+- **Terminal**: fonte, tamanho, linhas de histórico e cursor piscando. Muda na
+  hora em todos os terminais abertos.
+- **Avisos**: liga ou desliga o número no Dock, o ícone pulando e a notificação
+  do sistema. O balão 💬 no avatar e o ícone no card aparecem sempre.
+
+Os ajustes ficam em `~/Library/Application Support/mini-office/settings.json`.
+**Restaurar padrões** volta para os valores do `config.json`.
+
+### `config.json`
+
+Valores iniciais dos ajustes (vale o que não foi mudado na tela de ajustes):
+
+- `agentCommand`: comando que cada agente executa ao abrir. `{args}` é trocado
+  pelos argumentos do agente (nome, instruções, sessão). Roda dentro de um zsh
+  interativo, então aliases e funções do `.zshrc` funcionam.
+- `defaultCwd`: pasta sugerida no seletor.
+
+## Estrutura
+
+- `src/main.js`: janela, PTYs e IPC (processo principal)
+- `src/i18n.js` e `src/locales/*.json`: idiomas do app
+- `scripts/check-i18n.js`: confere se todos os idiomas têm as mesmas chaves
+- `src/mcp.js`: servidor MCP mínimo das ferramentas da equipe
+- `src/background.js`: tarefas em background de cada agente (lidas do histórico da sessão)
+- `src/preload.js`: ponte segura entre a interface e o processo principal
+- `src/renderer/`: interface (lista lateral + xterm.js)
+- `build/icon.png` e `build/icon.icns`: ícone do app (o `.png` vai para o Dock no `npm start`; o `.icns` é o ícone do app empacotado)
+- `src/renderer/assets/logo.png`: logo do topo do menu lateral
+- `scripts/postinstall.js`: baixa o Electron e corrige a permissão do
+  `spawn-helper` do node-pty (o npm 11 bloqueia scripts de instalação)

@@ -1,0 +1,2401 @@
+/* global Terminal, FitAddon, WebLinksAddon, HabblaudAvatar */
+
+const Avatar = HabblaudAvatar;
+
+// id -> { def, running, term?, fit?, el?, item }
+const agents = new Map();
+let offices = {}; // cwd -> { name, description, collapsed }
+let projectNotes = {}; // cwd -> notas do projeto
+let officeOrder = []; // ordem dos escritórios (cwds)
+let pendingOffices = new Set(); // pastas com tarefa ainda não concluída
+let missingFolders = new Set(); // cwds que não existem mais: os agentes deles não iniciam
+let activeId = null;
+let defaultCwd = null;
+let settings = null; // ajustes do app (window.api.getSettings)
+let lastCwd = null;
+
+const listEl = document.getElementById('agent-list');
+const termsEl = document.getElementById('terminals');
+const emptyEl = document.getElementById('empty');
+
+const THEME = {
+  background: '#1a1b1e',
+  foreground: '#d8dae0',
+  cursor: '#d8dae0',
+  selectionBackground: '#3b4252',
+  black: '#1a1b1e',
+  red: '#e06c75',
+  green: '#98c379',
+  yellow: '#e5c07b',
+  blue: '#61afef',
+  magenta: '#c678dd',
+  cyan: '#56b6c2',
+  white: '#d8dae0',
+  brightBlack: '#5c6370',
+  brightRed: '#ef8891',
+  brightGreen: '#b5e08f',
+  brightYellow: '#f0d197',
+  brightBlue: '#84c2f5',
+  brightMagenta: '#d79ee8',
+  brightCyan: '#7fd0da',
+  brightWhite: '#ffffff',
+};
+
+const LAST_ACTIVE_KEY = 'mini-office:lastActive';
+
+// ---------- Idioma ----------
+
+// Textos vêm de src/locales/<idioma>.json (via processo principal), com o inglês por baixo.
+let i18n = { lang: 'en', locale: 'en-US', strings: {}, languages: [] };
+
+function t(key, vars) {
+  const text = i18n.strings[key] ?? key;
+  if (!vars) return text;
+  return text.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m));
+}
+
+// Preenche os elementos marcados no HTML: data-i18n (texto), data-i18n-html,
+// data-i18n-title, data-i18n-placeholder e data-i18n-aria-label.
+function applyI18n(root = document) {
+  document.documentElement.lang = i18n.locale;
+  for (const el of root.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
+  for (const el of root.querySelectorAll('[data-i18n-html]')) el.innerHTML = t(el.dataset.i18nHtml);
+  for (const el of root.querySelectorAll('[data-i18n-title]')) el.title = t(el.dataset.i18nTitle);
+  for (const el of root.querySelectorAll('[data-i18n-placeholder]')) el.placeholder = t(el.dataset.i18nPlaceholder);
+  for (const el of root.querySelectorAll('[data-i18n-aria-label]')) el.setAttribute('aria-label', t(el.dataset.i18nAriaLabel));
+}
+
+// ---------- Utilidades ----------
+
+// Escapa um caminho como o Terminal.app faz ao soltar arquivos.
+function shellEscape(p) {
+  return p.replace(/([^A-Za-z0-9_\-.,:/@+=%^])/g, '\\$1');
+}
+
+function tildify(p) {
+  return p.replace(/^\/Users\/[^/]+/, '~');
+}
+
+function basename(p) {
+  return p.replace(/\/+$/, '').split('/').pop() || p;
+}
+
+// ---------- Senioridade (a partir do modelo e do effort) ----------
+
+// Pontos: modelo (haiku 0 · sonnet 2 · opus 3 · fable 4) + effort (low 0 … max 4).
+// "Padrão" conta como opus/high, o padrão do Claude Code.
+const MODEL_POINTS = { haiku: 0, sonnet: 2, opus: 3, fable: 4, '': 3 };
+const EFFORT_POINTS = { low: 0, medium: 1, high: 2, xhigh: 3, max: 4, '': 2 };
+const MODEL_NAMES = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' };
+const modelLabel = (m) => MODEL_NAMES[m] || t('level.defaultModel');
+const effortLabel = (e) => (e === 'xhigh' ? t('effort.xhigh') : e || t('level.defaultEffort'));
+
+function seniority(def) {
+  const pts = (MODEL_POINTS[def.model || ''] ?? 3) + (EFFORT_POINTS[def.effort || ''] ?? 2);
+  const level = (key, short) => ({ key, label: t(`level.${key}`), short });
+  if (pts >= 7) return level('principal', 'P');
+  if (pts >= 6) return level('staff', 'St');
+  if (pts >= 5) return level('senior', 'S');
+  if (pts >= 3) return level('mid', 'M');
+  return level('junior', 'J');
+}
+
+// Tag da tarefa atual: "🔗 texto" quando tem link, "🏷️ texto" quando não tem.
+function paintTask(el, task) {
+  el.hidden = !task;
+  el.classList.toggle('hidden', !task);
+  if (!task) return;
+  el.textContent = `${task.url ? '🔗' : '🏷️'} ${task.text}`;
+  el.classList.toggle('linked', !!task.url);
+  el.title = task.url ? `${task.text}\n${task.url}` : task.text;
+}
+
+// Quadradinho no canto do avatar com a inicial da senioridade.
+function paintBadge(el, def) {
+  const lvl = seniority(def);
+  el.textContent = lvl.short;
+  el.dataset.level = lvl.key;
+  el.title = `${lvl.label} · ${modelLabel(def.model)} · ${effortLabel(def.effort)}`;
+}
+
+function paintLevel(el, def) {
+  const lvl = seniority(def);
+  el.textContent = lvl.label;
+  el.dataset.level = lvl.key;
+  el.title = `${modelLabel(def.model)} · ${effortLabel(def.effort)}`;
+}
+
+// ---------- Lista lateral ----------
+
+function renderItem(agent) {
+  if (!agent.item) {
+    const item = document.createElement('li');
+    item.className = 'agent';
+    item.innerHTML = `
+      <span class="avatar"><img alt="" draggable="false" /><span class="badge"></span></span>
+      <div class="info">
+        <div class="name-row"><span class="name"></span><span class="bg-tasks" hidden></span></div>
+        <div class="profession"></div>
+        <div class="activity"></div>
+        <a class="task-tag" hidden></a>
+      </div>
+      <span class="news" hidden></span>
+      <button class="more" data-i18n-title="agent.options">⋯</button>`;
+    item.draggable = true;
+    setupAgentDrag(item, agent);
+    item.addEventListener('click', () => activate(agent.def.id));
+    item.addEventListener('dblclick', (ev) => {
+      // Fora do escritório, o duplo clique começa uma sessão nova; sem poder iniciar, abre a edição.
+      if (agent.running || missingFolders.has(agent.def.cwd)) return openForm(agent.def.id);
+      // Estes dois têm clique próprio e não ativam o card.
+      if (!ev.target.closest('.more, .task-tag.linked')) startWork(agent.def.id);
+    });
+    item.querySelector('.task-tag').addEventListener('click', (ev) => {
+      ev.preventDefault();
+      const url = agent.def.task?.url;
+      if (!url) return; // sem link: o clique segue para o card
+      ev.stopPropagation();
+      window.api.openExternal(url);
+    });
+    item.querySelector('.more').addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      toggleMenu(agent.def.id, ev.currentTarget);
+    });
+    applyI18n(item);
+    agent.item = item;
+  }
+  const { item, def } = agent;
+  item.querySelector('.name').textContent = def.name;
+  paintBadge(item.querySelector('.badge'), def);
+  const prof = item.querySelector('.profession');
+  prof.textContent = def.profession || '';
+  prof.hidden = !def.profession;
+  const act = item.querySelector('.activity');
+  const doing = agent.running && agent.activity;
+  act.textContent = doing ? `${agent.activity.emoji} ${agent.activity.text}` : '';
+  act.title = act.textContent;
+  act.hidden = !doing;
+  paintTask(item.querySelector('.task-tag'), def.task);
+  item.title = [def.profession, def.cwd, def.instructions].filter(Boolean).join('\n\n');
+  item.classList.toggle('running', agent.running);
+  item.classList.toggle('attention', !!agent.attention);
+  paintNews(item.querySelector('.news'), agent.attention);
+  paintBackground(item.querySelector('.bg-tasks'), agent.running ? agent.background : []);
+
+  const sig = JSON.stringify(def.appearance);
+  if (item.dataset.look !== sig) {
+    item.dataset.look = sig;
+    try {
+      item.querySelector('.avatar img').src = Avatar.bustCanvas(def.appearance, 2).toDataURL();
+    } catch (err) {
+      console.warn('falha ao desenhar avatar', err);
+    }
+  }
+  paintOfficeLights();
+}
+
+// Ícone do lado do card quando o agente tem algo novo para você.
+const NEWS = {
+  reply: {
+    title: 'news.reply',
+    svg: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h10A1.5 1.5 0 0 1 14.5 4v6A1.5 1.5 0 0 1 13 11.5H8l-3.2 2.6a.4.4 0 0 1-.65-.31V11.5H3A1.5 1.5 0 0 1 1.5 10V4A1.5 1.5 0 0 1 3 2.5Z"/><circle cx="5.2" cy="7" r=".95" class="dot"/><circle cx="8" cy="7" r=".95" class="dot"/><circle cx="10.8" cy="7" r=".95" class="dot"/></svg>',
+  },
+  approval: { title: 'news.approval', emoji: '✋' },
+  question: { title: 'news.question', emoji: '🙋' },
+};
+
+// Tarefas rodando em background: anel girando ao lado do nome (com a quantidade se for mais de uma).
+const BG_ICON =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" class="track"/><path d="M8 2.5a5.5 5.5 0 0 1 5.5 5.5" class="arc"/></svg>';
+
+function paintBackground(el, tasks) {
+  const n = tasks?.length || 0;
+  el.hidden = !n;
+  if (!n) return;
+  const sig = tasks.join('\n');
+  if (el.dataset.sig === sig) return;
+  el.dataset.sig = sig;
+  el.innerHTML = BG_ICON + (n > 1 ? `<span class="count">${n}</span>` : '');
+  el.title = `${n === 1 ? t('background.one') : t('background.many', { n })}:\n${tasks.join('\n')}`;
+}
+
+function paintNews(el, kind) {
+  const news = NEWS[kind];
+  el.hidden = !news;
+  if (!news) return;
+  if (el.dataset.kind === kind) return;
+  el.dataset.kind = kind;
+  el.title = t(news.title);
+  if (news.svg) el.innerHTML = news.svg;
+  else el.textContent = news.emoji;
+}
+
+// ---------- Escritórios (uma pasta = um escritório) ----------
+
+function officeOf(cwd) {
+  return offices[cwd] || { name: basename(cwd), description: '' };
+}
+
+const hasProjectNotes = (cwd) => !!projectNotes[cwd]?.trim();
+
+// Sem agentes, o escritório fica enquanto tiver tarefa pendente ou nota. O que está
+// aberto também fica, para não sumir na sua frente: ele sai ao fechar, se não sobrar nada.
+function keepsEmptyOffice(cwd) {
+  return pendingOffices.has(cwd) || hasProjectNotes(cwd) || boardCwd === cwd || notesView?.cwd === cwd;
+}
+
+// Escritórios na ordem em que apareceram, cada um com seus agentes.
+function groupedAgents() {
+  const groups = new Map();
+  for (const cwd of officeOrder) groups.set(cwd, []);
+  for (const agent of agents.values()) {
+    const cwd = agent.def.cwd;
+    if (!groups.has(cwd)) groups.set(cwd, []);
+    groups.get(cwd).push(agent);
+  }
+  for (const cwd of [...pendingOffices, ...Object.keys(projectNotes), boardCwd, notesView?.cwd]) {
+    if (cwd && !groups.has(cwd)) groups.set(cwd, []);
+  }
+  for (const [cwd, list] of groups) if (!list.length && !keepsEmptyOffice(cwd)) groups.delete(cwd);
+  return groups;
+}
+
+// Ordem visual dos agentes (usada pelo ⌘1–9).
+function orderedIds() {
+  return [...groupedAgents().values()].flat().map((a) => a.def.id);
+}
+
+const officeEls = new Map(); // cwd -> section
+
+// Escritório com alguém trabalhando fica "aceso": título mais claro e 💻 antes do nome.
+function paintOfficeLights() {
+  const lit = new Set();
+  for (const agent of agents.values()) if (agent.running) lit.add(agent.def.cwd);
+  for (const [cwd, section] of officeEls) {
+    const on = lit.has(cwd);
+    section.classList.toggle('lit', on);
+    section.querySelector('.o-live').hidden = !on;
+  }
+}
+
+// O que aparece no lugar dos agentes num escritório vazio. Com tarefas, abre o quadro.
+function renderOfficeLeftovers(cwd) {
+  const tasks = pendingOffices.has(cwd);
+  const notes = hasProjectNotes(cwd);
+  if (!tasks && !notes) return [];
+  const label = tasks && notes ? t('office.leftoverBoth') : tasks ? t('office.leftoverTasks') : t('office.leftoverNotes');
+  const row = document.createElement('li');
+  const link = document.createElement('button');
+  link.type = 'button';
+  link.className = 'office-leftovers';
+  link.textContent = label;
+  link.addEventListener('click', () => (tasks ? toggleBoard(cwd) : toggleProjectNotes(cwd)));
+  row.append(link);
+  return [row];
+}
+
+function layoutSidebar() {
+  const groups = groupedAgents();
+  for (const [cwd, el] of officeEls) {
+    if (!groups.has(cwd)) {
+      el.remove();
+      officeEls.delete(cwd);
+    }
+  }
+  for (const [cwd, list] of groups) {
+    let section = officeEls.get(cwd);
+    if (!section) {
+      section = document.createElement('section');
+      section.className = 'office';
+      section.innerHTML = `
+        <div class="office-head" draggable="true">
+          <span class="o-toggle" aria-hidden="true">▾</span>
+          <div class="office-info">
+            <div class="office-name"><span class="o-warn" hidden>⚠️</span><span class="o-live" aria-hidden="true" hidden>💻</span><span class="o-title"></span><span class="office-count"></span></div>
+            <div class="office-desc"></div>
+          </div>
+          <button class="o-board" data-i18n-title="office.board"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3h3v10h-3zM6.5 3h3v6h-3zM10.5 3h3v8h-3z" /></svg></button>
+          <button class="o-notes" data-i18n-title="office.notes"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h9v11h-9zM5.75 5.5h4.5M5.75 8h4.5M5.75 10.5h2.5" /></svg></button>
+          <button class="o-add" data-i18n-title="office.addAgent">+</button>
+          <button class="o-edit" data-i18n-title="office.edit">✎</button>
+        </div>
+        <ul></ul>`;
+      applyI18n(section);
+      section.querySelector('.o-add').addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        openForm(null, cwd);
+      });
+      section.querySelector('.o-notes').addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        toggleProjectNotes(cwd);
+      });
+      section.querySelector('.o-board').addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        toggleBoard(cwd);
+      });
+      section.querySelector('.o-edit').addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        openOfficeForm(cwd);
+      });
+      section.querySelector('.office-head').addEventListener('click', () => toggleOffice(cwd));
+      setupOfficeDrag(section, cwd);
+      officeEls.set(cwd, section);
+    }
+    const office = officeOf(cwd);
+    section.querySelector('.o-title').textContent = office.name;
+    section.querySelector('.office-count').textContent = ` · ${list.length}`;
+    section.classList.toggle('collapsed', !!office.collapsed);
+    const desc = section.querySelector('.office-desc');
+    desc.textContent = office.description;
+    desc.hidden = !office.description;
+    const missing = missingFolders.has(cwd);
+    section.classList.toggle('folder-missing', missing);
+    const warn = section.querySelector('.o-warn');
+    warn.hidden = !missing;
+    warn.setAttribute('aria-label', t('office.folderMissing'));
+    section.querySelector('.office-head').title = [office.name, office.description, cwd, missing && t('office.folderMissing')]
+      .filter(Boolean)
+      .join('\n\n');
+    section.querySelector('ul').replaceChildren(...(list.length ? list.map((a) => a.item) : renderOfficeLeftovers(cwd)));
+    listEl.appendChild(section); // mantém a ordem dos escritórios
+  }
+  paintOfficeLights();
+  refreshBoard();
+  refreshNotes();
+}
+
+function setMissingFolders(folders) {
+  missingFolders = new Set(folders);
+  layoutSidebar();
+  updateAway();
+}
+
+window.api.onMissingFolders(setMissingFolders);
+
+// O processo principal recusou o início: a pasta sumiu depois da última conferência.
+async function startRefused(agent, wasRunning = false) {
+  agent.running = wasRunning;
+  renderItem(agent);
+  setMissingFolders(await window.api.missingFolders());
+}
+
+// A pasta foi renomeada ou movida: o usuário aponta onde ela está agora.
+async function pickRenamedFolder(cwd) {
+  const parent = cwd.slice(0, cwd.lastIndexOf('/')) || '/';
+  const picked = await window.api.pickFolder(parent, t('dialog.relinkFolder'));
+  if (!picked) return;
+  if (groupedAgents().has(picked) && !confirm(t('confirm.relinkMerge', { name: officeOf(picked).name }))) return;
+  await relinkFolder(cwd, picked);
+}
+
+async function relinkFolder(cwd, picked) {
+  const result = await window.api.relinkOffice(cwd, picked);
+  if (result.error) {
+    if (result.error === 'running') alert(t('relink.running'));
+    setMissingFolders(await window.api.missingFolders());
+    return result;
+  }
+  ({ offices, order: officeOrder, notes: projectNotes } = result);
+  pendingOffices = new Set(result.pending);
+  if (lastCwd === cwd) lastCwd = picked;
+  for (const def of result.agents) {
+    const agent = agents.get(def.id);
+    agent.def.cwd = def.cwd;
+    renderItem(agent);
+  }
+  setMissingFolders(await window.api.missingFolders());
+  return result;
+}
+
+async function toggleOffice(cwd) {
+  const collapsed = !officeOf(cwd).collapsed;
+  offices[cwd] = { ...officeOf(cwd), collapsed };
+  layoutSidebar();
+  offices[cwd] = await window.api.updateOffice(cwd, { collapsed });
+}
+
+// ---------- Arrastar e soltar (escritórios e agentes) ----------
+
+let dragging = null; // { kind: 'office', cwd } | { kind: 'agent', id, cwd }
+
+function clearDropMarks() {
+  for (const el of listEl.querySelectorAll('.drop-before, .drop-after, .dragging')) {
+    el.classList.remove('drop-before', 'drop-after', 'dragging');
+  }
+}
+
+function dropSide(ev, el) {
+  const r = el.getBoundingClientRect();
+  return ev.clientY < r.top + r.height / 2 ? 'before' : 'after';
+}
+
+function markDrop(el, side) {
+  for (const other of listEl.querySelectorAll('.drop-before, .drop-after')) {
+    if (other !== el) other.classList.remove('drop-before', 'drop-after');
+  }
+  el.classList.toggle('drop-before', side === 'before');
+  el.classList.toggle('drop-after', side === 'after');
+}
+
+// Move `item` para antes/depois de `target` numa lista.
+function moveInList(list, item, target, side) {
+  const out = list.filter((x) => x !== item);
+  const i = out.indexOf(target);
+  out.splice(side === 'before' ? i : i + 1, 0, item);
+  return out;
+}
+
+function setupOfficeDrag(section, cwd) {
+  const head = section.querySelector('.office-head');
+  head.addEventListener('dragstart', (ev) => {
+    closeMenu();
+    dragging = { kind: 'office', cwd };
+    ev.dataTransfer.effectAllowed = 'move';
+    ev.dataTransfer.setData('text/plain', '');
+    section.classList.add('dragging');
+  });
+  head.addEventListener('dragend', () => {
+    dragging = null;
+    clearDropMarks();
+  });
+  section.addEventListener('dragover', (ev) => {
+    if (dragging?.kind !== 'office' || dragging.cwd === cwd) return;
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = 'move';
+    markDrop(section, dropSide(ev, section));
+  });
+  section.addEventListener('drop', (ev) => {
+    if (dragging?.kind !== 'office' || dragging.cwd === cwd) return;
+    ev.preventDefault();
+    officeOrder = moveInList([...groupedAgents().keys()], dragging.cwd, cwd, dropSide(ev, section));
+    window.api.reorderOffices(officeOrder);
+    clearDropMarks();
+    layoutSidebar();
+  });
+}
+
+// Agentes só mudam de posição dentro do próprio escritório (a pasta define a conversa).
+function setupAgentDrag(item, agent) {
+  item.addEventListener('dragstart', (ev) => {
+    ev.stopPropagation();
+    closeMenu();
+    dragging = { kind: 'agent', id: agent.def.id, cwd: agent.def.cwd };
+    ev.dataTransfer.effectAllowed = 'move';
+    ev.dataTransfer.setData('text/plain', '');
+    item.classList.add('dragging');
+  });
+  item.addEventListener('dragend', () => {
+    dragging = null;
+    clearDropMarks();
+  });
+  item.addEventListener('dragover', (ev) => {
+    if (dragging?.kind !== 'agent' || dragging.cwd !== agent.def.cwd || dragging.id === agent.def.id) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    ev.dataTransfer.dropEffect = 'move';
+    markDrop(item, dropSide(ev, item));
+  });
+  item.addEventListener('drop', (ev) => {
+    if (dragging?.kind !== 'agent' || dragging.cwd !== agent.def.cwd || dragging.id === agent.def.id) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const ids = moveInList(orderedIds(), dragging.id, agent.def.id, dropSide(ev, item));
+    const entries = ids.map((id) => [id, agents.get(id)]);
+    agents.clear();
+    for (const [id, a] of entries) agents.set(id, a);
+    window.api.reorderAgents(ids);
+    clearDropMarks();
+    layoutSidebar();
+  });
+}
+
+function addAgent(def) {
+  // Agentes criados antes do editor de visual ganham um visual sorteado.
+  if (!def.appearance) {
+    def.appearance = Avatar.randomAppearance();
+    window.api.updateAgent(def.id, { appearance: def.appearance });
+  } else {
+    def.appearance = Avatar.normalizeAppearance(def.appearance);
+  }
+  const agent = {
+    def,
+    running: def.running,
+    activity: def.activity || null,
+    attention: def.attention || null,
+    background: def.background || [],
+  };
+  agents.set(def.id, agent);
+  renderItem(agent);
+  return agent;
+}
+
+// ---------- Terminais ----------
+
+function ensureTerminal(agent) {
+  if (agent.term) return;
+  const id = agent.def.id;
+
+  const el = document.createElement('div');
+  el.className = 'term';
+  termsEl.appendChild(el);
+
+  const term = new Terminal({
+    ...terminalOptions(),
+    lineHeight: 1.15,
+    allowProposedApi: true,
+    macOptionClickForcesSelection: true,
+    theme: THEME,
+  });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.loadAddon(new WebLinksAddon.WebLinksAddon((_e, uri) => window.api.openExternal(uri)));
+  term.open(el);
+
+  term.onData((data) => {
+    if (agent.running) window.api.write(id, data);
+  });
+  term.onResize(({ cols, rows }) => window.api.resize(id, cols, rows));
+
+  term.attachCustomKeyEventHandler((ev) => {
+    // Atalhos do app não vão para o terminal.
+    if (ev.metaKey && ['t', 'e', ',', '[', ']', 'k'].includes(ev.key)) return false;
+    if (ev.ctrlKey && ev.key === 'k') return false; // abre a busca de agentes
+    if (ev.metaKey && /^[1-9]$/.test(ev.key)) return false;
+    // Shift+Enter = nova linha no Claude Code (envia ESC + CR).
+    if (ev.key === 'Enter' && ev.shiftKey && !ev.metaKey && !ev.ctrlKey) {
+      if (ev.type === 'keydown' && agent.running) window.api.write(id, '\x1b\r');
+      return false;
+    }
+    return true;
+  });
+
+  setupDrop(el, agent);
+  Object.assign(agent, { term, fit, el });
+}
+
+function terminalOptions() {
+  return {
+    fontFamily: settings.fontFamily,
+    fontSize: settings.fontSize,
+    cursorBlink: settings.cursorBlink,
+    scrollback: settings.scrollback,
+  };
+}
+
+// Ajustes do terminal mudam na hora em todos os terminais já abertos.
+function applyTerminalSettings() {
+  const opts = terminalOptions();
+  for (const agent of agents.values()) {
+    if (!agent.term) continue;
+    Object.assign(agent.term.options, opts);
+  }
+  agents.get(activeId)?.fit?.fit();
+}
+
+function setupDrop(el, agent) {
+  el.addEventListener('dragover', (ev) => {
+    ev.preventDefault();
+    el.classList.add('dragover');
+  });
+  el.addEventListener('dragleave', () => el.classList.remove('dragover'));
+  el.addEventListener('drop', (ev) => {
+    ev.preventDefault();
+    el.classList.remove('dragover');
+    const paths = [...ev.dataTransfer.files]
+      .map((f) => window.api.pathForFile(f))
+      .filter(Boolean)
+      .map(shellEscape);
+    if (paths.length && agent.running) {
+      // Entrega como colagem (bracketed paste), igual ao Terminal.app.
+      // É assim que o Claude Code reconhece imagens e mostra [Image #N].
+      agent.term.paste(paths.join(' '));
+      agent.term.focus();
+    }
+  });
+}
+
+async function activate(id) {
+  const agent = agents.get(id);
+  if (!agent) return;
+  closeBoard();
+  closeNotes();
+  activeId = id;
+  pushNav(id);
+  window.api.setViewing(id);
+  try {
+    localStorage.setItem(LAST_ACTIVE_KEY, id);
+  } catch {}
+
+  ensureTerminal(agent);
+  for (const [otherId, a] of agents) {
+    const on = otherId === id;
+    a.el?.classList.toggle('visible', on);
+    a.item.classList.toggle('active', on);
+  }
+  emptyEl.classList.add('hidden');
+
+  updateAway();
+  await new Promise(requestAnimationFrame);
+  agent.fit.fit();
+  if (agent.running) agent.term.focus();
+  else awayStart.focus();
+}
+
+// Agente fora do expediente: mostra o aviso em vez do terminal. O Claude só
+// sobe quando o usuário clica em "Iniciar trabalho".
+const awayEl = document.getElementById('away');
+const awayStart = document.getElementById('away-start');
+const awayRelink = document.getElementById('away-relink');
+
+function updateAway() {
+  const agent = agents.get(activeId);
+  const away = !!agent && !agent.running;
+  awayEl.classList.toggle('hidden', !away);
+  if (!away) return;
+
+  const { def } = agent;
+  document.getElementById('away-title').textContent = t('away.title', { name: def.name });
+  paintLevel(document.getElementById('away-level'), def);
+  document.getElementById('away-role').textContent = def.profession || '';
+  document.getElementById('away-office').textContent = officeOf(def.cwd).name;
+  const missing = missingFolders.has(def.cwd);
+  const notice = document.getElementById('away-missing');
+  notice.hidden = !missing;
+  notice.textContent = missing ? `⚠️ ${t('away.folderMissing', { path: tildify(def.cwd) })}` : '';
+  awayStart.hidden = missing;
+  awayRelink.hidden = !missing;
+  paintTask(document.getElementById('away-task'), def.task);
+  loadAwayTasks(agent);
+  loadAwayResume(agent);
+  const canvas = document.getElementById('away-avatar');
+  try {
+    const full = Avatar.fullBodyCanvas(def.appearance, 5);
+    canvas.width = full.width;
+    canvas.height = full.height;
+    canvas.getContext('2d').drawImage(full, 0, 0);
+  } catch (err) {
+    console.warn('falha ao desenhar avatar', err);
+  }
+}
+
+// "há 5 min", "ontem 14:30", "12/10 09:15"
+function whenLabel(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const diff = (Date.now() - d.getTime()) / 1000;
+  const hm = d.toLocaleTimeString(i18n.locale, { hour: '2-digit', minute: '2-digit' });
+  if (diff < 60) return t('when.now');
+  if (diff < 3600) return t('when.minutes', { n: Math.floor(diff / 60) });
+  const today = new Date();
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return t('when.today', { time: hm });
+  if (d.toDateString() === yesterday.toDateString()) return t('when.yesterday', { time: hm });
+  return `${d.toLocaleDateString(i18n.locale, { day: '2-digit', month: '2-digit' })} ${hm}`;
+}
+
+let awayTasksFor = null;
+
+async function loadAwayTasks(agent) {
+  const box = document.getElementById('away-tasks');
+  const id = agent.def.id;
+  awayTasksFor = id;
+  box.classList.add('hidden');
+  const tasks = await window.api.recentTasks(id);
+  if (awayTasksFor !== id || activeId !== id) return; // trocou de agente no meio
+  box.querySelector('ul').replaceChildren(
+    ...tasks.map((t) => {
+      const li = document.createElement('li');
+      const emoji = document.createElement('span');
+      emoji.className = 'task-emoji';
+      emoji.textContent = t.emoji || '⚡';
+      const text = document.createElement('span');
+      text.className = 'task-text';
+      text.textContent = t.text;
+      text.title = t.text;
+      const when = document.createElement('span');
+      when.className = 'task-when';
+      when.textContent = whenLabel(t.at);
+      li.append(emoji, text, when);
+      return li;
+    }),
+  );
+  box.classList.toggle('hidden', tasks.length === 0);
+}
+
+// "Continuar a última sessão": só aparece se a conversa anterior ainda existe.
+const awayResume = document.getElementById('away-resume');
+
+async function loadAwayResume(agent) {
+  const id = agent.def.id;
+  awayResume.hidden = true;
+  const last = await window.api.lastSession(id);
+  if (activeId !== id || agent.running) return;
+  awayResume.hidden = !last || missingFolders.has(agent.def.cwd);
+  if (awayResume.hidden) return;
+  const when = whenLabel(last.at);
+  awayResume.textContent = when ? t('away.resumeWhen', { when }) : t('away.resume');
+}
+
+// resume = true continua a última conversa; senão o agente começa uma sessão nova.
+async function startWork(id, resume = false) {
+  const agent = agents.get(id);
+  if (!agent || agent.running || missingFolders.has(agent.def.cwd)) return;
+  ensureTerminal(agent);
+  agent.term.reset();
+  agent.running = true;
+  renderItem(agent);
+  updateAway();
+  await new Promise(requestAnimationFrame);
+  agent.fit.fit();
+  agent.term.focus();
+  if (!(await window.api.startAgent(id, agent.term.cols, agent.term.rows, resume))) await startRefused(agent);
+}
+
+// Outro agente passou uma tarefa para este, que estava fora: inicia sem tirar você de
+// onde está. O terminal escondido fica do tamanho do que está aberto.
+window.api.onAutoStart(async (id) => {
+  const agent = agents.get(id);
+  if (!agent || agent.running) return;
+  ensureTerminal(agent);
+  agent.term.reset();
+  agent.running = true;
+  renderItem(agent);
+  if (id === activeId) {
+    updateAway();
+    await new Promise(requestAnimationFrame);
+    agent.fit.fit();
+  } else {
+    const open = agents.get(activeId)?.term;
+    if (open) agent.term.resize(open.cols, open.rows);
+  }
+  if (!(await window.api.startAgent(id, agent.term.cols, agent.term.rows, false))) await startRefused(agent);
+});
+
+awayStart.addEventListener('click', () => startWork(activeId));
+awayRelink.addEventListener('click', () => pickRenamedFolder(agents.get(activeId).def.cwd));
+awayResume.addEventListener('click', () => startWork(activeId, true));
+
+async function restart(id) {
+  const agent = agents.get(id);
+  if (!agent?.term || missingFolders.has(agent.def.cwd)) return;
+  const wasRunning = agent.running;
+  agent.term.reset();
+  agent.running = true;
+  renderItem(agent);
+  if (!(await window.api.restartAgent(id, agent.term.cols, agent.term.rows))) await startRefused(agent, wasRunning);
+}
+
+function removeAgent(id) {
+  const agent = agents.get(id);
+  if (!agent) return;
+  agent.term?.dispose();
+  agent.el?.remove();
+  agent.item.remove();
+  agents.delete(id);
+  layoutSidebar();
+  if (activeId === id) {
+    activeId = null;
+    window.api.setViewing(null);
+    const next = [...agents.keys()].pop();
+    if (next) activate(next);
+    else {
+      updateAway();
+      emptyEl.classList.remove('hidden');
+    }
+  }
+}
+
+window.api.onData((id, data) => agents.get(id)?.term?.write(data));
+
+window.api.onActivity((id, act) => {
+  const agent = agents.get(id);
+  if (!agent) return;
+  agent.activity = act;
+  renderItem(agent);
+});
+
+window.api.onAttention((id, kind) => {
+  const agent = agents.get(id);
+  if (!agent) return;
+  agent.attention = kind || null;
+  renderItem(agent);
+});
+
+window.api.onBackground((id, tasks) => {
+  const agent = agents.get(id);
+  if (!agent) return;
+  agent.background = tasks || [];
+  renderItem(agent);
+});
+
+// Clique na notificação do sistema: abre o agente.
+window.api.onFocusAgent((id) => activate(id));
+
+window.api.onExit((id) => {
+  const agent = agents.get(id);
+  if (!agent) return;
+  agent.running = false;
+  renderItem(agent);
+  agent.term?.write(`\r\n\x1b[90m${t('term.sessionEnded')}\x1b[0m\r\n`);
+  if (id === activeId) {
+    updateAway();
+    awayStart.focus();
+  }
+});
+
+// ---------- Menu ⋯ do agente ----------
+
+const menuEl = document.getElementById('agent-menu');
+let menuFor = null;
+
+function toggleMenu(id, anchor) {
+  if (menuFor === id) return closeMenu();
+  closeMenu();
+  const agent = agents.get(id);
+  if (!agent) return;
+  menuFor = id;
+  const stop = menuEl.querySelector('[data-action="stop"]');
+  stop.disabled = !agent.running;
+  stop.title = agent.running ? '' : t('menu.stopDisabled');
+
+  menuEl.classList.remove('hidden');
+  const r = anchor.getBoundingClientRect();
+  const top = Math.min(r.bottom + 4, window.innerHeight - menuEl.offsetHeight - 8);
+  menuEl.style.top = `${top}px`;
+  menuEl.style.left = `${Math.max(8, r.right - menuEl.offsetWidth)}px`;
+  agent.item.classList.add('menu-open');
+}
+
+function closeMenu() {
+  if (!menuFor) return;
+  agents.get(menuFor)?.item.classList.remove('menu-open');
+  menuFor = null;
+  menuEl.classList.add('hidden');
+}
+
+menuEl.addEventListener('click', (ev) => {
+  const btn = ev.target.closest('button');
+  if (!btn || btn.disabled) return;
+  const id = menuFor;
+  closeMenu();
+  if (btn.dataset.action === 'edit') openForm(id);
+  else if (btn.dataset.action === 'task') openTaskForm(id);
+  else if (btn.dataset.action === 'notes') openNotes({ agentId: id });
+  else if (btn.dataset.action === 'stop') endShift(id);
+  else if (btn.dataset.action === 'delete') confirmDelete(id);
+});
+
+document.addEventListener('mousedown', (ev) => {
+  if (menuFor && !menuEl.contains(ev.target) && !ev.target.closest('.more')) closeMenu();
+});
+window.addEventListener('blur', closeMenu);
+window.addEventListener('resize', closeMenu);
+listEl.addEventListener('scroll', closeMenu);
+
+// Finalizar expediente: fecha a sessão do Claude, o agente continua contratado.
+async function endShift(id) {
+  const agent = agents.get(id);
+  if (!agent?.running) return;
+  await window.api.stopAgent(id);
+  agent.running = false;
+  renderItem(agent);
+  agent.term?.write(`\r\n\x1b[90m${t('term.shiftEnded')}\x1b[0m\r\n`);
+  if (id === activeId) {
+    updateAway();
+    awayStart.focus();
+  }
+}
+
+async function confirmDelete(id) {
+  const agent = agents.get(id);
+  if (!agent) return false;
+  const warning = agent.def.notes.trim() ? `\n\n${t('confirm.fireNotes')}` : '';
+  if (!confirm(t('confirm.fire', { name: agent.def.name }) + warning)) return false;
+  await window.api.deleteAgent(id);
+  removeAgent(id);
+  return true;
+}
+
+// Reajusta o terminal visível quando a janela muda de tamanho.
+new ResizeObserver(() => agents.get(activeId)?.fit?.fit()).observe(termsEl);
+
+// ---------- Formulário (criar / editar) ----------
+
+const modal = document.getElementById('modal');
+const form = document.getElementById('agent-form');
+const fTitle = document.getElementById('form-title');
+const fName = document.getElementById('f-name');
+const fCwd = document.getElementById('f-cwd');
+const fPick = document.getElementById('f-pick');
+const fInstr = document.getElementById('f-instructions');
+const fProfession = document.getElementById('f-profession');
+const fHint = document.getElementById('f-hint');
+const fModel = document.getElementById('f-model');
+const fEffort = document.getElementById('f-effort');
+const fLevel = document.getElementById('f-level');
+const paintFormLevel = () => paintLevel(fLevel, { model: fModel.value, effort: fEffort.value });
+fModel.addEventListener('change', paintFormLevel);
+fEffort.addEventListener('change', paintFormLevel);
+const fSave = document.getElementById('f-save');
+const fDelete = document.getElementById('f-delete');
+
+const fPreview = document.getElementById('f-preview');
+const fParts = document.getElementById('f-parts');
+
+let editingId = null; // null = criando
+let editingMe = false; // o formulário está editando o "Eu", não um agente
+let formCwd = null;
+let draftLook = null; // aparência em edição
+
+// Rótulos do editor de visual: a arte vem com textos em português; aqui eles passam pelo idioma do app.
+function styleLabel(key, value) {
+  const k = `avatar.style.${key}.${value}`;
+  const text = t(k);
+  return text === k ? Avatar.styleLabel(key, value) : text;
+}
+
+const CONFLICT_KEYS = {
+  'Não combina com este cabelo': 'avatar.conflict.hair',
+  'Não combina com o boné ou o gorro': 'avatar.conflict.hat',
+  'Não combina com o laço': 'avatar.conflict.bow',
+};
+const conflictLabel = (msg) => (msg ? t(CONFLICT_KEYS[msg] || msg) : msg);
+
+function paintLook() {
+  const a = draftLook;
+  try {
+    const full = Avatar.fullBodyCanvas(a, 4);
+    fPreview.width = full.width;
+    fPreview.height = full.height;
+    fPreview.getContext('2d').drawImage(full, 0, 0);
+  } catch (err) {
+    console.warn('falha ao desenhar prévia', err);
+  }
+
+  const options = Avatar.editorOptions(a);
+  fParts.replaceChildren(
+    ...Avatar.EDITOR_GROUPS.map((g) => {
+      const group = document.createElement('div');
+      group.className = 'group';
+      const title = document.createElement('div');
+      title.className = 'group-title';
+      title.textContent = t(`avatar.group.${g.rows[0].key}`);
+      group.appendChild(title);
+
+      for (const r of g.rows) {
+        if (!Avatar.rowVisible(r, a)) continue;
+        const row = document.createElement('div');
+        row.className = 'row';
+        const label = document.createElement('span');
+        label.className = 'row-label';
+        label.textContent = t(`avatar.row.${r.key}`);
+        const opts = document.createElement('div');
+        opts.className = 'opts';
+
+        for (const v of options[r.key]) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          const isColor = r.kind === 'color';
+          btn.className = isColor ? 'swatch' : 'chip';
+          if (isColor) btn.style.setProperty('--swatch', v);
+          else btn.textContent = styleLabel(r.key, v);
+          btn.classList.toggle('on', (a[r.key] ?? '') === v);
+          const conflict = conflictLabel(Avatar.editorConflict(a, r.key, v));
+          btn.title = conflict || (isColor ? v : btn.textContent);
+          if (conflict) btn.setAttribute('aria-disabled', 'true');
+          btn.addEventListener('click', () => {
+            if (conflict) return;
+            draftLook = Avatar.fitToOptions({ ...draftLook, [r.key]: v });
+            paintLook();
+          });
+          opts.appendChild(btn);
+        }
+        row.append(label, opts);
+        group.appendChild(row);
+      }
+      return group;
+    }),
+  );
+}
+
+document.getElementById('f-random').addEventListener('click', () => {
+  draftLook = Avatar.randomAppearance();
+  paintLook();
+});
+
+// Nome sugerido para um agente novo: um primeiro nome que ainda não está em uso.
+const SUGGESTED_NAMES = [
+  'Ana', 'Bruno', 'Carla', 'Davi', 'Elisa', 'Felipe', 'Gabriela', 'Heitor', 'Isabela', 'João',
+  'Larissa', 'Marcelo', 'Natália', 'Otávio', 'Paula', 'Rafael', 'Sofia', 'Tiago', 'Valentina',
+  'Vinícius', 'Beatriz', 'Caio', 'Diana', 'Eduardo', 'Fernanda', 'Gustavo', 'Helena', 'Igor',
+  'Júlia', 'Lucas', 'Mariana', 'Nicolas', 'Olívia', 'Pedro', 'Renata', 'Samuel', 'Talita',
+  'Ulisses', 'Vitória', 'Yasmin',
+];
+
+// `current` sai do sorteio, para o botão sempre trocar o nome.
+function suggestName(current = '') {
+  const used = new Set([...agents.values()].map((a) => a.def.name.toLowerCase()));
+  used.add(current.trim().toLowerCase());
+  const free = SUGGESTED_NAMES.filter((n) => !used.has(n.toLowerCase()));
+  const pool = free.length ? free : SUGGESTED_NAMES;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+document.getElementById('f-random-name').addEventListener('click', () => {
+  fName.value = suggestName(fName.value);
+  fName.focus();
+  fName.select();
+});
+
+function openForm(id = null, presetCwd = null) {
+  editingMe = false;
+  form.classList.remove('me-mode');
+  editingId = id;
+  const def = id ? agents.get(id).def : null;
+
+  fTitle.textContent = t(def ? 'form.editTitle' : 'form.newTitle');
+  fSave.textContent = t(def ? 'form.save' : 'form.create');
+  fName.value = def?.name || suggestName();
+  fInstr.value = def?.instructions || '';
+  fProfession.value = def?.profession || '';
+  fModel.value = def ? def.model || '' : settings.defaultModel;
+  fEffort.value = def ? def.effort || '' : settings.defaultEffort;
+  paintFormLevel();
+  formCwd = def?.cwd || presetCwd || lastCwd || defaultCwd;
+  draftLook = def ? { ...def.appearance } : Avatar.randomAppearance();
+  paintLook();
+  fCwd.textContent = tildify(formCwd || '');
+  fCwd.title = formCwd || '';
+  fPick.hidden = !!def; // a pasta é fixa depois de criado (a conversa fica ligada a ela)
+  fDelete.hidden = !def;
+  fHint.textContent = def ? t('form.editHint') : '';
+
+  modal.classList.remove('hidden');
+  fName.focus();
+  if (!def) fName.select(); // dá para digitar outro nome por cima
+}
+
+// ---------- Eu (a pessoa que usa o app) ----------
+
+let me = { name: '', appearance: null };
+let meAvatarSrc = '';
+
+const meName = () => me.name || t('me.defaultName');
+
+function renderMe() {
+  try {
+    meAvatarSrc = Avatar.bustCanvas(me.appearance, 2).toDataURL();
+    document.getElementById('me-avatar').src = meAvatarSrc;
+  } catch (err) {
+    console.warn('falha ao desenhar avatar', err);
+  }
+  document.getElementById('me-name').textContent = meName();
+}
+
+// Na primeira vez ainda não há aparência: sorteia uma e já guarda.
+async function loadMe() {
+  me = await window.api.getMe();
+  if (me.appearance) me.appearance = Avatar.normalizeAppearance(me.appearance);
+  else me = await window.api.updateMe({ name: me.name, appearance: Avatar.randomAppearance() });
+  renderMe();
+}
+
+function openMeForm() {
+  editingMe = true;
+  editingId = null;
+  form.classList.add('me-mode');
+  fTitle.textContent = t('me.editTitle');
+  fSave.textContent = t('form.save');
+  fName.value = meName();
+  draftLook = { ...me.appearance };
+  paintLook();
+  modal.classList.remove('hidden');
+  fName.focus();
+  fName.select();
+}
+
+document.getElementById('me-row').addEventListener('click', openMeForm);
+
+function closeForm() {
+  modal.classList.add('hidden');
+  editingId = null;
+  editingMe = false;
+  form.classList.remove('me-mode');
+  agents.get(activeId)?.term?.focus();
+}
+
+fPick.addEventListener('click', async () => {
+  const picked = await window.api.pickFolder(formCwd);
+  if (!picked) return;
+  formCwd = picked;
+  fCwd.textContent = tildify(picked);
+  fCwd.title = picked;
+  if (!fName.value.trim()) fName.value = basename(picked);
+});
+
+form.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const name = fName.value.trim();
+  const instructions = fInstr.value;
+  const profession = fProfession.value.trim();
+  const model = fModel.value;
+  const effort = fEffort.value;
+  if (!name) return;
+
+  if (editingMe) {
+    me = await window.api.updateMe({ name, appearance: draftLook });
+    me.appearance = Avatar.normalizeAppearance(me.appearance);
+    renderMe();
+    refreshBoard();
+    closeForm();
+  } else if (editingId) {
+    const id = editingId;
+    const { agent: def, needsRestart } = await window.api.updateAgent(id, {
+      name,
+      profession,
+      instructions,
+      model,
+      effort,
+      appearance: draftLook,
+    });
+    const agent = agents.get(id);
+    def.appearance = Avatar.normalizeAppearance(def.appearance);
+    agent.def = def;
+    renderItem(agent);
+    refreshBoard();
+    refreshNotes();
+    if (id === activeId) updateAway();
+    closeForm();
+    if (needsRestart) restart(id);
+  } else {
+    if (!formCwd) return;
+    lastCwd = formCwd;
+    const def = await window.api.createAgent({
+      name,
+      cwd: formCwd,
+      profession,
+      instructions,
+      model,
+      effort,
+      appearance: draftLook,
+    });
+    addAgent(def);
+    layoutSidebar();
+    closeForm();
+    await activate(def.id);
+    startWork(def.id); // agente recém-contratado já começa trabalhando
+  }
+});
+
+fDelete.addEventListener('click', async () => {
+  const id = editingId;
+  if (await confirmDelete(id)) closeForm();
+});
+
+document.getElementById('f-cancel').addEventListener('click', closeForm);
+modal.addEventListener('mousedown', (ev) => {
+  if (ev.target === modal) closeForm();
+});
+
+// ---------- Tarefa atual (tag com link) ----------
+
+const taskModal = document.getElementById('task-modal');
+const taskForm = document.getElementById('task-form');
+const tText = document.getElementById('t-text');
+const tUrl = document.getElementById('t-url');
+let taskFor = null;
+
+function openTaskForm(id) {
+  const agent = agents.get(id);
+  if (!agent) return;
+  taskFor = id;
+  document.getElementById('t-title').textContent = t('task.titleFor', { name: agent.def.name });
+  tText.value = agent.def.task?.text || '';
+  tUrl.value = agent.def.task?.url || '';
+  document.getElementById('t-clear').hidden = !agent.def.task;
+  taskModal.classList.remove('hidden');
+  tText.focus();
+  tText.select();
+}
+
+function closeTaskForm() {
+  taskModal.classList.add('hidden');
+  taskFor = null;
+  agents.get(activeId)?.term?.focus();
+}
+
+async function saveTask(task) {
+  const id = taskFor;
+  const agent = agents.get(id);
+  if (!agent) return closeTaskForm();
+  const def = await window.api.setTask(id, task);
+  if (def) agent.def = { ...agent.def, task: def.task };
+  renderItem(agent);
+  if (id === activeId) updateAway();
+  closeTaskForm();
+}
+
+// Colar só um link no campo da tarefa preenche os dois campos.
+tText.addEventListener('paste', (ev) => {
+  const pasted = ev.clipboardData.getData('text').trim();
+  if (!/^https?:\/\/\S+$/i.test(pasted) || tText.value.trim()) return;
+  ev.preventDefault();
+  tUrl.value = pasted;
+  const tail = pasted.replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop();
+  tText.value = decodeURIComponent(tail || pasted).slice(0, 60);
+  tText.select();
+});
+
+taskForm.addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  saveTask({ text: tText.value, url: tUrl.value });
+});
+document.getElementById('t-clear').addEventListener('click', () => saveTask(null));
+document.getElementById('t-cancel').addEventListener('click', closeTaskForm);
+taskModal.addEventListener('mousedown', (ev) => {
+  if (ev.target === taskModal) closeTaskForm();
+});
+
+document.getElementById('away-task').addEventListener('click', (ev) => {
+  ev.preventDefault();
+  const url = agents.get(activeId)?.def.task?.url;
+  if (url) window.api.openExternal(url);
+});
+
+// ---------- Formulário do escritório ----------
+
+const officeModal = document.getElementById('office-modal');
+const officeForm = document.getElementById('office-form');
+const oName = document.getElementById('o-name');
+const oDesc = document.getElementById('o-description');
+const oCwd = document.getElementById('o-cwd');
+let editingOffice = null;
+
+function openOfficeForm(cwd) {
+  editingOffice = cwd;
+  const office = officeOf(cwd);
+  oName.value = office.name;
+  oDesc.value = office.description;
+  oCwd.textContent = tildify(cwd);
+  oCwd.title = cwd;
+  officeModal.classList.remove('hidden');
+  oName.focus();
+  oName.select();
+}
+
+function closeOfficeForm() {
+  officeModal.classList.add('hidden');
+  editingOffice = null;
+  agents.get(activeId)?.term?.focus();
+}
+
+officeForm.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  if (!editingOffice) return;
+  offices[editingOffice] = await window.api.updateOffice(editingOffice, {
+    name: oName.value,
+    description: oDesc.value,
+  });
+  closeOfficeForm();
+  layoutSidebar();
+});
+
+document.getElementById('o-cancel').addEventListener('click', closeOfficeForm);
+officeModal.addEventListener('mousedown', (ev) => {
+  if (ev.target === officeModal) closeOfficeForm();
+});
+
+// ---------- Ajustes ----------
+
+const settingsModal = document.getElementById('settings-modal');
+const settingsForm = document.getElementById('settings-form');
+const sCommand = document.getElementById('s-command');
+const sCwd = document.getElementById('s-cwd');
+const sModel = document.getElementById('s-model');
+const sEffort = document.getElementById('s-effort');
+const sFont = document.getElementById('s-font');
+const sSize = document.getElementById('s-size');
+const sScrollback = document.getElementById('s-scrollback');
+const sBlink = document.getElementById('s-blink');
+const sBadge = document.getElementById('s-badge');
+const sBounce = document.getElementById('s-bounce');
+const sNotify = document.getElementById('s-notify');
+const sLanguage = document.getElementById('s-language');
+const sVisibility = document.getElementById('s-visibility');
+let draftCwd = null; // pasta escolhida no formulário (caminho absoluto ou com ~)
+
+function setSettings(next) {
+  settings = next;
+  defaultCwd = next.defaultCwdPath;
+}
+
+function fillLanguages() {
+  sLanguage.replaceChildren(
+    ...i18n.languages.map(({ code, name }) => {
+      const opt = document.createElement('option');
+      opt.value = code;
+      opt.textContent = name;
+      return opt;
+    }),
+  );
+}
+
+function fillSettingsForm(s) {
+  fillLanguages();
+  sLanguage.value = s.language;
+  sCommand.value = s.agentCommand;
+  sVisibility.value = s.agentVisibility;
+  draftCwd = s.defaultCwd;
+  sCwd.textContent = s.defaultCwd.startsWith('~') ? s.defaultCwd : tildify(s.defaultCwd);
+  sCwd.title = s.defaultCwdPath || s.defaultCwd;
+  sModel.value = s.defaultModel;
+  sEffort.value = s.defaultEffort;
+  sFont.value = s.fontFamily;
+  sSize.value = s.fontSize;
+  sScrollback.value = s.scrollback;
+  sBlink.checked = s.cursorBlink;
+  sBadge.checked = s.dockBadge;
+  sBounce.checked = s.dockBounce;
+  sNotify.checked = s.notifications;
+}
+
+function showSettingsTab(name) {
+  for (const b of settingsForm.querySelectorAll('.settings-tabs button')) b.classList.toggle('on', b.dataset.tab === name);
+  for (const p of settingsForm.querySelectorAll('.settings-pane')) p.classList.toggle('hidden', p.dataset.pane !== name);
+}
+
+function openSettings() {
+  closeMenu();
+  fillSettingsForm(settings);
+  showSettingsTab('general');
+  settingsModal.classList.remove('hidden');
+  sLanguage.focus();
+}
+
+function closeSettings() {
+  settingsModal.classList.add('hidden');
+  agents.get(activeId)?.term?.focus();
+}
+
+settingsForm.querySelector('.settings-tabs').addEventListener('click', (ev) => {
+  const tab = ev.target.closest('button')?.dataset.tab;
+  if (tab) showSettingsTab(tab);
+});
+
+document.getElementById('s-pick').addEventListener('click', async () => {
+  const dir = await window.api.pickFolder(sCwd.title);
+  if (!dir) return;
+  draftCwd = dir;
+  sCwd.textContent = tildify(dir);
+  sCwd.title = dir;
+});
+
+settingsForm.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  setSettings(
+    await window.api.saveSettings({
+      language: sLanguage.value,
+      agentCommand: sCommand.value,
+      agentVisibility: sVisibility.value,
+      defaultCwd: draftCwd,
+      defaultModel: sModel.value,
+      defaultEffort: sEffort.value,
+      fontFamily: sFont.value,
+      fontSize: sSize.value,
+      scrollback: sScrollback.value,
+      cursorBlink: sBlink.checked,
+      dockBadge: sBadge.checked,
+      dockBounce: sBounce.checked,
+      notifications: sNotify.checked,
+    }),
+  );
+  applyTerminalSettings();
+  closeSettings();
+});
+
+// Só preenche o formulário com os padrões; vale quando você salvar.
+document.getElementById('s-reset').addEventListener('click', () => fillSettingsForm(settings.defaults));
+document.getElementById('s-reveal').addEventListener('click', () => window.api.revealSettings());
+document.getElementById('s-cancel').addEventListener('click', closeSettings);
+document.getElementById('open-settings').addEventListener('click', openSettings);
+settingsModal.addEventListener('mousedown', (ev) => {
+  if (ev.target === settingsModal) closeSettings();
+});
+
+// ---------- Voltar / avançar entre agentes ----------
+
+const NAV_KEPT = 50;
+const navBack = document.getElementById('nav-back');
+const navForward = document.getElementById('nav-forward');
+let navHistory = []; // ids na ordem em que foram abertos
+let navPos = -1;
+let navigating = false; // abrindo pelo voltar/avançar: não mexe no histórico
+
+function pushNav(id) {
+  if (!navigating && navHistory[navPos] !== id) {
+    navHistory = [...navHistory.slice(0, navPos + 1), id].slice(-NAV_KEPT);
+    navPos = navHistory.length - 1;
+  }
+  paintNav();
+}
+
+// Próxima posição válida na direção `step` (pula agentes demitidos).
+function navTarget(step) {
+  let p = navPos + step;
+  while (p >= 0 && p < navHistory.length && (!agents.has(navHistory[p]) || navHistory[p] === activeId)) p += step;
+  return p >= 0 && p < navHistory.length ? p : -1;
+}
+
+function paintNav() {
+  navBack.disabled = navTarget(-1) < 0;
+  navForward.disabled = navTarget(1) < 0;
+}
+
+function navGo(step) {
+  const p = navTarget(step);
+  if (p < 0) return;
+  navPos = p;
+  navigating = true;
+  activate(navHistory[p]); // a parte que mexe no histórico roda antes do primeiro await
+  navigating = false;
+}
+
+navBack.addEventListener('click', () => navGo(-1));
+navForward.addEventListener('click', () => navGo(1));
+
+// ---------- Busca de agentes (barra de cima) ----------
+
+const searchInput = document.getElementById('search');
+const searchPanel = document.getElementById('search-panel');
+const SEARCH_LIMIT = 8;
+let rows = []; // { el, id }
+let selected = 0;
+
+// Sem acentos e em minúsculas: "renatao" acha "Renatão".
+const fold = (s) =>
+  String(s || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+// Quem combina com todas as palavras. Nome que começa com o texto vem primeiro, depois
+// nome que contém, depois profissão, escritório e tarefa. Quem empata fica na ordem da lista.
+function findAgents(query) {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const rank = ({ def }) => {
+    const name = fold(def.name);
+    const rest = fold([def.profession, officeOf(def.cwd).name, def.task?.text].join(' '));
+    if (!words.every((w) => name.includes(w) || rest.includes(w))) return -1;
+    if (name.startsWith(words[0])) return 0;
+    return words.every((w) => name.includes(w)) ? 1 : 2;
+  };
+  return orderedIds()
+    .map((id) => ({ agent: agents.get(id), score: rank(agents.get(id)) }))
+    .filter((x) => x.score >= 0)
+    .sort((a, b) => a.score - b.score)
+    .slice(0, SEARCH_LIMIT)
+    .map((x) => x.agent);
+}
+
+// Nome com a parte digitada marcada (comparação sem acentos).
+function paintName(el, name, query) {
+  const chars = [...name];
+  let folded = '';
+  const map = [];
+  chars.forEach((c, i) => {
+    for (const f of fold(c)) {
+      folded += f;
+      map.push(i);
+    }
+  });
+  const marked = new Set();
+  for (const w of fold(query).split(/\s+/).filter(Boolean)) {
+    const at = folded.indexOf(w);
+    if (at >= 0) for (let k = at; k < at + w.length; k++) marked.add(map[k]);
+  }
+  el.replaceChildren();
+  let buf = '';
+  let on = false;
+  const flush = () => {
+    if (!buf) return;
+    if (on) {
+      const m = document.createElement('mark');
+      m.textContent = buf;
+      el.appendChild(m);
+    } else el.appendChild(document.createTextNode(buf));
+    buf = '';
+  };
+  chars.forEach((c, i) => {
+    if (marked.has(i) !== on) {
+      flush();
+      on = marked.has(i);
+    }
+    buf += c;
+  });
+  flush();
+}
+
+function selectRow(i) {
+  if (!rows.length) return;
+  selected = (i + rows.length) % rows.length;
+  rows.forEach((r, k) => r.el.classList.toggle('selected', k === selected));
+  rows[selected].el.scrollIntoView({ block: 'nearest' });
+}
+
+function closeSearch({ clear = false } = {}) {
+  searchPanel.classList.add('hidden');
+  if (clear) searchInput.value = '';
+}
+
+function leaveSearch() {
+  closeSearch({ clear: true });
+  searchInput.blur();
+  agents.get(activeId)?.term?.focus();
+}
+
+function openFromSearch(id) {
+  closeSearch({ clear: true });
+  searchInput.blur();
+  activate(id);
+}
+
+function renderSearch() {
+  const query = searchInput.value.trim();
+  rows = [];
+  if (!query) {
+    searchPanel.replaceChildren();
+    closeSearch();
+    return;
+  }
+  const found = findAgents(query);
+  const items = found.map((agent, index) => {
+    const { def } = agent;
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'sr-row';
+    const img = document.createElement('img');
+    img.alt = '';
+    img.draggable = false;
+    img.src = agent.item.querySelector('.avatar img').src;
+    const main = document.createElement('div');
+    main.className = 'sr-main';
+    const name = document.createElement('div');
+    name.className = 'sr-name';
+    paintName(name, def.name, query);
+    const meta = document.createElement('div');
+    meta.className = 'sr-meta';
+    const status = !agent.running
+      ? t('search.statusAway')
+      : agent.activity
+        ? `${agent.activity.emoji} ${agent.activity.text}`
+        : t('search.statusIn');
+    meta.textContent = [def.profession, officeOf(def.cwd).name, status].filter(Boolean).join(' · ');
+    main.append(name, meta);
+    const dot = document.createElement('span');
+    dot.className = 'sr-dot';
+    dot.classList.toggle('on', !!agent.running);
+    row.append(img, main, dot);
+    row.addEventListener('mousemove', () => selected !== index && selectRow(index));
+    row.addEventListener('click', () => openFromSearch(def.id));
+    rows.push({ el: row, id: def.id });
+    return row;
+  });
+  if (!items.length) {
+    const none = document.createElement('div');
+    none.className = 'sr-empty';
+    none.textContent = t('search.none');
+    items.push(none);
+  }
+  searchPanel.replaceChildren(...items);
+  searchPanel.classList.remove('hidden');
+  selectRow(0);
+}
+
+searchInput.addEventListener('input', renderSearch);
+
+searchInput.addEventListener('focus', () => {
+  searchInput.select();
+  renderSearch();
+});
+
+searchInput.addEventListener('keydown', (ev) => {
+  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+    ev.preventDefault();
+    selectRow(selected + (ev.key === 'ArrowDown' ? 1 : -1));
+  } else if (ev.key === 'Enter') {
+    ev.preventDefault();
+    if (rows[selected]) openFromSearch(rows[selected].id);
+  } else if (ev.key === 'Escape') {
+    ev.preventDefault();
+    ev.stopPropagation();
+    leaveSearch();
+  }
+});
+
+document.addEventListener('mousedown', (ev) => {
+  if (!ev.target.closest('.tb-search')) closeSearch({ clear: true });
+});
+
+// ---------- Quadro de tarefas (um por escritório) ----------
+
+const boardEl = document.getElementById('board');
+const boardColumnsEl = document.getElementById('board-columns');
+const cardSlot = document.createElement('div');
+cardSlot.className = 'card-slot';
+const boardAdd = document.createElement('input');
+boardAdd.id = 'board-add';
+boardAdd.type = 'text';
+boardAdd.maxLength = 300;
+boardAdd.autocomplete = 'off';
+
+let boardCwd = null; // pasta do quadro aberto
+let boardCards = [];
+const boardFilters = new Map(); // cwd -> ids dos agentes escolhidos no filtro (vazio = todos)
+let draggingCard = null; // id do card sendo arrastado
+const startingCards = new Set(); // ids dos cards sendo entregues ao agente (pode levar até 45 s)
+
+// Terminal e tela de ausência ficam atrás do quadro; inert impede que peguem o foco e o teclado.
+function setBackgroundInert(on) {
+  termsEl.inert = on;
+  awayEl.inert = on;
+  emptyEl.inert = on;
+}
+
+function paintBoardButtons() {
+  for (const [cwd, section] of officeEls) section.classList.toggle('board-open', cwd === boardCwd);
+}
+
+async function openBoard(cwd) {
+  closeMenu();
+  closeNotes();
+  boardCwd = cwd;
+  boardCards = [];
+  boardAdd.value = '';
+  setBackgroundInert(true);
+  boardEl.classList.remove('hidden');
+  if (!officeEls.has(cwd)) layoutSidebar();
+  paintBoardButtons();
+  renderBoard();
+  boardAdd.focus();
+  const cards = await window.api.listCards(cwd);
+  if (boardCwd !== cwd) return;
+  boardCards = cards;
+  renderBoard();
+}
+
+function closeBoard() {
+  if (!boardCwd) return;
+  boardCwd = null;
+  boardEl.classList.add('hidden');
+  setBackgroundInert(false);
+  layoutSidebar(); // um escritório vazio pode ter ficado sem nada
+  paintBoardButtons();
+  const agent = agents.get(activeId);
+  if (agent?.running) agent.term?.focus();
+  else if (agent) awayStart.focus();
+}
+
+function toggleBoard(cwd) {
+  if (boardCwd === cwd) closeBoard();
+  else openBoard(cwd);
+}
+
+// Mudou algo fora do quadro (agente, escritório, idioma). Um card em edição se repinta ao terminar.
+function refreshBoard() {
+  if (!boardCwd) return;
+  if (!draggingCard && !boardEl.querySelector('.card-edit')) renderBoard();
+}
+
+// Aplica a resposta de uma alteração no quadro, se ele continua aberto na mesma pasta.
+async function boardDo(request) {
+  const cwd = boardCwd;
+  const cards = await request;
+  if (boardCwd !== cwd) return;
+  boardCards = cards;
+  renderBoard();
+}
+
+function editCard(el, card) {
+  el.draggable = false;
+  const box = document.createElement('textarea');
+  box.className = 'card-edit';
+  box.rows = 3;
+  box.maxLength = 300;
+  box.value = card.title;
+  let finished = false;
+  const finish = (save) => {
+    if (finished) return;
+    finished = true;
+    const title = box.value.trim();
+    if (save && title && title !== card.title) boardDo(window.api.renameCard(boardCwd, card.id, title));
+    else renderBoard();
+  };
+  box.addEventListener('keydown', (ev) => {
+    if (ev.isComposing) return;
+    if (ev.key === 'Enter' && !ev.shiftKey) {
+      ev.preventDefault();
+      finish(true);
+    } else if (ev.key === 'Escape') {
+      ev.stopPropagation();
+      finish(false);
+    }
+  });
+  box.addEventListener('blur', () => finish(true));
+  el.replaceChildren(box);
+  box.focus();
+  box.select();
+}
+
+// Entrega o card ao agente da coluna. Agente fora do escritório inicia primeiro, por isso a espera.
+async function startCard(card, agent) {
+  const cwd = boardCwd;
+  startingCards.add(card.id);
+  renderBoard();
+  const { cards, error } = await window.api.startCard(cwd, card.id);
+  startingCards.delete(card.id);
+  if (boardCwd === cwd) {
+    boardCards = cards;
+    refreshBoard();
+  }
+  if (error) alert(t(`board.startError.${error}`, { name: agent.def.name }));
+}
+
+function renderCardStart(card, agent) {
+  if (card.startedAt) {
+    const done = document.createElement('span');
+    done.className = 'card-started';
+    done.textContent = `▶ ${t('board.started')}`;
+    done.title = t('board.startedWhen', { when: whenLabel(card.startedAt) });
+    return done;
+  }
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'card-start';
+  btn.disabled = startingCards.has(card.id);
+  btn.textContent = btn.disabled ? t('board.starting') : `▶ ${t('board.start')}`;
+  btn.addEventListener('click', () => startCard(card, agent));
+  return btn;
+}
+
+function renderCard(card, agent) {
+  const starting = startingCards.has(card.id);
+  const el = document.createElement('div');
+  el.className = 'card';
+  el.draggable = !starting;
+  el.dataset.id = card.id;
+  const text = document.createElement('span');
+  text.className = 'card-text';
+  text.textContent = card.title;
+  el.title = t('board.editHint');
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'card-delete';
+  del.textContent = '×';
+  del.title = t('board.delete');
+  del.addEventListener('click', () => {
+    if (confirm(t('confirm.deleteCard', { title: card.title }))) boardDo(window.api.deleteCard(boardCwd, card.id));
+  });
+  del.hidden = starting;
+  el.append(text, del);
+  if (agent) el.appendChild(renderCardStart(card, agent));
+  el.addEventListener('dblclick', (ev) => {
+    if (!starting && !ev.target.closest('button')) editCard(el, card);
+  });
+  el.addEventListener('dragstart', (ev) => {
+    draggingCard = card.id;
+    ev.dataTransfer.effectAllowed = 'move';
+    ev.dataTransfer.setData('text/plain', '');
+    el.classList.add('dragging');
+  });
+  el.addEventListener('dragend', () => {
+    const cancelled = !!draggingCard; // soltar numa coluna já limpa isto
+    draggingCard = null;
+    el.classList.remove('dragging');
+    clearCardDrop();
+    if (cancelled) refreshBoard(); // pode ter chegado alguma mudança durante o arraste
+  });
+  return el;
+}
+
+function clearCardDrop() {
+  cardSlot.remove();
+  for (const col of boardColumnsEl.querySelectorAll('.drop-target')) col.classList.remove('drop-target');
+}
+
+// Primeiro card abaixo do ponteiro: o card solto entra antes dele.
+function cardBelow(list, y) {
+  return [...list.querySelectorAll('.card:not(.dragging)')].find((c) => {
+    const r = c.getBoundingClientRect();
+    return y < r.top + r.height / 2;
+  });
+}
+
+function setupColumnDrop(col, list, column) {
+  col.addEventListener('dragover', (ev) => {
+    if (!draggingCard) return;
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = 'move';
+    if (!col.classList.contains('drop-target')) {
+      clearCardDrop();
+      col.classList.add('drop-target');
+    }
+    const below = cardBelow(list, ev.clientY) || null;
+    if (cardSlot.parentElement !== list || cardSlot.nextElementSibling !== below) list.insertBefore(cardSlot, below);
+  });
+  col.addEventListener('dragleave', (ev) => {
+    if (draggingCard && !col.contains(ev.relatedTarget)) clearCardDrop();
+  });
+  col.addEventListener('drop', (ev) => {
+    if (!draggingCard) return;
+    ev.preventDefault();
+    const id = draggingCard;
+    const below = cardBelow(list, ev.clientY);
+    draggingCard = null;
+    clearCardDrop();
+    boardDo(window.api.moveCard(boardCwd, id, column, below?.dataset.id));
+  });
+}
+
+function renderColumn({ id, title, agent, role, avatar }, cards) {
+  const col = document.createElement('section');
+  col.className = 'board-column';
+  col.dataset.column = id;
+  const head = document.createElement('header');
+  if (avatar) {
+    const img = document.createElement('img');
+    img.alt = '';
+    img.draggable = false;
+    img.src = avatar;
+    head.appendChild(img);
+  }
+  const name = document.createElement('span');
+  name.className = 'column-name';
+  name.textContent = title;
+  name.title = title;
+  const label = document.createElement('div');
+  label.className = 'column-label';
+  label.appendChild(name);
+  if (role) {
+    const roleEl = document.createElement('span');
+    roleEl.className = 'column-role';
+    roleEl.textContent = role;
+    roleEl.title = role;
+    label.appendChild(roleEl);
+  }
+  const count = document.createElement('span');
+  count.className = 'column-count';
+  count.textContent = cards.length;
+  head.append(label, count);
+  const list = document.createElement('div');
+  list.className = 'cards';
+  list.append(...cards.map((card) => renderCard(card, agent)));
+  col.append(head, list);
+  setupColumnDrop(col, list, id);
+  return col;
+}
+
+function filterChip(key, label, pressed, onClick, { avatar, profession } = {}) {
+  const chip = document.createElement('button');
+  chip.type = 'button';
+  chip.className = 'filter-chip';
+  chip.dataset.key = key;
+  chip.setAttribute('aria-pressed', String(pressed));
+  chip.title = profession ? `${label} · ${profession}` : label;
+  if (avatar) {
+    const img = document.createElement('img');
+    img.alt = '';
+    img.draggable = false;
+    img.src = avatar;
+    chip.appendChild(img);
+  }
+  const name = document.createElement('span');
+  name.textContent = label;
+  chip.appendChild(name);
+  chip.addEventListener('click', onClick);
+  return chip;
+}
+
+// Escolher todos é o mesmo que não filtrar.
+function renderBoardFilter(assignees, selected) {
+  const root = document.getElementById('board-filter');
+  const focused = root.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  root.replaceChildren(
+    filterChip('all', t('board.filterAll'), selected.size === 0, () => {
+      selected.clear();
+      renderBoard();
+    }),
+    ...assignees.map((c) =>
+      filterChip(
+        c.id,
+        c.chip || c.title,
+        selected.has(c.id),
+        () => {
+          if (!selected.delete(c.id)) selected.add(c.id);
+          if (selected.size === assignees.length) selected.clear();
+          renderBoard();
+        },
+        { avatar: c.avatar, profession: c.chip ? c.title : c.role },
+      ),
+    ),
+  );
+  if (focused) root.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
+}
+
+function renderBoard() {
+  const office = officeOf(boardCwd);
+  document.getElementById('board-title').textContent = office.name;
+  const boardPath = document.getElementById('board-path');
+  boardPath.textContent = tildify(boardCwd);
+  boardPath.title = boardCwd;
+
+  // Quem pode receber tarefas: os agentes da pasta e o humano, que não pertence a
+  // nenhuma pasta e por isso aparece em todos os quadros.
+  const assignees = [
+    { id: 'me', title: t('board.human'), role: meName(), chip: meName(), avatar: meAvatarSrc },
+    ...(groupedAgents().get(boardCwd) || []).map((agent) => ({
+      id: agent.def.id,
+      title: agent.def.name,
+      agent,
+      role: agent.def.profession,
+      avatar: agent.item.querySelector('.avatar img').src,
+    })),
+  ];
+  if (!boardFilters.has(boardCwd)) boardFilters.set(boardCwd, new Set());
+  const selected = boardFilters.get(boardCwd);
+  for (const id of selected) if (!assignees.some((c) => c.id === id)) selected.delete(id); // saiu da pasta
+  renderBoardFilter(assignees, selected);
+
+  const todo = { id: 'todo', title: t('board.todo') };
+  const done = { id: 'done', title: t('board.done') };
+  // Card de um agente que saiu conta como To-do. O filtro só esconde colunas, então
+  // a conta usa todos os agentes da pasta.
+  const known = new Set([todo, ...assignees, done].map((c) => c.id));
+  const columnOf = (card) => (known.has(card.column) ? card.column : 'todo');
+  const visible = [todo, ...assignees.filter((c) => !selected.size || selected.has(c.id)), done];
+
+  const scroll = new Map([...boardColumnsEl.querySelectorAll('.board-column')].map((c) => [c.dataset.column, c.querySelector('.cards').scrollTop]));
+  const hadFocus = document.activeElement === boardAdd;
+  boardColumnsEl.replaceChildren(
+    ...visible.map((column) => renderColumn(column, boardCards.filter((card) => columnOf(card) === column.id))),
+  );
+  for (const col of boardColumnsEl.children) col.querySelector('.cards').scrollTop = scroll.get(col.dataset.column) || 0;
+  boardAdd.placeholder = t('board.add');
+  boardColumnsEl.querySelector('[data-column="todo"]').appendChild(boardAdd);
+  if (hadFocus) boardAdd.focus();
+}
+
+boardAdd.addEventListener('keydown', async (ev) => {
+  if (ev.key !== 'Enter' || ev.isComposing) return;
+  ev.preventDefault();
+  const title = boardAdd.value.trim();
+  if (!title) return;
+  boardAdd.value = '';
+  await boardDo(window.api.addCard(boardCwd, title));
+  const list = boardColumnsEl.querySelector('[data-column="todo"] .cards');
+  if (list) list.scrollTop = list.scrollHeight;
+});
+
+document.getElementById('board-close').addEventListener('click', closeBoard);
+
+// ---------- Notas (texto livre, por projeto e por agente) ----------
+
+const NOTES_SAVE_DELAY_MS = 400;
+const notesEl = document.getElementById('notes');
+const notesText = document.getElementById('notes-text');
+const notesToProject = document.getElementById('notes-to-project');
+
+let notesView = null; // { cwd } = notas do projeto; { agentId } = notas do agente
+let notesTimer = null;
+let notesDirty = false;
+
+// A pasta do que está aberto: a do projeto ou a do agente.
+function notesCwd() {
+  return notesView && (notesView.cwd || agents.get(notesView.agentId)?.def.cwd);
+}
+
+function paintNotesButtons() {
+  const open = notesView?.cwd;
+  for (const [cwd, section] of officeEls) section.classList.toggle('notes-open', cwd === open);
+}
+
+function flushNotes() {
+  clearTimeout(notesTimer);
+  if (!notesDirty) return;
+  notesDirty = false;
+  if (notesView.cwd) window.api.setProjectNotes(notesView.cwd, notesText.value);
+  else window.api.setAgentNotes(notesView.agentId, notesText.value);
+}
+
+function openNotes(view) {
+  closeMenu();
+  closeBoard();
+  flushNotes();
+  notesView = view;
+  setBackgroundInert(true);
+  notesEl.classList.remove('hidden');
+  notesText.value = (view.cwd ? projectNotes[view.cwd] : agents.get(view.agentId)?.def.notes) || '';
+  if (view.cwd && !officeEls.has(view.cwd)) layoutSidebar();
+  paintNotesButtons();
+  renderNotes();
+  notesText.scrollTop = 0;
+  notesText.focus();
+  notesText.setSelectionRange(notesText.value.length, notesText.value.length);
+}
+
+function closeNotes() {
+  if (!notesView) return;
+  flushNotes();
+  notesView = null;
+  notesEl.classList.add('hidden');
+  setBackgroundInert(false);
+  layoutSidebar(); // as notas podem ter mudado o que um escritório vazio mostra
+  paintNotesButtons();
+  const agent = agents.get(activeId);
+  if (agent?.running) agent.term?.focus();
+  else if (agent) awayStart.focus();
+}
+
+function toggleProjectNotes(cwd) {
+  if (notesView?.cwd === cwd) closeNotes();
+  else openNotes({ cwd });
+}
+
+// Mudou algo fora das notas (agente, escritório, idioma): o texto em edição não muda.
+function refreshNotes() {
+  if (!notesView) return;
+  if (notesView.agentId && !agents.has(notesView.agentId)) closeNotes();
+  else renderNotes();
+}
+
+function renderNoteAgent(agent) {
+  const row = document.createElement('button');
+  row.type = 'button';
+  row.className = 'note-agent';
+  const img = document.createElement('img');
+  img.alt = agent.def.name;
+  img.draggable = false;
+  img.src = agent.item.querySelector('.avatar img').src;
+  row.append(img);
+  row.title = agent.def.name;
+  row.addEventListener('click', () => openNotes({ agentId: agent.def.id }));
+  return row;
+}
+
+function renderNotes() {
+  const agent = notesView.agentId ? agents.get(notesView.agentId) : null;
+  const avatar = document.getElementById('notes-avatar');
+  avatar.hidden = !agent;
+  if (agent) avatar.src = agent.item.querySelector('.avatar img').src;
+  notesToProject.hidden = !agent;
+  notesToProject.textContent = `← ${t('notes.toProject')}`;
+  document.getElementById('notes-title').textContent = agent ? agent.def.name : officeOf(notesView.cwd).name;
+  document.getElementById('notes-sub').textContent = agent
+    ? [t('notes.agent'), agent.def.profession].filter(Boolean).join(' · ')
+    : t('office.notes');
+
+  const section = document.getElementById('notes-agents');
+  section.hidden = !!agent;
+  if (agent) return;
+  const withNotes = (groupedAgents().get(notesView.cwd) || []).filter((a) => a.def.notes.trim());
+  document.getElementById('notes-agent-list').replaceChildren(...withNotes.map(renderNoteAgent));
+  document.getElementById('notes-no-agents').hidden = withNotes.length > 0;
+}
+
+notesText.addEventListener('input', () => {
+  if (notesView.cwd) projectNotes[notesView.cwd] = notesText.value;
+  else agents.get(notesView.agentId).def.notes = notesText.value;
+  notesDirty = true;
+  clearTimeout(notesTimer);
+  notesTimer = setTimeout(flushNotes, NOTES_SAVE_DELAY_MS);
+});
+
+notesToProject.addEventListener('click', () => openNotes({ cwd: notesCwd() }));
+document.getElementById('notes-close').addEventListener('click', closeNotes);
+window.addEventListener('blur', flushNotes);
+window.addEventListener('beforeunload', flushNotes);
+
+// ---------- Atalhos ----------
+
+document.addEventListener('keydown', (ev) => {
+  if (menuFor && ev.key === 'Escape') return closeMenu();
+  if (!modal.classList.contains('hidden')) {
+    if (ev.key === 'Escape') closeForm();
+    if (ev.key === 'Enter' && ev.metaKey) form.requestSubmit();
+    return;
+  }
+  if (!taskModal.classList.contains('hidden')) {
+    if (ev.key === 'Escape') closeTaskForm();
+    return;
+  }
+  if (!officeModal.classList.contains('hidden')) {
+    if (ev.key === 'Escape') closeOfficeForm();
+    if (ev.key === 'Enter' && ev.metaKey) officeForm.requestSubmit();
+    return;
+  }
+  if (!settingsModal.classList.contains('hidden')) {
+    if (ev.key === 'Escape') closeSettings();
+    if (ev.key === 'Enter' && ev.metaKey) settingsForm.requestSubmit();
+    return;
+  }
+  if (boardCwd && ev.key === 'Escape') return closeBoard();
+  if (notesView && ev.key === 'Escape') return closeNotes();
+  if ((ev.metaKey || ev.ctrlKey) && ev.key === 'k') {
+    ev.preventDefault();
+    closeMenu();
+    searchInput.focus();
+    searchInput.select();
+    return;
+  }
+  if (!ev.metaKey) return;
+  if (ev.key === '[') {
+    ev.preventDefault();
+    navGo(-1);
+  } else if (ev.key === ']') {
+    ev.preventDefault();
+    navGo(1);
+  } else if (ev.key === ',') {
+    ev.preventDefault();
+    openSettings();
+  } else if (ev.key === 't') {
+    ev.preventDefault();
+    openForm();
+  } else if (ev.key === 'e' && activeId) {
+    ev.preventDefault();
+    openForm(activeId);
+  } else if (/^[1-9]$/.test(ev.key)) {
+    ev.preventDefault();
+    const id = orderedIds()[Number(ev.key) - 1];
+    if (id) activate(id);
+  }
+});
+
+// Soltar arquivos fora de um terminal não deve navegar a janela.
+document.addEventListener('dragover', (ev) => ev.preventDefault());
+document.addEventListener('drop', (ev) => ev.preventDefault());
+
+document.getElementById('new-agent').addEventListener('click', () => openForm());
+document.getElementById('empty-new').addEventListener('click', () => openForm());
+
+// ---------- Consumo da conta ----------
+
+let usageState = {};
+let usageEditing = null; // conta com o campo de label aberto
+
+function usageLeft(ms) {
+  const minutes = Math.ceil(ms / 60000);
+  const d = Math.floor(minutes / 1440);
+  const h = Math.floor((minutes % 1440) / 60);
+  const m = minutes % 60;
+  if (d) return t('usage.leftDays', { d, h });
+  if (h) return t('usage.leftHours', { h, m });
+  return t('usage.leftMinutes', { m });
+}
+
+function usageRow(label, name, w, updatedAt) {
+  // A janela já virou e nenhum agente respondeu depois disso: o consumo zerou.
+  // Janela sem uso pode vir sem data de reinício (resetsAt null).
+  const expired = !!w.resetsAt && w.resetsAt <= Date.now();
+  const percent = expired ? 0 : Math.round(w.percent);
+
+  const row = document.createElement('div');
+  row.className = 'usage-row';
+  if (percent >= 90) row.classList.add('critical');
+  else if (percent >= 75) row.classList.add('warn');
+
+  const when = (ms) => new Date(ms).toLocaleString(i18n.locale, { dateStyle: 'short', timeStyle: 'short' });
+  row.title = [
+    t('usage.used', { name, percent }),
+    expired ? t('usage.resetDone') : w.resetsAt ? t('usage.resetsAt', { when: when(w.resetsAt) }) : '',
+    t('usage.updatedAt', { when: when(updatedAt) }),
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const labelEl = document.createElement('span');
+  labelEl.textContent = label;
+
+  const bar = document.createElement('span');
+  bar.className = 'usage-bar';
+  bar.setAttribute('role', 'meter');
+  bar.setAttribute('aria-label', name);
+  bar.setAttribute('aria-valuemin', '0');
+  bar.setAttribute('aria-valuemax', '100');
+  bar.setAttribute('aria-valuenow', String(percent));
+  const fill = document.createElement('span');
+  fill.className = 'usage-fill';
+  fill.style.width = `${percent}%`;
+  bar.append(fill);
+
+  // O aviso não depende só da cor.
+  const percentEl = document.createElement('span');
+  percentEl.className = 'usage-percent';
+  percentEl.textContent = `${percent >= 90 ? '⚠︎ ' : ''}${percent}%`;
+
+  const left = document.createElement('span');
+  left.className = 'usage-left';
+  left.textContent = expired || !w.resetsAt ? '' : usageLeft(w.resetsAt - Date.now());
+
+  row.append(labelEl, bar, percentEl, left);
+  return row;
+}
+
+// .claude-personal vira "personal"; .claude e .codex viram "default".
+function usageDefaultName(account) {
+  return account.replace(/^\.(claude|codex)-?/, '') || t('usage.defaultAccount');
+}
+
+function usageStatusText(status) {
+  if (status === 'loading') return t('usage.loading');
+  if (status === 'loggedOut') return t('usage.loggedOut');
+  if (status === 'noData') return t('usage.noData');
+  return t('usage.error');
+}
+
+function editUsageLabel(account, nameEl) {
+  const input = document.createElement('input');
+  input.className = 'usage-label-input';
+  input.maxLength = 40;
+  input.value = usageState[account]?.label || '';
+  input.placeholder = usageDefaultName(account);
+  input.setAttribute('aria-label', t('usage.editLabel'));
+
+  usageEditing = account;
+  const close = (save) => {
+    if (usageEditing !== account) return;
+    usageEditing = null;
+    if (save) window.api.setUsageLabel(account, input.value);
+    renderUsage();
+  };
+  input.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') close(true);
+    if (ev.key === 'Escape') close(false);
+  });
+  input.addEventListener('blur', () => close(true));
+  nameEl.replaceWith(input);
+  input.focus();
+  input.select();
+}
+
+function renderUsage() {
+  // Repintar agora apagaria o que a pessoa está digitando; a edição repinta ao fechar.
+  if (usageEditing) return;
+  const root = document.getElementById('usage-accounts');
+  const accounts = Object.keys(usageState).sort();
+  root.replaceChildren();
+
+  if (!accounts.length) {
+    const empty = document.createElement('p');
+    empty.className = 'usage-empty';
+    empty.textContent = t('usage.empty');
+    root.append(empty);
+    return;
+  }
+
+  for (const account of accounts) {
+    const { provider, status, label, email, plan, windows, updatedAt } = usageState[account];
+    const block = document.createElement('div');
+    block.className = 'usage-account';
+
+    const head = document.createElement('div');
+    head.className = 'usage-account-head';
+    const tag = document.createElement('span');
+    tag.className = 'usage-provider';
+    tag.textContent = provider === 'codex' ? 'Codex' : 'Claude';
+    const name = document.createElement('span');
+    name.className = 'usage-account-name';
+    name.classList.toggle('is-default', !label);
+    name.textContent = label || usageDefaultName(account);
+    name.title = [email, plan].filter(Boolean).join(' · ');
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'usage-edit';
+    edit.textContent = '✎';
+    edit.title = t('usage.editLabel');
+    edit.setAttribute('aria-label', t('usage.editLabel'));
+    edit.addEventListener('click', () => editUsageLabel(account, name));
+    head.append(tag, name, edit);
+    block.append(head);
+
+    if (windows?.fiveHour) block.append(usageRow(t('usage.fiveHour'), t('usage.fiveHourName'), windows.fiveHour, updatedAt));
+    if (windows?.sevenDay) block.append(usageRow(t('usage.sevenDay'), t('usage.sevenDayName'), windows.sevenDay, updatedAt));
+    if (!windows?.fiveHour && !windows?.sevenDay) {
+      const note = document.createElement('p');
+      note.className = 'usage-empty';
+      note.textContent = usageStatusText(status);
+      block.append(note);
+    }
+    root.append(block);
+  }
+}
+
+window.api.onUsage((state) => {
+  usageState = state;
+  renderUsage();
+});
+setInterval(renderUsage, 30000); // mantém a contagem até o reinício em dia
+
+// ---------- Início ----------
+
+// Trocou o idioma nos ajustes: refaz todos os textos sem recarregar a janela
+// (recarregar encerraria as sessões dos agentes).
+function relocalize(bundle) {
+  i18n = bundle;
+  applyI18n();
+  for (const agent of agents.values()) {
+    const news = agent.item.querySelector('.news');
+    const bg = agent.item.querySelector('.bg-tasks');
+    delete news.dataset.kind; // força repintar o título
+    delete bg.dataset.sig;
+    renderItem(agent);
+  }
+  layoutSidebar();
+  renderUsage();
+  updateAway();
+  renderSearch();
+  renderMe();
+  if (!modal.classList.contains('hidden')) {
+    const id = editingId;
+    fTitle.textContent = t(editingMe ? 'me.editTitle' : id ? 'form.editTitle' : 'form.newTitle');
+    fSave.textContent = t(editingMe || id ? 'form.save' : 'form.create');
+    fHint.textContent = id ? t('form.editHint') : '';
+    paintFormLevel();
+    paintLook();
+  }
+}
+
+window.api.onI18n(relocalize);
+
+// O conjunto só muda de vez em quando; refazer a lista a cada card repintaria o quadro à toa.
+window.api.onPendingOffices((cwds) => {
+  const changed = cwds.length !== pendingOffices.size || cwds.some((cwd) => !pendingOffices.has(cwd));
+  pendingOffices = new Set(cwds);
+  if (changed) layoutSidebar();
+});
+
+(async () => {
+  i18n = await window.api.getI18n();
+  applyI18n();
+  setSettings(await window.api.getSettings());
+  const about = await window.api.getAbout();
+  document.getElementById('about-author').textContent = about.author;
+  document.getElementById('about-version').textContent = about.version;
+  usageState = await window.api.getUsage();
+  renderUsage();
+  await loadMe();
+
+  const officeData = await window.api.listOffices();
+  ({ offices, order: officeOrder, notes: projectNotes } = officeData);
+  pendingOffices = new Set(officeData.pending);
+  missingFolders = new Set(await window.api.missingFolders());
+  for (const def of await window.api.listAgents()) addAgent(def);
+  layoutSidebar();
+
+  let last = null;
+  try {
+    last = localStorage.getItem(LAST_ACTIVE_KEY);
+  } catch {}
+  const first = agents.has(last) ? last : orderedIds()[0];
+  if (first) activate(first);
+})();

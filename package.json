@@ -1,0 +1,31 @@
+{
+  "name": "mini-office",
+  "version": "1.0.0",
+  "description": "Terminal com agentes Claude em abas laterais",
+  "main": "src/main.js",
+  "scripts": {
+    "build:avatar": "esbuild vendor/habblaud/entry.ts --bundle --format=iife --global-name=HabblaudAvatar --target=chrome120 --outfile=src/renderer/vendor/habblaud-avatar.js",
+    "prestart": "npm run build:avatar",
+    "start": "electron .",
+    "postinstall": "node scripts/postinstall.js",
+    "package": "npm run check:i18n && npm run build:avatar && electron-packager . \"Mini Office\" --platform=darwin --arch=arm64 --out=dist --overwrite --icon=build/icon.icns --app-bundle-id=com.leandro.mini-office --asar.unpackDir=node_modules/node-pty --ignore=\"^/dist\" --ignore=\"^/vendor\" --ignore=\"^/scripts\"",
+    "install:app": "npm run package && osascript -e \"quit app \\\"Mini Office\\\"\" ; rm -rf \"/Applications/Mini Office.app\" && ditto \"dist/Mini Office-darwin-arm64/Mini Office.app\" \"/Applications/Mini Office.app\"",
+    "check:i18n": "node scripts/check-i18n.js"
+  },
+  "author": "Leandro",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "@electron/packager": "^20.3.0",
+    "@electron/rebuild": "^4.2.1",
+    "electron": "^45.2.2",
+    "esbuild": "^0.28.2"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-web-links": "^0.12.0",
+    "@xterm/xterm": "^6.0.0",
+    "node-pty": "^1.1.0"
+  },
+  "private": true
+}

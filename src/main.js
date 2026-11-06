@@ -1,0 +1,1335 @@
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const crypto = require('crypto');
+const http = require('http');
+const pty = require('node-pty');
+const { execFile } = require('child_process');
+const { describeHook, describePrompt, recentTasks } = require('./activity');
+const background = require('./background');
+const mcp = require('./mcp');
+const usage = require('./usage');
+const usageProbe = require('./usage-probe');
+const i18n = require('./i18n');
+const { t } = i18n;
+
+let settings = null; // carregado no app.whenReady (precisa do userData)
+const running = new Map(); // agentId -> pty
+let agents = []; // definições persistidas
+let offices = {}; // cwd -> { name, description, collapsed }: cada pasta é um escritório
+let officeOrder = []; // ordem dos escritórios na lista (cwds)
+let me = {}; // a pessoa que usa o app: { name, appearance }; vale para todos os escritórios
+let projectNotes = {}; // cwd -> texto livre (as notas de cada agente ficam no próprio agente)
+let boards = {}; // cwd -> [{ id, title, column, createdAt }]; column = 'todo', 'done', 'me' ou id de um agente da pasta
+let storeFile = null;
+let win = null;
+const activity = new Map(); // agentId -> { emoji, text } enquanto trabalha
+const attention = new Map(); // agentId -> 'reply' | 'approval' | 'question': esperando você (Dock e ícone na lista)
+let viewingId = null; // agente aberto na interface
+let hookPort = null;
+const hookToken = crypto.randomBytes(16).toString('hex');
+let usageState = {}; // perfil (.claude, .codex...) -> { provider, status, label, windows, updatedAt... }
+let usageFile = null;
+
+// ---------- Ajustes ----------
+
+// O config.json do projeto dá os valores iniciais; o que você muda na tela de
+// ajustes fica em <userData>/settings.json e vale por cima dele.
+function bundledConfig() {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config.json'), 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+const SETTINGS_DEFAULTS = {
+  language: i18n.FALLBACK,
+  agentCommand: 'claude {args}',
+  agentVisibility: 'all', // 'all' = todos os agentes do app; 'office' = só os da mesma pasta
+  defaultCwd: '~',
+  defaultModel: '',
+  defaultEffort: '',
+  fontFamily: 'Menlo, "SF Mono", Monaco, monospace',
+  fontSize: 13,
+  cursorBlink: true,
+  scrollback: 10000,
+  notifications: true,
+  dockBounce: true,
+  dockBadge: true,
+};
+
+const VISIBILITIES = ['all', 'office'];
+
+let settingsFile = null;
+
+function cleanSettings(raw, base) {
+  const out = { ...base };
+  const str = (k) => typeof raw[k] === 'string' && raw[k].trim() && (out[k] = raw[k].trim());
+  const bool = (k) => typeof raw[k] === 'boolean' && (out[k] = raw[k]);
+  const num = (k, min, max) => {
+    const n = Number(raw[k]);
+    if (raw[k] !== undefined && raw[k] !== '' && Number.isFinite(n)) out[k] = Math.round(Math.min(max, Math.max(min, n)));
+  };
+  if (typeof raw.language === 'string' && i18n.has(raw.language)) out.language = raw.language;
+  str('agentCommand');
+  str('defaultCwd');
+  str('fontFamily');
+  if (VISIBILITIES.includes(raw.agentVisibility)) out.agentVisibility = raw.agentVisibility;
+  if (raw.defaultModel !== undefined) out.defaultModel = pick(raw.defaultModel, MODELS);
+  if (raw.defaultEffort !== undefined) out.defaultEffort = pick(raw.defaultEffort, EFFORTS);
+  num('fontSize', 9, 28);
+  num('scrollback', 1000, 100000);
+  bool('cursorBlink');
+  bool('notifications');
+  bool('dockBounce');
+  bool('dockBadge');
+  return out;
+}
+
+function baseSettings() {
+  return cleanSettings(bundledConfig(), SETTINGS_DEFAULTS);
+}
+
+function loadSettings() {
+  settingsFile = path.join(app.getPath('userData'), 'settings.json');
+  let saved = {};
+  try {
+    saved = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
+  } catch {}
+  settings = cleanSettings(saved, baseSettings());
+  i18n.setLanguage(settings.language);
+}
+
+function saveSettings() {
+  fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+  const tmp = settingsFile + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(settings, null, 2));
+  fs.renameSync(tmp, settingsFile);
+}
+
+function publicSettings() {
+  return { ...settings, defaultCwdPath: expandHome(settings.defaultCwd), defaults: baseSettings() };
+}
+
+function expandHome(p) {
+  return p.startsWith('~') ? path.join(os.homedir(), p.slice(1)) : p;
+}
+
+// ---------- Persistência dos agentes ----------
+
+function loadAgents() {
+  storeFile = path.join(app.getPath('userData'), 'agents.json');
+  try {
+    const data = JSON.parse(fs.readFileSync(storeFile, 'utf8'));
+    agents = data.agents || [];
+    offices = data.offices || {};
+    officeOrder = data.officeOrder || [];
+    boards = data.boards || {};
+    me = data.me || {};
+    projectNotes = data.notes || {};
+  } catch {
+    agents = [];
+    offices = {};
+    officeOrder = [];
+    boards = {};
+    me = {};
+    projectNotes = {};
+  }
+}
+
+function saveAgents() {
+  fs.mkdirSync(path.dirname(storeFile), { recursive: true });
+  const tmp = storeFile + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify({ agents, offices, officeOrder, boards, me, notes: projectNotes }, null, 2));
+  fs.renameSync(tmp, storeFile);
+}
+
+function findAgent(id) {
+  return agents.find((a) => a.id === id);
+}
+
+function publicAgent(a) {
+  return {
+    id: a.id,
+    name: a.name,
+    cwd: a.cwd,
+    profession: a.profession || '',
+    instructions: a.instructions,
+    appearance: a.appearance || null,
+    model: a.model || '',
+    effort: a.effort || '',
+    task: a.task || null,
+    notes: a.notes || '',
+    running: running.has(a.id),
+    activity: activity.get(a.id) || null,
+    attention: attention.get(a.id) || null,
+    background: background.list(a.id),
+  };
+}
+
+// ---------- Montagem do comando do Claude ----------
+
+function shellQuote(s) {
+  return `'${String(s).replace(/'/g, `'\\''`)}'`;
+}
+
+// Procura o arquivo da sessão em qualquer diretório de config do Claude
+// (~/.claude, ~/.claude-personal, $CLAUDE_CONFIG_DIR...).
+function claudeConfigDirs() {
+  const home = os.homedir();
+  const dirs = new Set();
+  if (process.env.CLAUDE_CONFIG_DIR) dirs.add(process.env.CLAUDE_CONFIG_DIR);
+  for (const name of fs.readdirSync(home)) {
+    if (name.startsWith('.claude')) dirs.add(path.join(home, name));
+  }
+  return dirs;
+}
+
+function findSessionFile(sessionId) {
+  for (const dir of claudeConfigDirs()) {
+    const projects = path.join(dir, 'projects');
+    let entries = [];
+    try {
+      entries = fs.readdirSync(projects);
+    } catch {
+      continue;
+    }
+    for (const p of entries) {
+      const file = path.join(projects, p, `${sessionId}.jsonl`);
+      if (fs.existsSync(file)) return file;
+    }
+  }
+  return null;
+}
+
+function sessionExists(sessionId) {
+  return !!findSessionFile(sessionId);
+}
+
+// Caminho do .jsonl de cada agente, guardado depois que aparece (procurar é caro).
+// A chave é o id da sessão: quando o agente troca de sessão (nova, /clear), o caminho muda.
+const sessionFiles = new Map(); // sessionId -> caminho
+
+function sessionFileOf(agent) {
+  const id = agent.sessionId;
+  if (!id) return null;
+  let file = sessionFiles.get(id);
+  if (file && fs.existsSync(file)) return file;
+  file = findSessionFile(id);
+  if (file) sessionFiles.set(id, file);
+  else sessionFiles.delete(id);
+  return file;
+}
+
+// Guarda o id da sessão em que o agente está. O SessionStart chega ao abrir, ao
+// retomar, depois do /clear (que cria uma sessão nova) e depois de compactar; os
+// outros eventos também trazem o id, então qualquer troca fica registrada.
+function rememberSession(agent, sessionId) {
+  if (typeof sessionId !== 'string' || !/^[0-9a-f-]{36}$/i.test(sessionId)) return;
+  if (agent.sessionId === sessionId) return;
+  agent.sessionId = sessionId;
+  agent.sessionAt = new Date().toISOString();
+  saveAgents();
+}
+
+// Texto que vai para --append-system-prompt ('' = nenhum).
+function buildPersona(agent) {
+  const profession = (agent.profession || '').trim();
+  const instructions = (agent.instructions || '').trim();
+  const lines = [t('persona.intro', { name: agent.name })];
+  if (profession) lines.push(t('persona.profession', { profession }));
+  if (hookPort) lines.push(t('persona.team'));
+  if (instructions) {
+    lines.push(
+      '',
+      t('persona.instructions'),
+      '',
+      instructions,
+    );
+  }
+  return lines.join('\n');
+}
+
+// O system prompt foi congelado com outro texto? Sem snapshotPrompt (agentes
+// antigos), não dá para saber: considera que mudou.
+function personaChanged(agent, persona) {
+  if (agent.snapshotPrompt !== undefined) return agent.snapshotPrompt !== persona;
+  return true;
+}
+
+const TEAM_TOOLS = ['list_agents', 'send_task'];
+
+function mcpConfig(agent) {
+  return JSON.stringify({
+    mcpServers: {
+      'mini-office': { type: 'http', url: `http://127.0.0.1:${hookPort}/mcp/${hookToken}/${agent.id}` },
+    },
+  });
+}
+
+// Hooks que avisam o Mini Office do que o agente está fazendo. A saída vai
+// para /dev/null: no UserPromptSubmit ela entraria no contexto do Claude.
+function hookSettings(agent) {
+  const url = `http://127.0.0.1:${hookPort}/hook/${hookToken}/${agent.id}`;
+  const command = `curl -s -m 2 -o /dev/null -X POST -H 'Content-Type: application/json' --data-binary @- ${url} >/dev/null 2>&1 || true`;
+  const hook = [{ hooks: [{ type: 'command', command }] }];
+  const toolHook = [{ matcher: '*', hooks: [{ type: 'command', command }] }];
+  return JSON.stringify({
+    // As ferramentas da equipe não pedem aprovação: delegar é o trabalho delas.
+    permissions: { allow: TEAM_TOOLS.map((name) => `mcp__mini-office__${name}`) },
+    hooks: {
+      SessionStart: hook,
+      UserPromptSubmit: hook,
+      PreToolUse: toolHook,
+      Notification: hook,
+      Stop: hook,
+      SubagentStop: hook,
+    },
+    ...(hasOwnStatusLine(agent.cwd) ? {} : { statusLine: statusLineSetting() }),
+  });
+}
+
+// ---------- Consumo da conta ----------
+
+function loadUsage() {
+  usageFile = path.join(app.getPath('userData'), 'usage.json');
+  try {
+    usageState = JSON.parse(fs.readFileSync(usageFile, 'utf8'));
+  } catch {
+    usageState = {};
+  }
+}
+
+function setUsageState(next) {
+  usageState = next;
+  try {
+    fs.writeFileSync(usageFile, JSON.stringify(usageState, null, 2));
+  } catch (err) {
+    console.warn('[consumo] não salvou', err.message);
+  }
+  send('usage:changed', usageState);
+}
+
+function onUsage(payload) {
+  const next = usage.merge(usageState, payload);
+  if (next) setUsageState(next);
+}
+
+// Consulta todas as instalações, sem depender de nenhum agente ter respondido.
+function refreshUsage() {
+  return usageProbe
+    .probeAll({
+      home: os.homedir(),
+      env: shellEnv(),
+      cwd: app.getPath('userData'),
+      onInstalls: (installs) => setUsageState(usage.syncInstalls(usageState, installs)),
+      onResult: (install, result) => setUsageState(usage.applyProbe(usageState, install, result)),
+    })
+    .catch((err) => console.warn('[consumo] consulta falhou', err.message));
+}
+
+// O --settings substituiria uma status line que a pessoa já usa. Nesse caso o app
+// deixa a dela no lugar e fica sem os números de consumo.
+function hasOwnStatusLine(cwd) {
+  const files = [
+    ...[...claudeConfigDirs()].map((dir) => path.join(dir, 'settings.json')),
+    path.join(cwd, '.claude', 'settings.json'),
+    path.join(cwd, '.claude', 'settings.local.json'),
+  ];
+  return files.some((file) => {
+    try {
+      return !!JSON.parse(fs.readFileSync(file, 'utf8')).statusLine;
+    } catch {
+      return false;
+    }
+  });
+}
+
+// Manda o payload da status line para o app e não imprime nada no terminal.
+function statusLineSetting() {
+  const url = `http://127.0.0.1:${hookPort}/usage/${hookToken}`;
+  return {
+    type: 'command',
+    command: `curl -s -m 2 -o /dev/null -X POST -H 'Content-Type: application/json' --data-binary @- ${url} >/dev/null 2>&1 || true`,
+  };
+}
+
+// Modelo e effort escolhidos no formulário ('' = padrão do Claude).
+const MODELS = ['haiku', 'sonnet', 'opus', 'fable'];
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const pick = (v, list) => (list.includes(v) ? v : '');
+
+// resume = true continua a última sessão; senão começa uma nova.
+function claudeArgs(agent, resume) {
+  const args = ['-n', agent.name];
+  if (agent.model) args.push('--model', agent.model);
+  if (agent.effort) args.push('--effort', agent.effort);
+  if (hookPort) args.push('--settings', hookSettings(agent), '--mcp-config', mcpConfig(agent));
+  const persona = buildPersona(agent);
+  if (persona) args.push('--append-system-prompt', persona);
+
+  if (resume && agent.sessionId && sessionExists(agent.sessionId)) {
+    args.push('--resume', agent.sessionId);
+    // O Claude congela o system prompt na 1ª mensagem da conversa. Se a
+    // persona mudou desde então, pede para ele usar o texto novo.
+    if (personaChanged(agent, persona)) args.push('--system-prompt-snapshot', 'off');
+  } else {
+    agent.sessionId = crypto.randomUUID();
+    agent.sessionAt = new Date().toISOString();
+    args.push('--session-id', agent.sessionId);
+    agent.snapshotPrompt = persona;
+    saveAgents();
+  }
+  return args.map(shellQuote).join(' ');
+}
+
+function agentScript(agent, resume) {
+  const args = claudeArgs(agent, resume);
+  const command = settings.agentCommand;
+  const cmd = command.includes('{args}') ? command.replaceAll('{args}', args) : `${command} ${args}`;
+  // Quando o Claude sair, o processo termina junto e o agente sai do escritório.
+  return cmd;
+}
+
+// ---------- PTY ----------
+
+function shellEnv() {
+  // Remove variáveis que o `npm start` injeta (quebram o nvm, por exemplo).
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([k]) =>
+        !/^npm_/i.test(k) &&
+        !k.startsWith('ELECTRON_') &&
+        k !== 'INIT_CWD' &&
+        // Variáveis de uma sessão do Claude Code que tenha aberto o app (ex.: rodar
+        // `npm start` de dentro do Claude). Herdadas, elas fazem o agente virar
+        // "sessão filha" (sem histórico salvo) e forçam o perfil errado.
+        !/^(CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_CONFIG_DIR|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_AGENT_SDK_VERSION)$/.test(k),
+    ),
+  );
+  env.TERM = 'xterm-256color';
+  env.COLORTERM = 'truecolor';
+  env.TERM_PROGRAM = 'MiniOffice';
+  if (!env.LANG) env.LANG = 'en_US.UTF-8';
+  return env;
+}
+
+// ---------- Pastas ausentes ----------
+
+// Só conta como ausente o que de fato não existe: um erro de permissão, por exemplo,
+// não pode travar os agentes.
+function folderMissing(dir) {
+  try {
+    return !fs.statSync(dir).isDirectory();
+  } catch (err) {
+    return err.code === 'ENOENT' || err.code === 'ENOTDIR';
+  }
+}
+
+let missingFolders = [];
+
+// A pasta pode ser renomeada ou apagada a qualquer momento, e a interface precisa saber.
+function checkFolders() {
+  const missing = [...new Set(agents.map((a) => a.cwd))].filter(folderMissing).sort();
+  if (missing.join('\n') !== missingFolders.join('\n')) {
+    missingFolders = missing;
+    send('folders:missing', missing);
+  }
+  return missing;
+}
+
+setInterval(checkFolders, 3000).unref?.();
+
+// O Claude Code guarda histórico e memória em projects/<caminho da pasta com tudo que
+// não é letra ou número trocado por "-">. Leva tudo para o caminho novo, sem sobrescrever:
+// o que já existe no destino fica como está. Se falhar, o --resume ainda acha a sessão pelo id.
+const claudeProjectName = (cwd) => cwd.replace(/[^a-zA-Z0-9]/g, '-');
+
+function moveClaudeProject(from, to) {
+  for (const dir of claudeConfigDirs()) {
+    const src = path.join(dir, 'projects', claudeProjectName(from));
+    const dest = path.join(dir, 'projects', claudeProjectName(to));
+    if (src === dest || !fs.existsSync(src)) continue;
+    try {
+      fs.mkdirSync(dest, { recursive: true });
+      for (const entry of fs.readdirSync(src)) {
+        const target = path.join(dest, entry);
+        if (!fs.existsSync(target)) fs.renameSync(path.join(src, entry), target);
+      }
+      if (!fs.readdirSync(src).length) fs.rmdirSync(src);
+    } catch (err) {
+      console.warn('[pastas] falha ao mover o histórico', err.message);
+    }
+  }
+}
+
+// Retorna false se a pasta do agente não existe: ele não inicia em outro lugar.
+function startAgent(agent, cols, rows, { resume = false } = {}) {
+  if (running.has(agent.id)) return true;
+  if (folderMissing(agent.cwd)) return false;
+  const userShell = process.env.SHELL || '/bin/zsh';
+  const cwd = agent.cwd;
+
+  const proc = pty.spawn(userShell, ['-l', '-i', '-c', agentScript(agent, resume)], {
+    name: 'xterm-256color',
+    cols: cols || 100,
+    rows: rows || 30,
+    cwd,
+    env: shellEnv(),
+  });
+
+  proc.onData((data) => send('pty:data', agent.id, data));
+  proc.onExit(({ exitCode }) => {
+    // Ignora a saída de um processo que já foi substituído (reinício).
+    if (running.get(agent.id) !== proc) return;
+    running.delete(agent.id);
+    agentGone(agent.id);
+    setActivity(agent.id, null);
+    if (background.reset(agent.id)) sendBackground(agent.id);
+    send('pty:exit', agent.id, exitCode);
+  });
+
+  running.set(agent.id, proc);
+  background.baseline(agent.id, sessionFileOf(agent));
+  sendBackground(agent.id);
+  return true;
+}
+
+function stopAgent(id) {
+  const proc = running.get(id);
+  if (!proc) return;
+  running.delete(id);
+  agentGone(id);
+  setActivity(id, null);
+  if (background.reset(id)) sendBackground(id);
+  proc.kill();
+}
+
+// ---------- Tarefas em background ----------
+
+function sendBackground(id) {
+  send('agent:background', id, background.list(id));
+}
+
+function checkBackground(agent) {
+  if (!running.has(agent.id)) return;
+  try {
+    if (background.scan(agent.id, sessionFileOf(agent))) sendBackground(agent.id);
+  } catch (err) {
+    console.warn('[background] falha ao ler a sessão', err.message);
+  }
+}
+
+// As tarefas terminam sem hook nenhum, então o histórico é relido de tempos em tempos
+// (só o que entrou no arquivo desde a última leitura).
+setInterval(() => {
+  for (const agent of agents) checkBackground(agent);
+}, 2000).unref?.();
+
+// Tarefa parada pela interface do Claude Code não aparece no histórico: confere se o
+// processo dela ainda está vivo (arquivo de saída aberto).
+let sweeping = false;
+setInterval(async () => {
+  if (sweeping) return;
+  sweeping = true;
+  try {
+    for (const agent of agents) {
+      if (running.has(agent.id) && (await background.sweep(agent.id))) sendBackground(agent.id);
+    }
+  } catch (err) {
+    console.warn('[background] falha ao conferir as tarefas', err.message);
+  } finally {
+    sweeping = false;
+  }
+}, 5000).unref?.();
+
+// ---------- Atividade (hooks do Claude) ----------
+
+function setActivity(id, value) {
+  if (value) activity.set(id, value);
+  else activity.delete(id);
+  send('agent:activity', id, value || null);
+  if (!value) clearAttention(id);
+}
+
+// ---------- Avisos (Dock e notificações do sistema) ----------
+
+const notifications = new Map(); // agentId -> Notification (referência evita o coletor de lixo)
+
+function updateBadge() {
+  app.setBadgeCount(settings.dockBadge ? attention.size : 0);
+}
+
+function clearAttention(id) {
+  if (!attention.delete(id)) return;
+  notifications.get(id)?.close();
+  notifications.delete(id);
+  updateBadge();
+  send('agent:attention', id, false);
+}
+
+// Você viu o agente: tira o aviso e, se ele estava "Chamando você", troca por
+// "Esperando você" (ele continua parado, mas já não está chamando).
+const seenActivity = () => ({ emoji: '⏳', key: 'waiting', text: t('activity.waiting') });
+
+function markSeen(id) {
+  clearAttention(id);
+  if (activity.get(id)?.key === 'calling') setActivity(id, seenActivity());
+}
+
+function windowFocused() {
+  return !!win && !win.isDestroyed() && win.isFocused();
+}
+
+function focusAgent(id) {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  send('agent:focus', id);
+}
+
+// O agente parou para esperar você: pedido de aprovação/pergunta (urgent) ou resposta nova (kind 'reply').
+function requestAttention(agent, { kind, urgent, body }) {
+  const id = agent.id;
+  // Você já está olhando para ele: não precisa avisar.
+  if (windowFocused() && viewingId === id) return;
+  const already = attention.has(id);
+  // Um pedido de aprovação vale mais que a resposta nova que já estava marcada.
+  if (already && !(urgent && attention.get(id) === 'reply')) return;
+  attention.set(id, kind);
+  updateBadge();
+  send('agent:attention', id, kind);
+  if (already) return; // já avisou no Dock e na notificação
+
+  if (windowFocused()) return; // com a janela na frente, basta a bolinha na lista
+  // 'critical' pula até o app ganhar foco; 'informational' pula uma vez.
+  if (settings.dockBounce) app.dock?.bounce(urgent ? 'critical' : 'informational');
+  if (settings.notifications) notify(id, agent.name, body);
+}
+
+// O Electron de desenvolvimento só tem assinatura ad hoc, e o macOS recusa notificações dele
+// (UNErrorDomain error 1). Nesse caso a notificação sai pelo osascript, que não precisa de
+// assinatura, mas o clique nela não abre o agente.
+let nativeNotifications = Notification.isSupported();
+
+function notify(id, title, body) {
+  if (!nativeNotifications) return notifyViaScript(title, body);
+  const n = new Notification({ title, body });
+  n.on('click', () => focusAgent(id));
+  n.on('close', () => notifications.get(id) === n && notifications.delete(id));
+  n.on('failed', (_e, err) => {
+    console.warn('[avisos] notificação nativa falhou; usando osascript', err);
+    nativeNotifications = false;
+    notifications.delete(id);
+    notifyViaScript(title, body);
+  });
+  notifications.set(id, n);
+  n.show();
+}
+
+function notifyViaScript(title, body) {
+  if (process.platform !== 'darwin') return;
+  // Textos vão como argumentos (argv), nunca dentro do script.
+  const script = 'on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run';
+  execFile('osascript', ['-e', script, title, body], (err) => err && console.warn('[avisos] osascript falhou', err.message));
+}
+
+const TASKS_KEPT = 12;
+
+function onHook(agentId, event) {
+  const agent = findAgent(agentId);
+  if (!agent || !running.has(agentId)) return;
+  rememberSession(agent, event.session_id);
+  checkBackground(agent);
+  trackTeamState(agentId, event);
+  // Subagente terminou (inclusive parado pela interface, se o Claude disparar o hook nesse caso).
+  if (event.hook_event_name === 'SubagentStop' && background.close(agentId, event.agent_id)) sendBackground(agentId);
+
+  if (event.hook_event_name === 'UserPromptSubmit' && typeof event.prompt === 'string') {
+    const text = event.prompt.trim();
+    // Comandos (/clear) e avisos do sistema (<task-notification>...) não são tarefas.
+    if (text && !text.startsWith('/') && !text.startsWith('<')) {
+      const firstLine = text.split('\n').find((l) => l.trim()) || text;
+      const short = firstLine.length > 140 ? firstLine.slice(0, 137).trimEnd() + '…' : firstLine;
+      agent.tasks = [{ ...describePrompt(text), text: short, at: new Date().toISOString() }, ...(agent.tasks || [])].slice(
+        0,
+        TASKS_KEPT,
+      );
+      saveAgents();
+    }
+  }
+
+  const next = describeHook(event);
+  if (next) setActivity(agentId, next);
+
+  switch (event.hook_event_name) {
+    case 'Notification':
+      // O "waiting for your input" de quando fica parado repete o Stop, que já avisou.
+      if (!/waiting for your input/i.test(event.message || '')) {
+        const kind = /permiss|permission|approv/i.test(event.message || '') ? 'approval' : 'question';
+        requestAttention(agent, { kind, urgent: true, body: `${next.emoji} ${next.text}` });
+        // Você já estava olhando para ele: nem chega a ficar "Chamando você".
+        if (!attention.has(agentId)) markSeen(agentId);
+      }
+      break;
+    case 'Stop': {
+      const last = agent.tasks?.[0]?.text;
+      requestAttention(agent, { kind: 'reply', urgent: false, body: last ? t('notify.finished', { task: last }) : `${next.emoji} ${next.text}` });
+      break;
+    }
+    case 'UserPromptSubmit':
+    case 'PreToolUse':
+    case 'SessionStart':
+      clearAttention(agentId); // voltou a trabalhar
+      break;
+  }
+}
+
+// ---------- Equipe: agentes vendo e chamando uns aos outros (MCP) ----------
+
+const readyAgents = new Set(); // o Claude já subiu (o SessionStart chegou)
+const readyWaiters = new Map(); // agentId -> [resolve]
+const waitingForUser = new Set(); // parado numa aprovação ou pergunta: um Enter responderia a ela
+const delegatedNow = new Set(); // o último pedido veio de outro agente
+
+const READY_TIMEOUT_MS = 45000;
+const AFTER_READY_MS = 1500; // o SessionStart chega um pouco antes de o campo aceitar texto
+const AFTER_PASTE_MS = 500; // Enter colado na colagem viraria uma linha nova
+const DELEGATION_MARK = '[Mini Office]';
+const ASKS_USER = new Set(['AskUserQuestion', 'ExitPlanMode']);
+
+function agentGone(id) {
+  readyAgents.delete(id);
+  waitingForUser.delete(id);
+  delegatedNow.delete(id);
+  for (const resolve of readyWaiters.get(id) || []) resolve(false);
+  readyWaiters.delete(id);
+}
+
+function trackTeamState(id, event) {
+  switch (event.hook_event_name) {
+    case 'SessionStart':
+      readyAgents.add(id);
+      for (const resolve of readyWaiters.get(id) || []) resolve(true);
+      readyWaiters.delete(id);
+      waitingForUser.delete(id);
+      break;
+    case 'UserPromptSubmit': {
+      waitingForUser.delete(id);
+      const prompt = String(event.prompt || '');
+      if (prompt.includes(DELEGATION_MARK)) delegatedNow.add(id);
+      else if (!prompt.trimStart().startsWith('<')) delegatedNow.delete(id); // pedido seu
+      break;
+    }
+    case 'Notification':
+      if (!/waiting for your input/i.test(event.message || '')) waitingForUser.add(id);
+      break;
+    case 'PreToolUse':
+      if (event.agent_id) break; // subagente: não diz nada sobre o campo principal
+      if (ASKS_USER.has(event.tool_name)) waitingForUser.add(id);
+      else waitingForUser.delete(id);
+      break;
+    case 'Stop':
+      waitingForUser.delete(id);
+      break;
+  }
+}
+
+function waitUntilReady(id) {
+  if (readyAgents.has(id)) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const finish = (ready) => {
+      clearTimeout(timer);
+      resolve(ready);
+    };
+    const timer = setTimeout(() => {
+      readyWaiters.set(id, (readyWaiters.get(id) || []).filter((f) => f !== finish));
+      resolve(false);
+    }, READY_TIMEOUT_MS);
+    readyWaiters.set(id, [...(readyWaiters.get(id) || []), finish]);
+  });
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// O texto vai como colagem. Tira os caracteres de controle para ele não conseguir
+// encerrar a colagem e virar comando no terminal.
+const cleanTask = (text) => String(text || '').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '').trim();
+
+const officeName = (cwd) => offices[cwd]?.name || path.basename(cwd);
+
+const visibleTo = (me) => agents.filter((a) => a.id !== me.id && (settings.agentVisibility !== 'office' || a.cwd === me.cwd));
+
+function teamMember(a) {
+  const on = running.has(a.id);
+  return {
+    id: a.id,
+    name: a.name,
+    profession: a.profession || '',
+    office: officeName(a.cwd),
+    folder: a.cwd,
+    model: a.model || 'default',
+    effort: a.effort || 'default',
+    status: on ? 'in_the_office' : 'out_of_office',
+    doingNow: on ? activity.get(a.id)?.text || '' : '',
+    instructions: (a.instructions || '').slice(0, 300),
+    recentTasks: (a.tasks || []).filter((x) => !String(x.text).startsWith('<')).slice(0, 3).map((x) => x.text),
+  };
+}
+
+async function sendTask(sender, targetId, rawTask) {
+  const task = cleanTask(rawTask);
+  if (!task) throw new Error('The task is empty.');
+  // Limite de profundidade: evita agentes passando tarefas uns para os outros sem parar.
+  if (delegatedNow.has(sender.id)) {
+    throw new Error('This task came from another agent, so you cannot pass it on. Do it yourself, or tell the user who should do it.');
+  }
+  const target = visibleTo(sender).find((a) => a.id === targetId);
+  if (!target) throw new Error('No agent with this id is visible to you. Use list_agents to get the ids.');
+
+  const { error, wasRunning } = await deliverToAgent(target, t('delegate.message', { mark: DELEGATION_MARK, name: sender.name, task }));
+  if (error === 'folderMissing') {
+    throw new Error(`The folder of ${target.name} no longer exists (${target.cwd}), so it cannot work. The task was NOT delivered. Tell the user.`);
+  }
+  if (error === 'notReady') {
+    throw new Error(`${target.name} did not get ready in time (it may be waiting on a startup prompt). The task was NOT delivered. Tell the user.`);
+  }
+  if (error === 'waiting') {
+    throw new Error(`${target.name} is waiting for the user to answer something. The task was NOT delivered. Tell the user.`);
+  }
+  if (error === 'left') throw new Error(`${target.name} left the office. The task was NOT delivered.`);
+  return `Delivered to ${target.name}${wasRunning ? '' : ' (it was out of the office, so a new session was started)'}. It starts right away. Tell the user you passed this on to ${target.name}. You will not get a reply.`;
+}
+
+// Entrega o texto como um pedido no campo do agente, iniciando-o se estiver fora.
+// Retorna { wasRunning } ou { error: 'folderMissing' | 'notReady' | 'waiting' | 'left' }.
+async function deliverToAgent(target, message) {
+  if (folderMissing(target.cwd)) return { error: 'folderMissing' };
+  const wasRunning = running.has(target.id);
+  if (!wasRunning) send('agent:autostart', target.id); // a interface cria o terminal e inicia
+  if (!(await waitUntilReady(target.id))) return { error: 'notReady' };
+  if (!wasRunning) await sleep(AFTER_READY_MS);
+  if (waitingForUser.has(target.id)) return { error: 'waiting' };
+  const proc = running.get(target.id);
+  if (!proc) return { error: 'left' };
+  proc.write(`\x1b[200~${message}\x1b[201~`);
+  await sleep(AFTER_PASTE_MS);
+  if (running.get(target.id) !== proc) return { error: 'left' };
+  proc.write('\r');
+  return { wasRunning };
+}
+
+function teamTools(me) {
+  return [
+    {
+      name: 'list_agents',
+      description:
+        'List your colleagues in Mini Office, including the ones out of the office (they can still receive tasks). Returns id, name, profession, office, status, what they are doing and recent tasks.',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      run: async () => JSON.stringify(visibleTo(me).map(teamMember), null, 1),
+    },
+    {
+      name: 'send_task',
+      description:
+        'Pass a task to a colleague. If they are out of the office, they are started in a new session first. They start working on it right away, and you do not get a reply. Write the task so it stands on its own, since they do not see this conversation. Afterwards, tell the user who you passed it to.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          agent_id: { type: 'string', description: 'The colleague id, from list_agents.' },
+          task: { type: 'string', description: 'What the colleague should do, with all the context needed.' },
+        },
+        required: ['agent_id', 'task'],
+        additionalProperties: false,
+      },
+      run: ({ agent_id, task }) => sendTask(me, agent_id, task),
+    },
+  ];
+}
+
+function handleMcpRequest(req, res, agentId) {
+  const me = findAgent(agentId);
+  // Só POST: sem canal de eventos do servidor para o cliente.
+  if (!me || req.method !== 'POST') {
+    res.writeHead(me ? 405 : 404).end();
+    return;
+  }
+  let body = '';
+  req.setEncoding('utf8');
+  req.on('data', (chunk) => {
+    body += chunk;
+    if (body.length > 2_000_000) req.destroy();
+  });
+  req.on('end', async () => {
+    let answer;
+    try {
+      answer = await mcp.handleMessage(JSON.parse(body), teamTools(me));
+    } catch (err) {
+      answer = { jsonrpc: '2.0', id: null, error: { code: -32700, message: err.message } };
+    }
+    if (!answer) return res.writeHead(202).end();
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(answer));
+  });
+}
+
+function startHookServer() {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      const route = req.url.match(/^\/mcp\/([0-9a-f]+)\/([0-9a-f-]+)$/);
+      if (route && route[1] === hookToken) return handleMcpRequest(req, res, route[2]);
+      const isUsage = req.url === `/usage/${hookToken}`;
+      const m = req.url.match(/^\/hook\/([0-9a-f]+)\/([0-9a-f-]+)$/);
+      if (req.method !== 'POST' || (!isUsage && (!m || m[1] !== hookToken))) {
+        res.writeHead(404).end();
+        return;
+      }
+      let body = '';
+      req.setEncoding('utf8');
+      req.on('data', (chunk) => {
+        body += chunk;
+        if (body.length > 2_000_000) req.destroy();
+      });
+      req.on('end', () => {
+        res.writeHead(204).end();
+        try {
+          if (isUsage) onUsage(JSON.parse(body));
+          else onHook(m[2], JSON.parse(body));
+        } catch (err) {
+          console.warn('[hooks] evento inválido', err.message);
+        }
+      });
+    });
+    server.on('error', (err) => {
+      console.warn('[hooks] servidor indisponível; atividade desligada', err.message);
+      resolve();
+    });
+    server.listen(0, '127.0.0.1', () => {
+      hookPort = server.address().port;
+      resolve();
+    });
+  });
+}
+
+function killAll() {
+  for (const id of [...running.keys()]) stopAgent(id);
+}
+
+// ---------- Janela ----------
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1300,
+    height: 820,
+    minWidth: 700,
+    minHeight: 400,
+    backgroundColor: '#1a1b1e',
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 14, y: 14 }, // centralizado na barra de cima (40px)
+    icon: APP_ICON,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+
+  // Links nunca abrem dentro do app; vão para o navegador padrão.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url);
+    return { action: 'deny' };
+  });
+
+  // Recarregar a janela (⌘R) recria a interface: encerra os processos
+  // para não deixar sessões do Claude rodando escondidas.
+  win.webContents.on('did-start-loading', killAll);
+
+  // Voltou para a janela: o agente aberto já foi visto.
+  win.on('focus', () => {
+    if (viewingId) markSeen(viewingId);
+    checkFolders();
+  });
+
+  win.on('closed', () => {
+    win = null;
+  });
+}
+
+function send(channel, ...args) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
+}
+
+// ---------- IPC ----------
+
+ipcMain.handle('settings:get', () => publicSettings());
+
+ipcMain.handle('settings:set', (_e, patch) => {
+  const before = settings.language;
+  settings = cleanSettings(patch || {}, settings);
+  saveSettings();
+  updateBadge();
+  if (settings.language !== before) changeLanguage();
+  return publicSettings();
+});
+
+// Textos da interface no idioma escolhido (com o inglês por baixo).
+ipcMain.handle('i18n:get', () => i18n.bundle());
+ipcMain.handle('usage:get', () => usageState);
+ipcMain.handle('usage:label', (_e, account, label) => setUsageState(usage.setLabel(usageState, account, label)));
+
+ipcMain.handle('me:get', () => me);
+ipcMain.handle('me:update', (_e, { name, appearance }) => {
+  me = { name: String(name || '').trim().slice(0, 40), appearance };
+  saveAgents();
+  return me;
+});
+
+function changeLanguage() {
+  i18n.setLanguage(settings.language);
+  send('i18n:changed', i18n.bundle());
+}
+
+// Volta tudo para o config.json do projeto.
+ipcMain.handle('settings:reset', () => {
+  const before = settings.language;
+  settings = baseSettings();
+  if (settings.language !== before) changeLanguage();
+  try {
+    fs.rmSync(settingsFile, { force: true });
+  } catch {}
+  updateBadge();
+  return publicSettings();
+});
+
+ipcMain.on('settings:reveal', () => {
+  if (fs.existsSync(settingsFile)) shell.showItemInFolder(settingsFile);
+  else shell.openPath(path.dirname(settingsFile));
+});
+
+ipcMain.handle('app:about', () => ({
+  author: require('../package.json').author,
+  version: app.getVersion(),
+}));
+
+ipcMain.handle('dialog:pickFolder', async (_e, defaultPath, title) => {
+  const result = await dialog.showOpenDialog(win, {
+    title: title || t('dialog.pickFolder'),
+    defaultPath,
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  return result.canceled ? null : result.filePaths[0];
+});
+
+ipcMain.handle('agents:list', () => agents.map(publicAgent));
+
+ipcMain.handle('offices:list', () => ({ offices, order: officeOrder, notes: projectNotes, pending: pendingOffices() }));
+
+// Atualiza só os campos enviados (nome, descrição, recolhido).
+ipcMain.handle('offices:update', (_e, cwd, patch) => {
+  const office = { name: path.basename(cwd), description: '', ...offices[cwd] };
+  if (patch.name !== undefined) office.name = patch.name.trim() || path.basename(cwd);
+  if (patch.description !== undefined) office.description = patch.description.trim();
+  if (patch.collapsed !== undefined) office.collapsed = !!patch.collapsed;
+  offices[cwd] = office;
+  saveAgents();
+  return office;
+});
+
+// A pasta do escritório foi renomeada ou movida: passa os agentes, os dados do escritório
+// e o histórico do Claude Code para o caminho novo.
+ipcMain.handle('offices:relink', (_e, from, to) => {
+  if (!folderMissing(from)) return { error: 'notMissing' };
+  if (typeof to !== 'string' || !path.isAbsolute(to) || folderMissing(to)) return { error: 'notFound' };
+  const moved = agents.filter((a) => a.cwd === from);
+  // Uma sessão aberta continua escrevendo no histórico antigo enquanto ele muda de lugar.
+  if (moved.some((a) => running.has(a.id))) return { error: 'running' };
+
+  moveClaudeProject(from, to);
+  for (const agent of moved) agent.cwd = to;
+
+  // Se o destino já é um escritório, os agentes entram nele e ele continua como está.
+  const office = offices[from];
+  delete offices[from];
+  if (office && !offices[to]) {
+    offices[to] = office.name === path.basename(from) ? { ...office, name: path.basename(to) } : office;
+  }
+  officeOrder = officeOrder.includes(to)
+    ? officeOrder.filter((c) => c !== from)
+    : officeOrder.map((c) => (c === from ? to : c));
+  if (boards[from]) {
+    boards[to] = [...(boards[to] || []), ...boards[from]];
+    delete boards[from];
+  }
+  if (projectNotes[from]) {
+    projectNotes[to] = [projectNotes[to], projectNotes[from]].filter(Boolean).join('\n\n');
+    delete projectNotes[from];
+  }
+
+  saveAgents();
+  checkFolders();
+  return { agents: moved.map(publicAgent), offices, order: officeOrder, notes: projectNotes, pending: pendingOffices() };
+});
+
+ipcMain.handle('offices:reorder', (_e, cwds) => {
+  officeOrder = cwds.filter((c) => typeof c === 'string');
+  saveAgents();
+});
+
+// Reordena os agentes conforme a lista de ids; quem não estiver nela mantém a posição relativa no fim.
+ipcMain.handle('agents:reorder', (_e, ids) => {
+  const pos = new Map(ids.map((id, i) => [id, i]));
+  agents = agents
+    .map((a, i) => ({ a, i }))
+    .sort((x, y) => (pos.get(x.a.id) ?? ids.length + x.i) - (pos.get(y.a.id) ?? ids.length + y.i))
+    .map(({ a }) => a);
+  saveAgents();
+});
+
+ipcMain.handle('agents:create', (_e, { name, cwd, profession, instructions, appearance, model, effort }) => {
+  const agent = {
+    id: crypto.randomUUID(),
+    sessionId: null, // criado quando o agente inicia
+    name: name.trim() || path.basename(cwd),
+    cwd,
+    profession: (profession || '').trim(),
+    instructions: instructions || '',
+    appearance: appearance || null,
+    model: pick(model, MODELS),
+    effort: pick(effort, EFFORTS),
+    createdAt: new Date().toISOString(),
+  };
+  agents.push(agent);
+  saveAgents();
+  return publicAgent(agent);
+});
+
+// Retorna a definição atualizada e se é preciso reiniciar a sessão
+// para as mudanças valerem.
+// O visual não exige reinício; nome, instruções, modelo e effort sim.
+ipcMain.handle('agents:update', (_e, id, patch) => {
+  const agent = findAgent(id);
+  if (!agent) return null;
+  const name = patch.name !== undefined ? patch.name.trim() || agent.name : agent.name;
+  const instructions = patch.instructions ?? agent.instructions;
+  const profession = patch.profession !== undefined ? patch.profession.trim() : agent.profession || '';
+  const model = patch.model !== undefined ? pick(patch.model, MODELS) : agent.model || '';
+  const effort = patch.effort !== undefined ? pick(patch.effort, EFFORTS) : agent.effort || '';
+  const needsRestart =
+    running.has(id) &&
+    (agent.name !== name ||
+      agent.instructions !== instructions ||
+      (agent.profession || '') !== profession ||
+      (agent.model || '') !== model ||
+      (agent.effort || '') !== effort);
+  agent.name = name;
+  agent.model = model;
+  agent.effort = effort;
+  agent.profession = profession;
+  agent.instructions = instructions;
+  if (patch.appearance) agent.appearance = patch.appearance;
+  saveAgents();
+  return { agent: publicAgent(agent), needsRestart };
+});
+
+// ---------- Notas (texto livre, por projeto e por agente) ----------
+
+ipcMain.handle('notes:setProject', (_e, cwd, text) => {
+  if (text) projectNotes[cwd] = String(text);
+  else delete projectNotes[cwd];
+  saveAgents();
+});
+
+ipcMain.handle('notes:setAgent', (_e, id, text) => {
+  const agent = findAgent(id);
+  if (!agent) return;
+  agent.notes = String(text || '');
+  saveAgents();
+});
+
+// ---------- Quadro de tarefas (um por pasta) ----------
+
+const CARD_TITLE_MAX = 300;
+const cleanCardTitle = (title) => String(title || '').trim().slice(0, CARD_TITLE_MAX);
+
+// Pastas com tarefa ainda não concluída. Elas continuam na lista mesmo sem agentes.
+function pendingOffices() {
+  return Object.keys(boards).filter((cwd) => boards[cwd].some((card) => card.column !== 'done'));
+}
+
+function saveBoard(cwd, cards) {
+  if (cards.length) boards[cwd] = cards;
+  else delete boards[cwd];
+  saveAgents();
+  send('boards:pending', pendingOffices());
+  return cards;
+}
+
+ipcMain.handle('boards:list', (_e, cwd) => boards[cwd] || []);
+
+ipcMain.handle('boards:add', (_e, cwd, rawTitle) => {
+  const cards = boards[cwd] || [];
+  const title = cleanCardTitle(rawTitle);
+  if (!title) return cards;
+  return saveBoard(cwd, [...cards, { id: crypto.randomUUID(), title, column: 'todo', createdAt: new Date().toISOString() }]);
+});
+
+ipcMain.handle('boards:rename', (_e, cwd, id, rawTitle) => {
+  const cards = boards[cwd] || [];
+  const card = cards.find((c) => c.id === id);
+  const title = cleanCardTitle(rawTitle);
+  if (!card || !title) return cards;
+  card.title = title;
+  return saveBoard(cwd, cards);
+});
+
+// Põe o card na coluna, antes de beforeId (sem beforeId, no fim da coluna).
+ipcMain.handle('boards:move', (_e, cwd, id, column, beforeId) => {
+  const cards = boards[cwd] || [];
+  const card = cards.find((c) => c.id === id);
+  const validColumn = column === 'todo' || column === 'done' || column === 'me' || agents.some((a) => a.id === column && a.cwd === cwd);
+  if (!card || !validColumn) return cards;
+  if (card.column !== column) delete card.startedAt; // na coluna nova, ainda não foi iniciada
+  card.column = column;
+  const rest = cards.filter((c) => c !== card);
+  const at = rest.findIndex((c) => c.id === beforeId);
+  rest.splice(at < 0 ? rest.length : at, 0, card);
+  return saveBoard(cwd, rest);
+});
+
+// "Iniciar tarefa": o título do card chega ao agente da coluna como um pedido seu.
+const startingCards = new Set();
+
+ipcMain.handle('boards:start', async (_e, cwd, id) => {
+  const card = (boards[cwd] || []).find((c) => c.id === id);
+  const target = card && agents.find((a) => a.id === card.column && a.cwd === cwd);
+  if (!target || card.startedAt || startingCards.has(id)) return { cards: boards[cwd] || [] };
+  startingCards.add(id);
+  const { error } = await deliverToAgent(target, cleanTask(card.title)).finally(() => startingCards.delete(id));
+  if (!error) {
+    card.startedAt = new Date().toISOString();
+    saveAgents();
+  }
+  return { cards: boards[cwd] || [], error };
+});
+
+ipcMain.handle('boards:delete', (_e, cwd, id) => saveBoard(cwd, (boards[cwd] || []).filter((c) => c.id !== id)));
+
+// Tag da tarefa em que o agente está (texto + link opcional). Não reinicia a sessão.
+function normalizeUrl(raw) {
+  const url = String(raw || '').trim();
+  if (!url) return '';
+  if (/^https?:\/\//i.test(url)) return url;
+  if (/^[\w.-]+\.[a-z]{2,}(\/|$|:)/i.test(url)) return `https://${url}`;
+  return '';
+}
+
+ipcMain.handle('agents:setTask', (_e, id, task) => {
+  const agent = findAgent(id);
+  if (!agent) return null;
+  const text = String(task?.text || '').trim().slice(0, 60);
+  const url = normalizeUrl(task?.url);
+  agent.task = text || url ? { text: text || url, url } : null;
+  saveAgents();
+  return publicAgent(agent);
+});
+
+ipcMain.handle('agents:delete', (_e, id) => {
+  stopAgent(id);
+  clearAttention(id);
+  // As tarefas de quem saiu voltam para o To-do.
+  for (const card of boards[findAgent(id)?.cwd] || []) {
+    if (card.column !== id) continue;
+    card.column = 'todo';
+    delete card.startedAt;
+  }
+  agents = agents.filter((a) => a.id !== id);
+  saveAgents();
+});
+
+// Últimas tarefas: as registradas pelos hooks; para agentes antigos, as do histórico da sessão.
+ipcMain.handle('agents:tasks', (_e, id) => {
+  const agent = findAgent(id);
+  if (!agent) return [];
+  // Filtra avisos do sistema gravados antes de serem ignorados no hook.
+  const tasks = (agent.tasks || []).filter((t) => !String(t.text).startsWith('<'));
+  if (tasks.length) return tasks.slice(0, 6);
+  return recentTasks(findSessionFile(agent.sessionId));
+});
+
+// resume = true: "Continuar a última sessão"; senão começa uma conversa nova.
+ipcMain.handle('agents:start', (_e, id, cols, rows, resume) => {
+  const agent = findAgent(id);
+  return agent ? startAgent(agent, cols, rows, { resume: !!resume }) : false;
+});
+
+ipcMain.handle('folders:missing', () => checkFolders());
+
+// Última sessão do agente, para a tela de fora do expediente oferecer "Continuar".
+ipcMain.handle('agents:lastSession', (_e, id) => {
+  const agent = findAgent(id);
+  const file = agent && sessionFileOf(agent);
+  if (!file) return null;
+  let at = agent.sessionAt || null;
+  try {
+    at = fs.statSync(file).mtime.toISOString(); // última vez que a conversa mudou
+  } catch {}
+  return { sessionId: agent.sessionId, at };
+});
+
+// Finalizar expediente: encerra a sessão do Claude, o agente continua na lista.
+ipcMain.handle('agents:stop', (_e, id) => stopAgent(id));
+
+ipcMain.handle('agents:restart', (_e, id, cols, rows) => {
+  const agent = findAgent(id);
+  if (!agent || folderMissing(agent.cwd)) return false; // não derruba a sessão sem poder voltar
+  stopAgent(id);
+  // Reinício por mudança no agente: a conversa continua.
+  return startAgent(agent, cols, rows, { resume: true });
+});
+
+ipcMain.on('agents:viewing', (_e, id) => {
+  viewingId = id || null;
+  if (viewingId && windowFocused()) markSeen(viewingId);
+});
+
+ipcMain.on('pty:write', (_e, id, data) => running.get(id)?.write(data));
+
+ipcMain.on('pty:resize', (_e, id, cols, rows) => {
+  if (cols > 0 && rows > 0) running.get(id)?.resize(cols, rows);
+});
+
+ipcMain.on('open:external', (_e, url) => {
+  if (/^https?:\/\//.test(url)) shell.openExternal(url);
+});
+
+// ---------- Ciclo de vida ----------
+
+const APP_ICON = path.join(__dirname, '..', 'build', 'icon.png');
+const USAGE_REFRESH_MS = 15 * 60 * 1000;
+
+app.whenReady().then(async () => {
+  // No `npm start` o app roda dentro do Electron, que tem o ícone dele; troca pelo nosso.
+  if (process.platform === 'darwin' && fs.existsSync(APP_ICON)) app.dock?.setIcon(APP_ICON);
+  loadSettings();
+  loadUsage();
+  await startHookServer();
+  loadAgents();
+  createWindow();
+  refreshUsage();
+  // Sem agente respondendo (o Codex nunca responde aqui), os números ficariam parados.
+  setInterval(refreshUsage, USAGE_REFRESH_MS);
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  killAll();
+  app.quit();
+});
+
+app.on('before-quit', killAll);
