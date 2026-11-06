@@ -79,10 +79,13 @@ deixa registro no histórico, então há mais duas checagens:
 
 ## Consumo das contas
 
-O rodapé da lista lateral mostra quanto de cada assinatura já foi usado nos limites de
-5 horas e 7 dias, e quanto falta para cada um reiniciar. A barra fica laranja a partir
+O painel acima do rodapé da lista lateral mostra quanto de cada assinatura já foi usado nos
+limites de 5 horas e 7 dias, e quanto falta para cada um reiniciar. A barra fica laranja a partir
 de 75% e vermelha a partir de 90%. Passar o mouse na barra mostra a data do reinício e a da
 última atualização; passar no nome mostra o e-mail e o plano.
+
+O ícone de status no rodapé abre e fecha o painel. A cor dele segue o limite mais alto entre todas
+as contas, então o aviso continua visível com o painel fechado.
 
 Ao abrir o app, e depois a cada 15 minutos, `src/usage-probe.js` procura as instalações
 (`~/.claude`, `~/.claude-*`, `~/.codex`, `~/.codex-*`, `$CLAUDE_CONFIG_DIR`, `$CODEX_HOME`) e
@@ -137,9 +140,9 @@ não reinicia a sessão.
 
 ## Eu
 
-Você também tem um avatar, na linha logo acima do consumo da conta, na lista lateral. Clicar nela
-abre o editor de nome e aparência. Na primeira vez o nome é **Eu** e a aparência é sorteada. Os
-dados ficam no `agents.json` e valem para todos os escritórios.
+Você também tem um avatar, no rodapé da lista lateral. Clicar nele abre o editor de nome e
+aparência. Na primeira vez o nome é o primeiro nome da sua conta do macOS e a aparência é sorteada.
+Os dados ficam no `agents.json` e valem para todos os escritórios.
 
 ## Quadro de tarefas
 
@@ -234,8 +237,6 @@ O `npm run package` só gera o app em `dist/`. O `node-pty` fica fora do `app.as
   mantém o agente na lista) e Demitir (tira o agente da lista)
 - Duplo clique: inicia uma sessão nova se o agente estiver fora do escritório; se já estiver
   trabalhando, edita o agente
-- `⌘E`: editar o agente
-- `⌘1`–`⌘9`: alternar entre agentes
 - `⌘,`: ajustes
 - `⌘K` ou `Ctrl+K`: buscar um agente; `⌘[` / `⌘]`: voltar e avançar entre agentes
 - Agente fora do expediente mostra "não está no escritório", o botão

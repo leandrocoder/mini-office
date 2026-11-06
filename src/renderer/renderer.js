@@ -42,6 +42,7 @@ const THEME = {
 };
 
 const LAST_ACTIVE_KEY = 'mini-office:lastActive';
+const USAGE_COLLAPSED_KEY = 'mini-office:usageCollapsed';
 
 // ---------- Idioma ----------
 
@@ -260,7 +261,7 @@ function groupedAgents() {
   return groups;
 }
 
-// Ordem visual dos agentes (usada pelo ⌘1–9).
+// Ordem visual dos agentes.
 function orderedIds() {
   return [...groupedAgents().values()].flat().map((a) => a.def.id);
 }
@@ -558,9 +559,8 @@ function ensureTerminal(agent) {
 
   term.attachCustomKeyEventHandler((ev) => {
     // Atalhos do app não vão para o terminal.
-    if (ev.metaKey && ['t', 'e', ',', '[', ']', 'k'].includes(ev.key)) return false;
+    if (ev.metaKey && ['t', ',', '[', ']', 'k'].includes(ev.key)) return false;
     if (ev.ctrlKey && ev.key === 'k') return false; // abre a busca de agentes
-    if (ev.metaKey && /^[1-9]$/.test(ev.key)) return false;
     // Shift+Enter = nova linha no Claude Code (envia ESC + CR).
     if (ev.key === 'Enter' && ev.shiftKey && !ev.metaKey && !ev.ctrlKey) {
       if (ev.type === 'keydown' && agent.running) window.api.write(id, '\x1b\r');
@@ -1107,7 +1107,7 @@ function openMeForm() {
   form.classList.add('me-mode');
   fTitle.textContent = t('me.editTitle');
   fSave.textContent = t('form.save');
-  fName.value = meName();
+  fName.value = me.name;
   draftLook = { ...me.appearance };
   paintLook();
   modal.classList.remove('hidden');
@@ -2161,13 +2161,6 @@ document.addEventListener('keydown', (ev) => {
   } else if (ev.key === 't') {
     ev.preventDefault();
     openForm();
-  } else if (ev.key === 'e' && activeId) {
-    ev.preventDefault();
-    openForm(activeId);
-  } else if (/^[1-9]$/.test(ev.key)) {
-    ev.preventDefault();
-    const id = orderedIds()[Number(ev.key) - 1];
-    if (id) activate(id);
   }
 });
 
@@ -2193,16 +2186,25 @@ function usageLeft(ms) {
   return t('usage.leftMinutes', { m });
 }
 
+// A janela já virou e nenhum agente respondeu depois disso: o consumo zerou.
+// Janela sem uso pode vir sem data de reinício (resetsAt null).
+const usageExpired = (w) => !!w.resetsAt && w.resetsAt <= Date.now();
+const usagePercent = (w) => (usageExpired(w) ? 0 : Math.round(w.percent));
+
+function usageLevel(percent) {
+  if (percent >= 90) return 'critical';
+  if (percent >= 75) return 'warn';
+  return 'ok';
+}
+
 function usageRow(label, name, w, updatedAt) {
-  // A janela já virou e nenhum agente respondeu depois disso: o consumo zerou.
-  // Janela sem uso pode vir sem data de reinício (resetsAt null).
-  const expired = !!w.resetsAt && w.resetsAt <= Date.now();
-  const percent = expired ? 0 : Math.round(w.percent);
+  const expired = usageExpired(w);
+  const percent = usagePercent(w);
+  const level = usageLevel(percent);
 
   const row = document.createElement('div');
   row.className = 'usage-row';
-  if (percent >= 90) row.classList.add('critical');
-  else if (percent >= 75) row.classList.add('warn');
+  if (level !== 'ok') row.classList.add(level);
 
   const when = (ms) => new Date(ms).toLocaleString(i18n.locale, { dateStyle: 'short', timeStyle: 'short' });
   row.title = [
@@ -2278,7 +2280,33 @@ function editUsageLabel(account, nameEl) {
   input.select();
 }
 
+const usageSection = document.getElementById('usage');
+const usageToggle = document.getElementById('usage-toggle');
+
+// O ícone mostra a cor do limite mais próximo de acabar, mesmo com o painel fechado.
+function renderUsageToggle() {
+  const percents = Object.values(usageState)
+    .flatMap(({ windows }) => [windows?.fiveHour, windows?.sevenDay])
+    .filter(Boolean)
+    .map(usagePercent);
+  const highest = percents.length ? Math.max(...percents) : null;
+  const label = t(usageSection.hidden ? 'usage.show' : 'usage.hide');
+  const title = highest === null ? label : `${label}\n${t('usage.highest', { percent: highest })}`;
+  usageToggle.dataset.level = highest === null ? 'none' : usageLevel(highest);
+  usageToggle.setAttribute('aria-expanded', String(!usageSection.hidden));
+  usageToggle.setAttribute('aria-label', title);
+  usageToggle.title = title;
+}
+
+usageSection.hidden = localStorage.getItem(USAGE_COLLAPSED_KEY) === 'true';
+usageToggle.addEventListener('click', () => {
+  usageSection.hidden = !usageSection.hidden;
+  localStorage.setItem(USAGE_COLLAPSED_KEY, String(usageSection.hidden));
+  renderUsageToggle();
+});
+
 function renderUsage() {
+  renderUsageToggle();
   // Repintar agora apagaria o que a pessoa está digitando; a edição repinta ao fechar.
   if (usageEditing) return;
   const root = document.getElementById('usage-accounts');

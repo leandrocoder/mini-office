@@ -46,15 +46,20 @@
           </div>
         </div>
         <div id="agent-list"></div>
-        <button id="me-row" type="button" data-i18n-title="me.edit">
-          <img id="me-avatar" alt="" draggable="false" />
-          <span id="me-name"></span>
-        </button>
         <section id="usage" data-i18n-aria-label="usage.title">
           <h3 data-i18n="usage.title"></h3>
           <div id="usage-accounts"></div>
         </section>
-        <div class="sidebar-hint" data-i18n="sidebar.hint"></div>
+        <div id="sidebar-footer">
+          <button id="me-row" type="button" data-i18n-title="me.edit">
+            <img id="me-avatar" alt="" draggable="false" />
+            <span id="me-name"></span>
+          </button>
+          <span class="sidebar-hint" data-i18n="sidebar.hint"></span>
+          <button id="usage-toggle" type="button" aria-controls="usage">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 12a6 6 0 1 1 11 0" /><path d="m8 9.5 2.5-3" /></svg>
+          </button>
+        </div>
       </aside>
 
       <main id="main">

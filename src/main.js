@@ -5,7 +5,7 @@ const os = require('os');
 const crypto = require('crypto');
 const http = require('http');
 const pty = require('node-pty');
-const { execFile } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
 const { describeHook, describePrompt, recentTasks } = require('./activity');
 const background = require('./background');
 const mcp = require('./mcp');
@@ -137,6 +137,20 @@ function loadAgents() {
     me = {};
     projectNotes = {};
   }
+  if (!me.name || PLACEHOLDER_ME_NAMES.includes(me.name)) me.name = systemFirstName();
+}
+
+// O formulário de perfil já gravou o texto padrão (me.defaultName) como se fosse o nome.
+const PLACEHOLDER_ME_NAMES = ['Me', 'Eu', 'Yo'];
+
+function systemFirstName() {
+  let fullName = '';
+  try {
+    fullName = execFileSync('/usr/bin/id', ['-F'], { encoding: 'utf8' }).trim();
+  } catch {
+    // sem nome completo no sistema: fica com o usuário
+  }
+  return (fullName || os.userInfo().username).split(/\s+/)[0];
 }
 
 function saveAgents() {
