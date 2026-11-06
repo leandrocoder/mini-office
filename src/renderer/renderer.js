@@ -1748,6 +1748,62 @@ function editCard(el, card) {
   box.select();
 }
 
+// Um clique abre a tarefa; espera um pouco porque dois cliques renomeiam o card.
+const CARD_CLICK_MS = 250;
+let cardClickTimer = null;
+const cardModal = document.getElementById('card-modal');
+const cardForm = document.getElementById('card-form');
+const cName = document.getElementById('c-name');
+const cDetails = document.getElementById('c-details');
+let openedCard = null; // { cwd, id, title, details } como estava ao abrir
+
+async function openCardForm(card) {
+  const cwd = boardCwd;
+  if (!cwd) return;
+  const details = card.hasDetails ? await window.api.getCardDetails(cwd, card.id) : '';
+  if (boardCwd !== cwd) return;
+  openedCard = { cwd, id: card.id, title: card.title, details };
+  cName.value = card.title;
+  cDetails.value = details;
+  cardModal.classList.remove('hidden');
+  cDetails.focus();
+}
+
+function closeCardForm() {
+  const changed = cName.value !== openedCard.title || cDetails.value !== openedCard.details;
+  if (changed && !confirm(t('confirm.discardCard'))) return;
+  hideCardForm();
+}
+
+function hideCardForm() {
+  cardModal.classList.add('hidden');
+  openedCard = null;
+  boardAdd.focus();
+}
+
+cardForm.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const title = cName.value.trim();
+  if (!title) return cName.focus();
+  const { cwd, id } = openedCard;
+  try {
+    const cards = await window.api.saveCard(cwd, id, { title, details: cDetails.value });
+    if (boardCwd === cwd) {
+      boardCards = cards;
+      renderBoard();
+    }
+    hideCardForm();
+  } catch (err) {
+    console.error('falha ao salvar a tarefa', err);
+    alert(t('board.saveError')); // o formulário continua aberto para não perder o texto
+  }
+});
+
+document.getElementById('c-cancel').addEventListener('click', closeCardForm);
+cardModal.addEventListener('mousedown', (ev) => {
+  if (ev.target === cardModal) closeCardForm();
+});
+
 // Entrega o card ao agente da coluna. Agente fora do escritório inicia primeiro, por isso a espera.
 async function startCard(card, agent) {
   const cwd = boardCwd;
@@ -1799,9 +1855,25 @@ function renderCard(card, agent) {
   });
   del.hidden = starting;
   el.append(text, del);
+  if (card.hasDetails) {
+    const mark = document.createElement('span');
+    mark.className = 'card-details-mark';
+    mark.title = t('board.hasDetails');
+    mark.setAttribute('aria-label', t('board.hasDetails'));
+    mark.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h6" /></svg>';
+    el.appendChild(mark);
+  }
   if (agent) el.appendChild(renderCardStart(card, agent));
+  const ignoresClick = (ev) => starting || ev.target.closest('button, .card-edit');
+  el.addEventListener('click', (ev) => {
+    if (ignoresClick(ev) || ev.detail !== 1) return;
+    clearTimeout(cardClickTimer);
+    cardClickTimer = setTimeout(() => openCardForm(card), CARD_CLICK_MS);
+  });
   el.addEventListener('dblclick', (ev) => {
-    if (!starting && !ev.target.closest('button')) editCard(el, card);
+    if (ignoresClick(ev)) return;
+    clearTimeout(cardClickTimer);
+    editCard(el, card);
   });
   el.addEventListener('dragstart', (ev) => {
     draggingCard = card.id;
@@ -1936,7 +2008,7 @@ function renderBoardFilter(assignees, selected) {
           if (selected.size === assignees.length) selected.clear();
           renderBoard();
         },
-        { avatar: c.avatar, profession: c.chip ? c.title : c.role },
+        { avatar: c.avatar, profession: c.id === 'me' ? t('me.role') : c.role },
       ),
     ),
   );
@@ -2127,6 +2199,11 @@ document.addEventListener('keydown', (ev) => {
   }
   if (!taskModal.classList.contains('hidden')) {
     if (ev.key === 'Escape') closeTaskForm();
+    return;
+  }
+  if (!cardModal.classList.contains('hidden')) {
+    if (ev.key === 'Escape') closeCardForm();
+    if (ev.key === 'Enter' && ev.metaKey) cardForm.requestSubmit();
     return;
   }
   if (!officeModal.classList.contains('hidden')) {

@@ -736,11 +736,23 @@ button {
   image-rendering: pixelated;
 }
 
-#me-name {
+#me-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+#me-name,
+#me-role {
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+#me-role {
+  font-size: 12px;
+  color: var(--accent);
 }
 
 .me-only {
@@ -1959,6 +1971,39 @@ button {
   display: block;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.card-details-mark {
+  display: block;
+  width: 14px;
+  height: 14px;
+  margin-top: 4px;
+  color: var(--muted);
+}
+
+.card-details-mark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+#card-form {
+  width: min(720px, calc(100vw - 48px));
+}
+
+#card-form #c-name {
+  flex: none;
+  min-height: 0;
+}
+
+#card-form #c-details {
+  flex: none;
+  min-height: 320px;
+  resize: vertical;
 }
 
 .card-delete {

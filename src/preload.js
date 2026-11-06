@@ -33,6 +33,8 @@ contextBridge.exposeInMainWorld('api', {
   listCards: (cwd) => ipcRenderer.invoke('boards:list', cwd),
   addCard: (cwd, title) => ipcRenderer.invoke('boards:add', cwd, title),
   renameCard: (cwd, id, title) => ipcRenderer.invoke('boards:rename', cwd, id, title),
+  getCardDetails: (cwd, id) => ipcRenderer.invoke('boards:details', cwd, id),
+  saveCard: (cwd, id, card) => ipcRenderer.invoke('boards:save', cwd, id, card),
   moveCard: (cwd, id, column, beforeId) => ipcRenderer.invoke('boards:move', cwd, id, column, beforeId),
   startCard: (cwd, id) => ipcRenderer.invoke('boards:start', cwd, id),
   deleteCard: (cwd, id) => ipcRenderer.invoke('boards:delete', cwd, id),

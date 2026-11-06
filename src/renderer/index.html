@@ -53,7 +53,10 @@
         <div id="sidebar-footer">
           <button id="me-row" type="button" data-i18n-title="me.edit">
             <img id="me-avatar" alt="" draggable="false" />
-            <span id="me-name"></span>
+            <span id="me-text">
+              <span id="me-name"></span>
+              <span id="me-role" data-i18n="me.role"></span>
+            </span>
           </button>
           <span class="sidebar-hint" data-i18n="sidebar.hint"></span>
           <button id="usage-toggle" type="button" aria-controls="usage">
@@ -220,6 +223,25 @@
       </form>
     </div>
 
+
+    <div id="card-modal" class="modal hidden">
+      <form id="card-form" class="dialog" autocomplete="off">
+        <h2 data-i18n="board.detailsTitle"></h2>
+
+        <label for="c-name" data-i18n="board.cardName"></label>
+        <textarea id="c-name" rows="2" maxlength="300"></textarea>
+
+        <label for="c-details" data-i18n="board.details"></label>
+        <textarea id="c-details" maxlength="100000" data-i18n-placeholder="board.detailsPlaceholder"></textarea>
+        <p class="hint" data-i18n="board.detailsHint"></p>
+
+        <div class="form-actions">
+          <span class="spacer"></span>
+          <button type="button" id="c-cancel" data-i18n="form.cancel"></button>
+          <button type="submit" class="primary" data-i18n="form.save"></button>
+        </div>
+      </form>
+    </div>
 
     <div id="office-modal" class="modal hidden">
       <form id="office-form" class="dialog" autocomplete="off">

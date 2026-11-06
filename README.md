@@ -10,8 +10,8 @@ pasta). Clicar no cabeçalho recolhe/expande o escritório. Escritórios e agent
 são reordenados arrastando (agentes só dentro do próprio escritório). A ordem e
 o estado recolhido ficam salvos.
 
-Agentes e escritórios ficam salvos em `~/Library/Application Support/mini-office/agents.json`
-e voltam quando o app reabre. As instruções vão para o Claude via
+Agentes e escritórios ficam salvos em `~/Library/Application Support/mini-office/store/`
+e voltam quando o app reabre (veja [Onde os dados ficam](#onde-os-dados-ficam)). As instruções vão para o Claude via
 `--append-system-prompt`, junto com o nome e a profissão.
 
 **Iniciar trabalho** sempre começa uma conversa nova. Embaixo dele, o link
@@ -142,7 +142,7 @@ não reinicia a sessão.
 
 Você também tem um avatar, no rodapé da lista lateral. Clicar nele abre o editor de nome e
 aparência. Na primeira vez o nome é o primeiro nome da sua conta do macOS e a aparência é sorteada.
-Os dados ficam no `agents.json` e valem para todos os escritórios.
+Os dados ficam no `store/app.json` e valem para todos os escritórios.
 
 ## Quadro de tarefas
 
@@ -163,7 +163,7 @@ para ela para atribuir a tarefa a você. Ela não tem **Iniciar tarefa**: quando
 card para **Concluído**.
 
 Arrastar para a coluna de um agente só registra quem vai fazer. Para ele começar, clique
-em **Iniciar tarefa** no card: o título chega ao agente como um pedido seu. Se ele estiver
+em **Iniciar tarefa** no card: o título e os detalhes chegam ao agente como um pedido seu. Se ele estiver
 fora do escritório, o app inicia uma sessão nova antes. A entrega é recusada, com um aviso,
 se ele estiver parado numa aprovação ou pergunta sua. Mudar o card de coluna libera o botão
 de novo, e mover para **Concluído** continua manual.
@@ -174,7 +174,29 @@ do projeto. No lugar dos agentes aparece **Tarefas pendentes**, **Notas** ou **T
 notas**: com tarefas, clicar abre o quadro; só com notas, abre as notas. Quando não sobra nada, ele
 sai da lista ao fechar o quadro ou as notas. Os cards concluídos continuam salvos e voltam a
 aparecer se um agente entrar nessa pasta. O quadro fica salvo no
-`agents.json`, e acompanha a pasta se ela for renomeada.
+`board.json` do escritório, e acompanha a pasta se ela for renomeada.
+
+Um clique no card abre a tarefa, com o título e um texto longo de detalhes (até 100 mil caracteres).
+Dois cliques renomeiam direto no card. Um card com detalhes mostra um ícone de linhas.
+
+## Onde os dados ficam
+
+Tudo fica em `~/Library/Application Support/mini-office/`, dividido em arquivos pequenos:
+
+```
+store/
+  app.json                    seu perfil e a ordem dos agentes e escritórios
+  agents/<id>.json            um agente
+  offices/<hash>/office.json  nome, descrição e notas do escritório
+  offices/<hash>/board.json   cards do quadro
+  corrupt/                    arquivos que não deu para ler
+task-details/<cardId>.md      texto longo de cada tarefa, em texto puro
+```
+
+Salvar regrava só os arquivos que mudaram. Um arquivo ilegível vai para `store/corrupt/`, o app avisa
+e carrega todo o resto. Na primeira abertura, o antigo `agents.json` é convertido e fica guardado como
+`agents.json.v1.bak`. Se a conversão falhar, o app continua usando o `agents.json` e tenta de novo na
+próxima abertura.
 
 ## Notas
 
@@ -186,7 +208,7 @@ você digita.
 - **Notas do agente:** `⋯` → **Notas…** no card do agente. O botão **← Notas do projeto**
   volta para as notas da pasta dele.
 
-As notas ficam no `agents.json`: as do projeto acompanham a pasta se ela for renomeada, e as
+As notas do projeto ficam no `office.json` e as do agente no arquivo dele. As do projeto acompanham a pasta se ela for renomeada, e as
 do agente são apagadas se ele for demitido, com um aviso na confirmação. Os agentes não leem
 as notas.
 

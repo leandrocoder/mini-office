@@ -9,6 +9,7 @@ const { execFile, execFileSync } = require('child_process');
 const { describeHook, describePrompt, recentTasks } = require('./activity');
 const background = require('./background');
 const mcp = require('./mcp');
+const { openStore } = require('./store');
 const usage = require('./usage');
 const usageProbe = require('./usage-probe');
 const i18n = require('./i18n');
@@ -21,8 +22,8 @@ let offices = {}; // cwd -> { name, description, collapsed }: cada pasta é um e
 let officeOrder = []; // ordem dos escritórios na lista (cwds)
 let me = {}; // a pessoa que usa o app: { name, appearance }; vale para todos os escritórios
 let projectNotes = {}; // cwd -> texto livre (as notas de cada agente ficam no próprio agente)
-let boards = {}; // cwd -> [{ id, title, column, createdAt }]; column = 'todo', 'done', 'me' ou id de um agente da pasta
-let storeFile = null;
+let boards = {}; // cwd -> [{ id, title, column, createdAt, hasDetails }]; column = 'todo', 'done', 'me' ou id de um agente da pasta
+let store = null;
 let win = null;
 const activity = new Map(); // agentId -> { emoji, text } enquanto trabalha
 const attention = new Map(); // agentId -> 'reply' | 'approval' | 'question': esperando você (Dock e ícone na lista)
@@ -120,23 +121,8 @@ function expandHome(p) {
 // ---------- Persistência dos agentes ----------
 
 function loadAgents() {
-  storeFile = path.join(app.getPath('userData'), 'agents.json');
-  try {
-    const data = JSON.parse(fs.readFileSync(storeFile, 'utf8'));
-    agents = data.agents || [];
-    offices = data.offices || {};
-    officeOrder = data.officeOrder || [];
-    boards = data.boards || {};
-    me = data.me || {};
-    projectNotes = data.notes || {};
-  } catch {
-    agents = [];
-    offices = {};
-    officeOrder = [];
-    boards = {};
-    me = {};
-    projectNotes = {};
-  }
+  store = openStore(app.getPath('userData'));
+  ({ agents, offices, officeOrder, boards, me, notes: projectNotes } = store.data);
   if (!me.name || PLACEHOLDER_ME_NAMES.includes(me.name)) me.name = systemFirstName();
 }
 
@@ -154,10 +140,17 @@ function systemFirstName() {
 }
 
 function saveAgents() {
-  fs.mkdirSync(path.dirname(storeFile), { recursive: true });
-  const tmp = storeFile + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify({ agents, offices, officeOrder, boards, me, notes: projectNotes }, null, 2));
-  fs.renameSync(tmp, storeFile);
+  store.save({ agents, offices, officeOrder, boards, me, notes: projectNotes });
+}
+
+// Arquivo ilegível vai para store/corrupt e o resto carrega; a pessoa precisa saber.
+function reportStoreProblems() {
+  if (!store.problems.length) return;
+  dialog.showMessageBox(win, {
+    type: 'warning',
+    message: t('store.recovered', { count: store.problems.length }),
+    detail: t('store.recoveredDetail', { path: path.join(store.root, 'corrupt') }),
+  });
 }
 
 function findAgent(id) {
@@ -712,6 +705,8 @@ const delegatedNow = new Set(); // o último pedido veio de outro agente
 const READY_TIMEOUT_MS = 45000;
 const AFTER_READY_MS = 1500; // o SessionStart chega um pouco antes de o campo aceitar texto
 const AFTER_PASTE_MS = 500; // Enter colado na colagem viraria uma linha nova
+const AFTER_PASTE_MAX_MS = 5000; // texto longo leva mais tempo para o terminal processar
+const pasteWait = (message) => Math.min(AFTER_PASTE_MS + message.length / 10, AFTER_PASTE_MAX_MS);
 const DELEGATION_MARK = '[Mini Office]';
 const ASKS_USER = new Set(['AskUserQuestion', 'ExitPlanMode']);
 
@@ -830,7 +825,7 @@ async function deliverToAgent(target, message) {
   const proc = running.get(target.id);
   if (!proc) return { error: 'left' };
   proc.write(`\x1b[200~${message}\x1b[201~`);
-  await sleep(AFTER_PASTE_MS);
+  await sleep(pasteWait(message));
   if (running.get(target.id) !== proc) return { error: 'left' };
   proc.write('\r');
   return { wasRunning };
@@ -1168,6 +1163,8 @@ ipcMain.handle('notes:setAgent', (_e, id, text) => {
 
 const CARD_TITLE_MAX = 300;
 const cleanCardTitle = (title) => String(title || '').trim().slice(0, CARD_TITLE_MAX);
+const CARD_DETAILS_MAX = 100000;
+const cleanCardDetails = (text) => String(text || '').replace(/\r\n/g, '\n').slice(0, CARD_DETAILS_MAX).trimEnd();
 
 // Pastas com tarefa ainda não concluída. Elas continuam na lista mesmo sem agentes.
 function pendingOffices() {
@@ -1200,6 +1197,25 @@ ipcMain.handle('boards:rename', (_e, cwd, id, rawTitle) => {
   return saveBoard(cwd, cards);
 });
 
+ipcMain.handle('boards:details', (_e, cwd, id) => {
+  const card = (boards[cwd] || []).find((c) => c.id === id);
+  return card?.hasDetails ? store.readDetails(id) : '';
+});
+
+// O texto vai antes do quadro: se cair no meio, sobra um arquivo sem uso, nunca um card sem texto.
+ipcMain.handle('boards:save', (_e, cwd, id, { title: rawTitle, details: rawDetails }) => {
+  const cards = boards[cwd] || [];
+  const card = cards.find((c) => c.id === id);
+  const title = cleanCardTitle(rawTitle);
+  if (!card || !title) return cards;
+  const details = cleanCardDetails(rawDetails);
+  store.writeDetails(id, details);
+  card.title = title;
+  if (details) card.hasDetails = true;
+  else delete card.hasDetails;
+  return saveBoard(cwd, cards);
+});
+
 // Põe o card na coluna, antes de beforeId (sem beforeId, no fim da coluna).
 ipcMain.handle('boards:move', (_e, cwd, id, column, beforeId) => {
   const cards = boards[cwd] || [];
@@ -1214,7 +1230,7 @@ ipcMain.handle('boards:move', (_e, cwd, id, column, beforeId) => {
   return saveBoard(cwd, rest);
 });
 
-// "Iniciar tarefa": o título do card chega ao agente da coluna como um pedido seu.
+// "Iniciar tarefa": o título e os detalhes do card chegam ao agente como um pedido seu.
 const startingCards = new Set();
 
 ipcMain.handle('boards:start', async (_e, cwd, id) => {
@@ -1222,7 +1238,9 @@ ipcMain.handle('boards:start', async (_e, cwd, id) => {
   const target = card && agents.find((a) => a.id === card.column && a.cwd === cwd);
   if (!target || card.startedAt || startingCards.has(id)) return { cards: boards[cwd] || [] };
   startingCards.add(id);
-  const { error } = await deliverToAgent(target, cleanTask(card.title)).finally(() => startingCards.delete(id));
+  const details = card.hasDetails ? store.readDetails(id) : '';
+  const message = details ? `${card.title}\n\n${details}` : card.title;
+  const { error } = await deliverToAgent(target, cleanTask(message)).finally(() => startingCards.delete(id));
   if (!error) {
     card.startedAt = new Date().toISOString();
     saveAgents();
@@ -1230,7 +1248,11 @@ ipcMain.handle('boards:start', async (_e, cwd, id) => {
   return { cards: boards[cwd] || [], error };
 });
 
-ipcMain.handle('boards:delete', (_e, cwd, id) => saveBoard(cwd, (boards[cwd] || []).filter((c) => c.id !== id)));
+ipcMain.handle('boards:delete', (_e, cwd, id) => {
+  const cards = saveBoard(cwd, (boards[cwd] || []).filter((c) => c.id !== id));
+  store.writeDetails(id, '');
+  return cards;
+});
 
 // Tag da tarefa em que o agente está (texto + link opcional). Não reinicia a sessão.
 function normalizeUrl(raw) {
@@ -1333,6 +1355,7 @@ app.whenReady().then(async () => {
   await startHookServer();
   loadAgents();
   createWindow();
+  reportStoreProblems();
   refreshUsage();
   // Sem agente respondendo (o Codex nunca responde aqui), os números ficariam parados.
   setInterval(refreshUsage, USAGE_REFRESH_MS);
