@@ -1735,6 +1735,7 @@ async function openBoard(cwd) {
 function closeBoard() {
   if (!boardCwd) return;
   boardCwd = null;
+  boardFilterOpen = false;
   boardEl.classList.add('hidden');
   setBackgroundInert(false);
   layoutSidebar(); // um escritório vazio pode ter ficado sem nada
@@ -2094,52 +2095,106 @@ function renderColumn({ id, title, agent, role, avatar }, cards) {
   return col;
 }
 
-function filterChip(key, label, pressed, onClick, { avatar, profession } = {}) {
-  const chip = document.createElement('button');
-  chip.type = 'button';
-  chip.className = 'filter-chip';
-  chip.dataset.key = key;
-  chip.setAttribute('aria-pressed', String(pressed));
-  chip.title = profession ? `${label} · ${profession}` : label;
+let boardFilterOpen = false;
+
+function setBoardFilterOpen(open) {
+  boardFilterOpen = open;
+  const root = document.getElementById('board-filter');
+  root.querySelector('.filter-button')?.setAttribute('aria-expanded', String(open));
+  root.querySelector('.filter-panel')?.toggleAttribute('hidden', !open);
+}
+
+function filterOption(key, label, checked, onChange, { avatar, profession } = {}) {
+  const row = document.createElement('label');
+  row.className = 'filter-option';
+  row.title = profession ? `${label} · ${profession}` : label;
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.checked = checked;
+  box.dataset.key = key;
+  box.addEventListener('change', onChange);
+  row.appendChild(box);
   if (avatar) {
     const img = document.createElement('img');
     img.alt = '';
     img.draggable = false;
     img.src = avatar;
-    chip.appendChild(img);
+    row.appendChild(img);
   }
+  const text = document.createElement('span');
+  text.className = 'filter-option-text';
   const name = document.createElement('span');
+  name.className = 'filter-option-name';
   name.textContent = label;
-  chip.appendChild(name);
-  chip.addEventListener('click', onClick);
-  return chip;
+  text.appendChild(name);
+  if (profession) {
+    const role = document.createElement('span');
+    role.className = 'filter-option-role';
+    role.textContent = profession;
+    text.appendChild(role);
+  }
+  row.appendChild(text);
+  return row;
 }
 
-// Escolher todos é o mesmo que não filtrar.
+// Botão que abre uma caixinha com um checkbox por agente, como no Jira.
+// Nenhum marcado é o mesmo que todos: o quadro mostra todas as colunas.
 function renderBoardFilter(assignees, selected) {
   const root = document.getElementById('board-filter');
   const focused = root.contains(document.activeElement) ? document.activeElement.dataset.key : null;
-  root.replaceChildren(
-    filterChip('all', t('board.filterAll'), selected.size === 0, () => {
+
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'filter-button';
+  button.dataset.key = 'button';
+  button.setAttribute('aria-haspopup', 'true');
+  button.setAttribute('aria-expanded', String(boardFilterOpen));
+  button.classList.toggle('active', selected.size > 0);
+  const label = document.createElement('span');
+  label.textContent = t('board.filter');
+  button.appendChild(label);
+  if (selected.size) {
+    const badge = document.createElement('span');
+    badge.className = 'filter-count';
+    badge.textContent = selected.size;
+    button.appendChild(badge);
+  }
+  const caret = document.createElement('span');
+  caret.className = 'filter-caret';
+  caret.textContent = '▾';
+  button.appendChild(caret);
+  button.addEventListener('click', () => setBoardFilterOpen(!boardFilterOpen));
+
+  const panel = document.createElement('div');
+  panel.className = 'filter-panel';
+  panel.hidden = !boardFilterOpen;
+  panel.append(
+    filterOption('all', t('board.filterAll'), selected.size === 0, () => {
       selected.clear();
       renderBoard();
     }),
     ...assignees.map((c) =>
-      filterChip(
+      filterOption(
         c.id,
-        c.chip || c.title,
+        c.title,
         selected.has(c.id),
         () => {
           if (!selected.delete(c.id)) selected.add(c.id);
           if (selected.size === assignees.length) selected.clear();
           renderBoard();
         },
-        { avatar: c.avatar, profession: c.id === 'me' ? t('me.role') : c.role },
+        { avatar: c.avatar, profession: c.role },
       ),
     ),
   );
+
+  root.replaceChildren(button, panel);
   if (focused) root.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
 }
+
+document.addEventListener('mousedown', (ev) => {
+  if (boardFilterOpen && !document.getElementById('board-filter').contains(ev.target)) setBoardFilterOpen(false);
+});
 
 function renderBoard() {
   const office = officeOf(boardCwd);
@@ -2151,7 +2206,7 @@ function renderBoard() {
   // Quem pode receber tarefas: os agentes da pasta e o humano, que não pertence a
   // nenhuma pasta e por isso aparece em todos os quadros.
   const assignees = [
-    { id: 'me', title: t('board.human'), role: meName(), chip: meName(), avatar: meAvatarSrc },
+    { id: 'me', title: `${meName()} (${t('board.meTag')})`, role: t('me.role'), avatar: meAvatarSrc },
     ...(groupedAgents().get(boardCwd) || []).map((agent) => ({
       id: agent.def.id,
       title: agent.def.name,
@@ -2332,6 +2387,7 @@ window.addEventListener('beforeunload', flushNotes);
 
 document.addEventListener('keydown', (ev) => {
   if (menuFor && ev.key === 'Escape') return closeMenu();
+  if (!sbRepos.hidden && ev.key === 'Escape') return setReposOpen(false);
   if (!usageSection.hidden && ev.key === 'Escape') return setUsageOpen(false);
   if (!modal.classList.contains('hidden')) {
     if (ev.key === 'Escape') closeForm();
@@ -2356,6 +2412,10 @@ document.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') closeSettings();
     if (ev.key === 'Enter' && ev.metaKey) settingsForm.requestSubmit();
     return;
+  }
+  if (boardCwd && boardFilterOpen && ev.key === 'Escape') {
+    setBoardFilterOpen(false);
+    return document.querySelector('#board-filter .filter-button')?.focus();
   }
   if (boardCwd && ev.key === 'Escape') return closeBoard();
   if (notesView && ev.key === 'Escape') return closeNotes();
@@ -2656,26 +2716,117 @@ setInterval(renderUsage, 30000); // mantém a contagem até o reinício em dia
 
 const sbProject = document.getElementById('sb-project');
 const sbBranch = document.getElementById('sb-branch');
-let branchFor = null; // pasta da última consulta, para descartar respostas atrasadas
+const sbRepos = document.getElementById('sb-repos');
+let statusFor = null; // agente e pasta da última consulta, para descartar respostas atrasadas
+let reposOf = { cwd: null, list: [] }; // repositórios nas subpastas da pasta do agente aberto
+let shownRoot = null; // repo mostrado na barra, destacado na lista
 
+// Caminho longo corta no começo, para o nome do repo continuar visível.
+// As marcas LRM seguram o "~" e as barras no lugar dentro do texto da direita para a esquerda.
+const pathText = (p) => `\u200e${tildify(p)}\u200e`;
+
+async function loadRepos(cwd) {
+  const list = await window.api.gitRepos(cwd);
+  if (agents.get(activeId)?.def.cwd !== cwd) return;
+  reposOf = { cwd, list };
+  renderRepoCount();
+  if (!sbRepos.hidden) renderRepos();
+}
+
+function renderRepoCount() {
+  const count = document.getElementById('sb-repo-count');
+  const n = shownRoot ? 0 : reposOf.list.length; // fora de um repo: diz quantos tem dentro da pasta
+  count.hidden = !n;
+  count.textContent = t('status.reposCount', { n });
+}
+
+function renderRepos() {
+  const cwd = reposOf.cwd;
+  document.getElementById('sb-repos-title').textContent = t('status.reposTitle', { folder: cwd ? tildify(cwd) : '' });
+  const listEl = document.getElementById('sb-repos-list');
+  if (!reposOf.list.length) {
+    const empty = document.createElement('p');
+    empty.className = 'sb-repos-empty';
+    empty.textContent = t('status.reposEmpty');
+    listEl.replaceChildren(empty);
+    return;
+  }
+  listEl.replaceChildren(
+    ...reposOf.list.map(({ root, branch }) => {
+      const row = document.createElement('div');
+      row.className = 'sb-repo';
+      row.title = root;
+      row.classList.toggle('current', root === shownRoot);
+      const name = document.createElement('span');
+      name.className = 'sb-repo-name';
+      name.textContent = basename(root);
+      const br = document.createElement('span');
+      br.className = 'sb-repo-branch';
+      br.textContent = branch || '';
+      row.append(name, br);
+      if (root === shownRoot) row.title = `${root}\n${t('status.workingHere')}`;
+      return row;
+    }),
+  );
+}
+
+function setReposOpen(open) {
+  sbRepos.hidden = !open;
+  sbProject.setAttribute('aria-expanded', String(open));
+  if (open) {
+    renderRepos();
+    if (reposOf.cwd) loadRepos(reposOf.cwd); // as branches podem ter mudado
+  }
+}
+
+sbProject.addEventListener('click', () => setReposOpen(sbRepos.hidden));
+document.addEventListener('mousedown', (ev) => {
+  if (sbRepos.hidden || sbRepos.contains(ev.target) || sbProject.contains(ev.target)) return;
+  setReposOpen(false);
+});
+
+// Mostra o repositório onde o agente mexeu por último. Antes disso, o repo da pasta
+// do agente, ou só a pasta, quando ela guarda vários repos nas subpastas.
 async function renderStatusProject() {
-  const cwd = agents.get(activeId)?.def.cwd || null;
+  const id = activeId;
+  const cwd = agents.get(id)?.def.cwd || null;
   sbProject.hidden = !cwd;
   if (!cwd) {
     sbBranch.hidden = true;
-    branchFor = null;
+    statusFor = null;
+    setReposOpen(false);
     return;
   }
-  document.getElementById('sb-project-name').textContent = officeOf(cwd).name;
-  sbProject.title = cwd;
-  if (branchFor !== cwd) sbBranch.hidden = true; // trocou de projeto: não mostra a branch do outro
-  branchFor = cwd;
-  const branch = await window.api.gitBranch(cwd);
-  if (branchFor !== cwd) return;
-  sbBranch.hidden = !branch;
-  document.getElementById('sb-branch-name').textContent = branch || '';
-  sbBranch.title = branch ? t('status.branch', { branch }) : '';
+  const key = `${id}\n${cwd}`;
+  if (statusFor !== key) {
+    // Trocou de agente: não mostra o repo e a branch do outro.
+    sbBranch.hidden = true;
+    shownRoot = null;
+    document.getElementById('sb-project-name').textContent = pathText(cwd);
+    sbProject.title = cwd;
+    if (reposOf.cwd !== cwd) {
+      reposOf = { cwd, list: [] };
+      setReposOpen(false);
+      loadRepos(cwd);
+    }
+  }
+  statusFor = key;
+  const work = await window.api.workRepo(id);
+  const info = await window.api.gitInfo(work || cwd);
+  if (statusFor !== key) return;
+  shownRoot = info?.root || null;
+  const shown = shownRoot || cwd;
+  document.getElementById('sb-project-name').textContent = pathText(shown);
+  sbProject.title = reposOf.list.length ? `${shown}\n${t('status.reposHint')}` : shown;
+  sbBranch.hidden = !info?.branch;
+  document.getElementById('sb-branch-name').textContent = info?.branch || '';
+  sbBranch.title = info?.branch ? t('status.branch', { branch: info.branch }) : '';
+  renderRepoCount();
+  if (!sbRepos.hidden) renderRepos();
 }
+
+// O agente começou a mexer em outro repositório.
+window.api.onRepo((id) => id === activeId && renderStatusProject());
 
 // O agente pode trocar de branch a qualquer momento; consultar o git é barato.
 setInterval(() => document.hasFocus() && renderStatusProject(), 3000);

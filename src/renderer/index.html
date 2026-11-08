@@ -74,7 +74,7 @@
             <span class="spacer"></span>
             <button id="board-close" type="button" data-i18n-title="board.close" data-i18n-aria-label="board.close">×</button>
           </div>
-          <div id="board-filter" role="group" data-i18n-aria-label="board.filter"></div>
+          <div id="board-filter"></div>
           <div id="board-columns"></div>
         </div>
         <div id="notes" class="hidden">
@@ -105,10 +105,11 @@
 
     <footer id="statusbar">
       <div class="sb-group">
-        <span id="sb-project" class="sb-item" hidden>
+        <button id="sb-project" class="sb-item" type="button" aria-haspopup="dialog" aria-expanded="false" hidden>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5V12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3.5H3a1 1 0 0 0-1 1Z" /></svg>
           <span id="sb-project-name"></span>
-        </span>
+          <span id="sb-repo-count" hidden></span>
+        </button>
         <span id="sb-branch" class="sb-item" hidden>
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5" cy="3.5" r="1.5" /><circle cx="5" cy="12.5" r="1.5" /><circle cx="11" cy="5" r="1.5" /><path d="M5 5v6M11 6.5c0 3-6 2.5-6 4.5" /></svg>
           <span id="sb-branch-name"></span>
@@ -125,6 +126,10 @@
           <span id="me-name"></span>
         </button>
       </div>
+      <section id="sb-repos" role="dialog" hidden>
+        <h3 id="sb-repos-title"></h3>
+        <div id="sb-repos-list"></div>
+      </section>
       <section id="usage" role="dialog" data-i18n-aria-label="usage.title" hidden>
         <h3 data-i18n="usage.title"></h3>
         <div id="usage-accounts"></div>

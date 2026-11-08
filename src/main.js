@@ -13,6 +13,7 @@ const { openStore } = require('./store');
 const providers = require('./providers');
 const { MODELS, EFFORTS, PROVIDERS, providerOf } = providers;
 const recurrence = require('./recurrence');
+const workdir = require('./workdir');
 const usage = require('./usage');
 const usageProbe = require('./usage-probe');
 const i18n = require('./i18n');
@@ -553,6 +554,7 @@ function stopAgent(id) {
   const proc = running.get(id);
   if (!proc) return;
   running.delete(id);
+  workRepos.delete(id);
   agentGone(id);
   setActivity(id, null);
   if (background.reset(id)) sendBackground(id);
@@ -704,6 +706,7 @@ function onHook(agentId, rawEvent) {
   }
   checkBackground(agent);
   trackTeamState(agentId, event);
+  trackWorkRepo(agent, event);
   // Subagente terminou (inclusive parado pela interface, se o Claude disparar o hook nesse caso).
   if (event.hook_event_name === 'SubagentStop' && background.close(agentId, event.agent_id)) sendBackground(agentId);
 
@@ -1056,15 +1059,61 @@ ipcMain.handle('usage:get', () => usageState);
 ipcMain.handle('usage:label', (_e, account, label) => setUsageState(usage.setLabel(usageState, account, label)));
 ipcMain.handle('usage:color', (_e, account, color) => setUsageState(usage.setColor(usageState, account, color)));
 
-// Branch da pasta do agente, para a barra de status. Fora de um repositório devolve null;
-// com HEAD solto, o hash curto.
-ipcMain.handle('git:branch', (_e, cwd) => {
-  if (typeof cwd !== 'string' || !cwd) return null;
-  const git = (args) =>
-    new Promise((resolve) =>
-      execFile('git', ['-C', cwd, ...args], { timeout: 3000 }, (err, out) => resolve(err ? null : out.trim() || null)),
-    );
-  return git(['symbolic-ref', '--short', '-q', 'HEAD']).then((branch) => branch || git(['rev-parse', '--short', 'HEAD']));
+// ---------- Git: repositório e branch para a barra de status ----------
+
+function git(dir, args) {
+  return new Promise((resolve) =>
+    execFile('git', ['-C', dir, ...args], { timeout: 3000 }, (err, out) => resolve(err ? null : out.trim() || null)),
+  );
+}
+
+// Raiz do repositório que contém dir, ou null fora de um.
+const repoRoot = (dir) => git(dir, ['rev-parse', '--show-toplevel']);
+
+// Branch de um repositório; com HEAD solto, o hash curto.
+const branchOf = async (dir) =>
+  (await git(dir, ['symbolic-ref', '--short', '-q', 'HEAD'])) || git(dir, ['rev-parse', '--short', 'HEAD']);
+
+const workRepos = new Map(); // agentId -> raiz do repo onde ele mexeu por último (some ao reiniciar)
+const repoAsks = new Map(); // agentId -> número da última consulta, para descartar respostas atrasadas
+
+async function trackWorkRepo(agent, event) {
+  if (event.hook_event_name !== 'PreToolUse') return;
+  const target = workdir.pathFromTool(event.tool_name, event.tool_input, event.cwd || agent.cwd);
+  const dir = target && workdir.existingDir(target);
+  if (!dir) return;
+  const ask = (repoAsks.get(agent.id) || 0) + 1;
+  repoAsks.set(agent.id, ask);
+  const root = await repoRoot(dir);
+  if (repoAsks.get(agent.id) !== ask || !running.has(agent.id)) return;
+  if (!root || workRepos.get(agent.id) === root) return;
+  workRepos.set(agent.id, root);
+  send('agent:repo', agent.id, root);
+}
+
+ipcMain.handle('git:repo', (_e, id) => workRepos.get(id) || null);
+
+// Repositório e branch de uma pasta. Fora de um repo, devolve só a pasta.
+ipcMain.handle('git:info', async (_e, dir) => {
+  if (typeof dir !== 'string' || !dir) return null;
+  const root = await repoRoot(dir);
+  return root ? { root, branch: await branchOf(root) } : { root: null, branch: null };
+});
+
+// Repositórios no primeiro nível de subpastas (a pasta de uma empresa, por exemplo).
+ipcMain.handle('git:repos', async (_e, dir) => {
+  if (typeof dir !== 'string' || !dir) return [];
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const subs = entries
+    .filter((e) => e.isDirectory() && !e.name.startsWith('.') && fs.existsSync(path.join(dir, e.name, '.git')))
+    .map((e) => path.join(dir, e.name))
+    .sort((a, b) => a.localeCompare(b));
+  return Promise.all(subs.slice(0, 50).map(async (root) => ({ root, branch: await branchOf(root) })));
 });
 
 ipcMain.handle('me:get', () => me);

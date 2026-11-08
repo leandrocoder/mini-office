@@ -14,7 +14,10 @@ contextBridge.exposeInMainWorld('api', {
   onUsage: (cb) => ipcRenderer.on('usage:changed', (_e, state) => cb(state)),
   setUsageLabel: (account, label) => ipcRenderer.invoke('usage:label', account, label),
   setUsageColor: (account, color) => ipcRenderer.invoke('usage:color', account, color),
-  gitBranch: (cwd) => ipcRenderer.invoke('git:branch', cwd),
+  gitInfo: (dir) => ipcRenderer.invoke('git:info', dir),
+  gitRepos: (dir) => ipcRenderer.invoke('git:repos', dir),
+  workRepo: (id) => ipcRenderer.invoke('git:repo', id),
+  onRepo: (cb) => ipcRenderer.on('agent:repo', (_e, id, root) => cb(id, root)),
   pickFolder: (defaultPath, title) => ipcRenderer.invoke('dialog:pickFolder', defaultPath, title),
 
   listAgents: () => ipcRenderer.invoke('agents:list'),
