@@ -278,7 +278,7 @@ function personaChanged(agent, persona) {
   return true;
 }
 
-const TEAM_TOOLS = ['list_agents', 'send_task'];
+const TEAM_TOOLS = ['list_agents', 'send_task', 'add_task'];
 
 const mcpUrl = (agent) => `http://127.0.0.1:${hookPort}/mcp/${hookToken}/${agent.id}`;
 const hookUrl = (agent) => `http://127.0.0.1:${hookPort}/hook/${hookToken}/${agent.id}`;
@@ -923,7 +923,40 @@ function teamTools(me) {
       },
       run: ({ agent_id, task }) => sendTask(me, agent_id, task),
     },
+    {
+      name: 'add_task',
+      description:
+        "Add a task card to your office's task board (To do column) without starting it. Use it to plan work the user will start later. Keep the title short and put all the context in details, since whoever starts the card does not see this conversation.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Short card title.' },
+          details: { type: 'string', description: 'Optional. Everything needed to do the task, in Markdown.' },
+        },
+        required: ['title'],
+        additionalProperties: false,
+      },
+      run: ({ title, details }) => addTaskCard(me, title, details),
+    },
   ];
+}
+
+// Card novo no To-do do quadro da pasta de quem chamou. O texto vai antes do quadro,
+// como no boards:save: se cair no meio, sobra um arquivo sem uso, nunca um card sem texto.
+function addTaskCard(me, rawTitle, rawDetails) {
+  const title = cleanCardTitle(rawTitle);
+  if (!title) throw new Error('The title is empty.');
+  const cwd = me.cwd;
+  const id = crypto.randomUUID();
+  const details = cleanCardDetails(rawDetails);
+  const card = { id, title, column: 'todo', createdAt: new Date().toISOString() };
+  if (details) {
+    store.writeDetails(id, details);
+    card.hasDetails = true;
+  }
+  saveBoard(cwd, [...(boards[cwd] || []), card]);
+  pushBoard(cwd); // o quadro pode estar aberto
+  return `Added "${title}" to the To do column of the ${officeName(cwd)} board.`;
 }
 
 function handleMcpRequest(req, res, agentId) {

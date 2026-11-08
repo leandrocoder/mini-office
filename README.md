@@ -273,10 +273,12 @@ resultado e `Esc` fecha.
 
 ## Equipe: agentes passando tarefas
 
-Cada agente recebe duas ferramentas do Mini Office (MCP, sem pedir aprovação):
+Cada agente recebe três ferramentas do Mini Office (MCP, sem pedir aprovação):
 - `list_agents`: lista os colegas, inclusive os que estão fora do escritório;
 - `send_task`: passa uma tarefa para um colega. Se ele estiver fora, o app inicia
-  uma conversa nova e envia. A tarefa começa direto, e quem enviou não recebe resposta.
+  uma conversa nova e envia. A tarefa começa direto, e quem enviou não recebe resposta;
+- `add_task`: cria um card na coluna To-do do quadro do escritório do agente, com
+  título e detalhes opcionais em Markdown, sem começar a tarefa.
 
 Em **Ajustes → Agentes** você escolhe se cada agente enxerga todos os agentes ou só
 os da mesma pasta. Agentes que já estavam rodando quando essas ferramentas entraram
