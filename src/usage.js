@@ -142,4 +142,13 @@ function setLabel(state, account, label) {
   return { ...state, [account]: entry };
 }
 
-module.exports = { accountOf, merge, parseReset, parseClaudeUsage, readCodexWindows, applyProbe, syncInstalls, setLabel };
+// Cor que a pessoa escolheu para a conta (o medidor da barra de status). Vazio volta à cor padrão.
+function setColor(state, account, color) {
+  if (!state[account]) return state;
+  const entry = { ...state[account] };
+  if (/^#[0-9a-f]{6}$/i.test(color ?? '')) entry.color = color.toLowerCase();
+  else delete entry.color;
+  return { ...state, [account]: entry };
+}
+
+module.exports = { accountOf, merge, parseReset, parseClaudeUsage, readCodexWindows, applyProbe, syncInstalls, setLabel, setColor };

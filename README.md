@@ -1,8 +1,8 @@
 # Mini Office
 
-Terminal em Electron com uma lista lateral de agentes Claude. Cada agente tem
+Terminal em Electron com uma lista lateral de agentes Claude ou Codex. Cada agente tem
 nome, profissão, pasta de trabalho e instruções de personalidade/atribuições, e é um shell
-de verdade (zsh de login, via node-pty) que já inicia o Claude Code.
+de verdade (zsh de login, via node-pty) que já inicia o Claude Code ou o Codex CLI.
 
 Os agentes ficam agrupados por pasta: cada pasta é um **escritório**, com nome e
 descrição editáveis (✎ no cabeçalho; o + do cabeçalho cria um agente já naquela
@@ -33,6 +33,31 @@ roupa, sapatos e acessório), editado no formulário e mostrado na lista lateral
 A arte vem do [Habblaud](https://github.com/marmottajr/habblaud) (MIT), copiada
 em `vendor/habblaud/` e compilada pelo `npm run build:avatar` (roda sozinho
 antes do `npm start`).
+
+## Claude ou Codex
+
+Cada agente escolhe a ferramenta no formulário, ao ser criado ou depois; a escolha já vem
+do ajuste **Ferramenta de IA padrão**. O comando de cada uma fica nos ajustes.
+
+Uma conversa não passa de uma ferramenta para a outra. Na troca, a sessão atual, o modelo e o
+effort ficam guardados no agente (`parked`), ele começa uma conversa nova e, ao voltar, continua
+a que tinha lá. Se ele está trabalhando, salvar a troca reinicia a sessão.
+
+No Codex, as mesmas coisas funcionam por outros caminhos (`src/providers.js`):
+
+- **Instruções**: `-c developer_instructions=...`. Ao continuar uma sessão, o Codex mantém as
+  instruções com que ela começou; instruções editadas só valem numa conversa nova.
+- **Hooks**: `-c hooks.<evento>=...`. Na primeira vez em cada instalação, o próprio Codex pergunta
+  se você confia neles (e na pasta, se ela for nova). Escolha **Trust all and continue**. O comando
+  é sempre o mesmo e pega a URL de `$MINI_OFFICE_HOOK_URL`, então a pergunta não volta. Sem confiar,
+  o agente funciona, mas fica sem atividade na lista e sem "continuar a última sessão".
+- **Pronto para receber tarefa**: o `SessionStart` do Codex só dispara no primeiro pedido, então o
+  app espera a sequência `OSC 7501;state=idle` que ele manda ao terminal.
+- **Sessão**: o Codex escolhe o id, que chega nos hooks depois do primeiro pedido. Sem pedido não
+  há sessão para continuar. Os arquivos ficam em `~/.codex*/sessions/`.
+- **Modelos**: a lista vem de `models_cache.json`, o cache do próprio Codex, lida ao abrir o app.
+  Eles contam como opus no selo de senioridade.
+- **Tarefas em background**: o anel com o número de tarefas só existe para o Claude.
 
 ## Atividade e últimas tarefas
 
@@ -179,6 +204,31 @@ aparecer se um agente entrar nessa pasta. O quadro fica salvo no
 Um clique no card abre a tarefa, com o título e um texto longo de detalhes (até 100 mil caracteres).
 Dois cliques renomeiam direto no card. Um card com detalhes mostra um ícone de linhas.
 
+### Tarefas recorrentes
+
+Para uma tarefa rodar sozinha a cada x tempo, abra o card e marque **Repetir esta tarefa**. Escolha o
+intervalo (minutos, horas, dias ou semanas) e a **Próxima execução**, que também define o horário das
+seguintes: com "a cada 1 dia" e próxima às 09:00, ela roda todo dia às 09:00. Depois arraste o card
+para a coluna de um agente. O card não sai da coluna depois de executar, e **Executar agora** roda
+na hora sem mudar a agenda.
+
+Quem controla é o app, então a agenda só anda com ele aberto e com o Mac acordado. Regras:
+
+- **Agente fora do escritório:** o app inicia uma sessão nova, como no **Iniciar tarefa**. Rodando, a
+  tarefa entra na mesma conversa, que vai acumulando contexto.
+- **Agente ocupado:** a tarefa espera ele terminar o pedido atual, responder uma aprovação sua ou
+  você terminar de digitar no terminal dele. Execuções nunca se sobrepõem. Se você interromper o
+  agente com `Esc`, a espera pode durar até 10 minutos, porque o Claude Code não avisa a interrupção.
+  Um rascunho seu segura a entrega por até 5 minutos; depois disso ele iria junto com a tarefa.
+- **App fechado ou Mac dormindo:** o que venceu nesse tempo roda uma vez ao voltar, não uma para cada
+  horário perdido.
+- **Falha na entrega** (pasta sumiu, agente não ficou pronto): o card mostra o motivo, você recebe um
+  aviso e o app tenta de novo a cada 10 minutos, sem mudar o horário das próximas.
+- **Pausar:** mova o card para **A fazer**, **Base de carbono** ou **Concluído**. Ao voltar para um
+  agente, o que passou nesse meio tempo não roda. Para desligar, desmarque **Repetir esta tarefa**.
+
+A agenda fica no próprio card, no `board.json`.
+
 ## Onde os dados ficam
 
 Tudo fica em `~/Library/Application Support/mini-office/`, dividido em arquivos pequenos:
@@ -295,7 +345,7 @@ O texto que o app manda para o Claude junto com as instruções do agente
 
 O ⚙︎ no topo da lista (ou `⌘,`) abre os ajustes do app:
 
-- **Agentes**: o comando que cada agente executa, a pasta sugerida para novos
+- **Agentes**: os comandos do Claude e do Codex, a ferramenta, a pasta sugerida para novos
   agentes e o modelo/effort que já vêm escolhidos no formulário de novo agente.
 - **Terminal**: fonte, tamanho, linhas de histórico e cursor piscando. Muda na
   hora em todos os terminais abertos.
@@ -325,5 +375,6 @@ Valores iniciais dos ajustes (vale o que não foi mudado na tela de ajustes):
 - `src/renderer/`: interface (lista lateral + xterm.js)
 - `build/icon.png` e `build/icon.icns`: ícone do app (o `.png` vai para o Dock no `npm start`; o `.icns` é o ícone do app empacotado)
 - `src/renderer/assets/logo.png`: logo do topo do menu lateral
+- `docs/`: landing page do projeto, publicada no GitHub Pages (só em inglês; não entra no app)
 - `scripts/postinstall.js`: baixa o Electron e corrige a permissão do
   `spawn-helper` do node-pty (o npm 11 bloqueia scripts de instalação)

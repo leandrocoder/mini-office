@@ -701,58 +701,199 @@ button {
   color: var(--text);
 }
 
-#sidebar-footer {
+/* ---------- Barra de status (embaixo, como a do VS Code) ---------- */
+#statusbar {
+  position: relative;
+  z-index: 45;
   display: flex;
-  align-items: center;
+  align-items: stretch;
   flex-shrink: 0;
+  height: 24px;
+  padding: 0 4px;
+  background: var(--sidebar-bg);
   border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted);
+  user-select: none;
 }
 
-#me-row {
+#statusbar .spacer {
+  flex: 1;
+}
+
+.sb-group {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.sb-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex: 1;
+  gap: 5px;
   min-width: 0;
-  padding: 7px 8px 7px 14px;
+  padding: 0 8px;
   border: 0;
   border-radius: 0;
   background: transparent;
-  color: var(--text);
-  font-size: 13px;
-  text-align: left;
-}
-
-#me-row:hover {
-  background: var(--hover);
-}
-
-#me-avatar {
-  width: 28px;
-  height: 28px;
-  flex-shrink: 0;
-  border-radius: 6px;
-  background: #23252b;
-  image-rendering: pixelated;
-}
-
-#me-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-#me-name,
-#me-role {
-  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
   white-space: nowrap;
+}
+
+.sb-item[hidden] {
+  display: none;
+}
+
+button.sb-item:hover,
+button.sb-item[aria-expanded='true'] {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.sb-item > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#sb-project-name,
+#sb-branch-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-#me-role {
-  font-size: 12px;
-  color: var(--accent);
+#sb-project-name {
+  max-width: 260px;
+  color: var(--text);
+}
+
+#sb-branch-name {
+  max-width: 220px;
+}
+
+.sb-hint {
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+#me-avatar {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  background: #23252b;
+  image-rendering: pixelated;
+}
+
+#me-name {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+
+/* Um medidor por conta, na cor da conta. O ponteiro marca o uso da sessão de 5 horas. */
+#usage-gauges {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.gauge {
+  --gauge: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gauge.no-data {
+  opacity: 0.45;
+}
+
+.gauge svg {
+  flex: none;
+  width: 20px;
+  height: 13px;
+  overflow: visible;
+  fill: none;
+  stroke-linecap: round;
+}
+
+.gauge-track {
+  stroke: var(--gauge);
+  stroke-opacity: 0.28;
+  stroke-width: 2;
+}
+
+.gauge-arc {
+  stroke: var(--gauge);
+  stroke-width: 2;
+  stroke-dasharray: 0 100;
+  transition: stroke-dasharray 1.1s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+.gauge-needle {
+  stroke: var(--text);
+  stroke-width: 1.5;
+  transform-origin: 10px 11px;
+  transform: rotate(-90deg);
+  transition: transform 1.1s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.gauge-hub {
+  fill: var(--gauge);
+}
+
+.gauge-percent {
+  color: var(--text);
+}
+
+/* Perto do limite o ponteiro treme um pouco, como num painel de carro. */
+.gauge.critical .gauge-needle-wrap {
+  transform-origin: 10px 11px;
+  animation: gauge-shake 0.9s ease-in-out infinite;
+}
+
+.gauge.critical .gauge-percent {
+  color: #ef5f5f;
+}
+
+.gauge.warn .gauge-percent {
+  color: #f0a35e;
+}
+
+@keyframes gauge-shake {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(-4deg);
+  }
+  75% {
+    transform: rotate(3deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gauge-arc,
+  .gauge-needle {
+    transition: none;
+  }
+  .gauge.critical .gauge-needle-wrap {
+    animation: none;
+  }
 }
 
 .me-only {
@@ -768,15 +909,50 @@ button {
 }
 
 #usage {
-  padding: 10px 14px;
-  border-top: 1px solid var(--border);
+  position: absolute;
+  right: 6px;
+  bottom: calc(100% + 6px);
+  width: 320px;
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 10px 14px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--sidebar-bg);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  color: var(--text);
+  user-select: text;
+}
+
+#usage[hidden] {
+  display: none;
 }
 
 #usage h3 {
-  margin: 0 0 6px;
+  margin: 0 0 8px;
   font-size: 11px;
   font-weight: 600;
   color: var(--muted);
+}
+
+.usage-color {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+
+.usage-color::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.usage-color::-webkit-color-swatch {
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 50%;
 }
 
 .usage-account + .usage-account {
@@ -794,6 +970,14 @@ button {
 
 .usage-provider {
   flex: none;
+  color: var(--muted);
+}
+
+.provider-tag {
+  flex: none;
+  margin-left: 6px;
+  font-size: 10px;
+  font-weight: 400;
   color: var(--muted);
 }
 
@@ -891,54 +1075,6 @@ button {
   white-space: nowrap;
 }
 
-.sidebar-hint {
-  flex: none;
-  padding: 0 8px;
-  font-size: 11px;
-  white-space: nowrap;
-  color: var(--muted);
-}
-
-#usage-toggle {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 26px;
-  height: 26px;
-  margin-right: 10px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-}
-
-#usage-toggle:hover,
-#usage-toggle[aria-expanded='true'] {
-  background: var(--hover);
-}
-
-#usage-toggle[data-level='ok'] {
-  color: var(--ok);
-}
-
-#usage-toggle[data-level='warn'] {
-  color: #f0a35e;
-}
-
-#usage-toggle[data-level='critical'] {
-  color: #ef5f5f;
-}
-
-#usage-toggle svg {
-  width: 16px;
-  height: 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
 
 /* Main */
 #main {
@@ -2105,6 +2241,45 @@ button {
 
 .card-delete[hidden] {
   display: none;
+}
+
+.card-repeat {
+  margin-top: 7px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.card-repeat-every {
+  display: block;
+  color: var(--text);
+}
+
+.card-repeat-status {
+  display: block;
+  margin-top: 2px;
+}
+
+.card-repeat-status.failed {
+  color: var(--accent);
+}
+
+.repeat-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.repeat-row > div {
+  display: flex;
+  flex-direction: column;
+}
+
+.dialog .repeat-row label {
+  margin-top: 12px;
+}
+
+#c-every {
+  width: 76px;
 }
 
 /* Notas (por projeto e por agente) */

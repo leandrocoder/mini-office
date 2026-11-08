@@ -46,23 +46,6 @@
           </div>
         </div>
         <div id="agent-list"></div>
-        <section id="usage" data-i18n-aria-label="usage.title">
-          <h3 data-i18n="usage.title"></h3>
-          <div id="usage-accounts"></div>
-        </section>
-        <div id="sidebar-footer">
-          <button id="me-row" type="button" data-i18n-title="me.edit">
-            <img id="me-avatar" alt="" draggable="false" />
-            <span id="me-text">
-              <span id="me-name"></span>
-              <span id="me-role" data-i18n="me.role"></span>
-            </span>
-          </button>
-          <span class="sidebar-hint" data-i18n="sidebar.hint"></span>
-          <button id="usage-toggle" type="button" aria-controls="usage">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 12a6 6 0 1 1 11 0" /><path d="m8 9.5 2.5-3" /></svg>
-          </button>
-        </div>
       </aside>
 
       <main id="main">
@@ -71,7 +54,7 @@
           <canvas id="away-avatar"></canvas>
           <p id="away-title"></p>
           <p id="away-sub">
-            <span class="role-row"><span id="away-level" class="level"></span><span id="away-role" class="profession"></span></span>
+            <span class="role-row"><span id="away-level" class="level"></span><span id="away-provider" class="provider-tag"></span><span id="away-role" class="profession"></span></span>
             <span id="away-office"></span>
           </p>
           <a id="away-task" class="task-tag hidden"></a>
@@ -120,6 +103,34 @@
       </main>
     </div>
 
+    <footer id="statusbar">
+      <div class="sb-group">
+        <span id="sb-project" class="sb-item" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5V12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3.5H3a1 1 0 0 0-1 1Z" /></svg>
+          <span id="sb-project-name"></span>
+        </span>
+        <span id="sb-branch" class="sb-item" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5" cy="3.5" r="1.5" /><circle cx="5" cy="12.5" r="1.5" /><circle cx="11" cy="5" r="1.5" /><path d="M5 5v6M11 6.5c0 3-6 2.5-6 4.5" /></svg>
+          <span id="sb-branch-name"></span>
+        </span>
+      </div>
+      <span class="spacer"></span>
+      <span class="sb-hint" data-i18n="sidebar.hint"></span>
+      <div class="sb-group">
+        <button id="usage-toggle" class="sb-item" type="button" aria-controls="usage" aria-haspopup="dialog">
+          <span id="usage-gauges"></span>
+        </button>
+        <button id="me-row" class="sb-item" type="button" data-i18n-title="me.edit">
+          <img id="me-avatar" alt="" draggable="false" />
+          <span id="me-name"></span>
+        </button>
+      </div>
+      <section id="usage" role="dialog" data-i18n-aria-label="usage.title" hidden>
+        <h3 data-i18n="usage.title"></h3>
+        <div id="usage-accounts"></div>
+      </section>
+    </footer>
+
     <div id="modal" class="modal hidden">
       <form id="agent-form" class="dialog" autocomplete="off">
         <h2 id="form-title"></h2>
@@ -145,21 +156,22 @@
             <label for="f-profession" class="agent-only" data-i18n="form.profession"></label>
             <input id="f-profession" class="agent-only" type="text" data-i18n-placeholder="form.professionPlaceholder" maxlength="60" />
 
+            <label for="f-provider" class="agent-only" data-i18n="form.provider"></label>
+            <select id="f-provider" class="agent-only">
+              <option value="claude">Claude</option>
+              <option value="codex">Codex</option>
+            </select>
+            <p class="hint agent-only" data-i18n="form.providerHint"></p>
+
             <div class="level-row agent-only">
               <div class="level-field">
                 <label for="f-model" data-i18n="form.model"></label>
-                <select id="f-model">
-                  <option value="" data-i18n="form.claudeDefault"></option>
-                  <option value="haiku">Haiku</option>
-                  <option value="sonnet">Sonnet</option>
-                  <option value="opus">Opus</option>
-                  <option value="fable">Fable</option>
-                </select>
+                <select id="f-model"></select>
               </div>
               <div class="level-field">
                 <label for="f-effort" data-i18n="form.effort"></label>
                 <select id="f-effort">
-                  <option value="" data-i18n="form.claudeDefault"></option>
+                  <option value=""></option>
                   <option value="low">Low</option>
                   <option value="medium">Medium</option>
                   <option value="high">High</option>
@@ -235,6 +247,30 @@
         <textarea id="c-details" maxlength="100000" data-i18n-placeholder="board.detailsPlaceholder"></textarea>
         <p class="hint" data-i18n="board.detailsHint"></p>
 
+        <label class="check"><input id="c-repeat" type="checkbox" /> <span data-i18n="board.repeat"></span></label>
+        <div id="c-schedule" hidden>
+          <div class="repeat-row">
+            <div>
+              <label for="c-every" data-i18n="board.repeatEvery"></label>
+              <input id="c-every" type="number" min="1" max="999" step="1" required />
+            </div>
+            <div>
+              <label for="c-unit" data-i18n="board.repeatUnit"></label>
+              <select id="c-unit">
+                <option value="minutes" data-i18n="board.unit.minutes"></option>
+                <option value="hours" data-i18n="board.unit.hours"></option>
+                <option value="days" data-i18n="board.unit.days"></option>
+                <option value="weeks" data-i18n="board.unit.weeks"></option>
+              </select>
+            </div>
+            <div>
+              <label for="c-next" data-i18n="board.repeatNext"></label>
+              <input id="c-next" type="datetime-local" />
+            </div>
+          </div>
+          <p class="hint" data-i18n="board.repeatHint"></p>
+        </div>
+
         <div class="form-actions">
           <span class="spacer"></span>
           <button type="button" id="c-cancel" data-i18n="form.cancel"></button>
@@ -289,7 +325,15 @@
         <section class="settings-pane hidden" data-pane="agents">
           <label for="s-command" data-i18n="settings.command"></label>
           <textarea id="s-command" rows="3" spellcheck="false" class="mono" required></textarea>
+          <label for="s-codex-command" data-i18n="settings.codexCommand"></label>
+          <textarea id="s-codex-command" rows="2" spellcheck="false" class="mono" required></textarea>
           <p class="hint" data-i18n-html="settings.commandHint"></p>
+
+          <label for="s-provider" data-i18n="settings.defaultProvider"></label>
+          <select id="s-provider">
+            <option value="claude">Claude</option>
+            <option value="codex">Codex</option>
+          </select>
 
           <label for="s-visibility" data-i18n="settings.visibility"></label>
           <select id="s-visibility">

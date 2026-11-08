@@ -71,6 +71,11 @@ function describeTool(tool, input = {}) {
       return describeFileEdit(input.file_path || input.notebook_path, false);
     case 'Write':
       return describeFileEdit(input.file_path, true);
+    case 'apply_patch': {
+      // Ferramenta de edição do Codex: o arquivo vem dentro do texto do patch.
+      const [, action, file] = String(input.command || '').match(/^\*\*\* (Add|Update|Delete) File: (.+)$/m) || [];
+      return describeFileEdit(file, action === 'Add');
+    }
     case 'Read':
       return { emoji: '📖', text: t('activity.reading', { file: base(input.file_path) || t('activity.aFile') }) };
     case 'Grep':

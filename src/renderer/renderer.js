@@ -42,7 +42,6 @@ const THEME = {
 };
 
 const LAST_ACTIVE_KEY = 'mini-office:lastActive';
-const USAGE_COLLAPSED_KEY = 'mini-office:usageCollapsed';
 
 // ---------- Idioma ----------
 
@@ -84,12 +83,14 @@ function basename(p) {
 // ---------- Senioridade (a partir do modelo e do effort) ----------
 
 // Pontos: modelo (haiku 0 · sonnet 2 · opus 3 · fable 4) + effort (low 0 … max 4).
-// "Padrão" conta como opus/high, o padrão do Claude Code.
+// "Padrão" e os modelos do Codex contam como opus; o effort padrão conta como high.
 const MODEL_POINTS = { haiku: 0, sonnet: 2, opus: 3, fable: 4, '': 3 };
 const EFFORT_POINTS = { low: 0, medium: 1, high: 2, xhigh: 3, max: 4, '': 2 };
 const MODEL_NAMES = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' };
-const modelLabel = (m) => MODEL_NAMES[m] || t('level.defaultModel');
+const modelLabel = (m) => MODEL_NAMES[m] || m || t('level.defaultModel');
 const effortLabel = (e) => (e === 'xhigh' ? t('effort.xhigh') : e || t('level.defaultEffort'));
+const providerLabel = (p) => (p === 'codex' ? 'Codex' : 'Claude');
+const levelDetails = (def) => `${providerLabel(def.provider)} · ${modelLabel(def.model)} · ${effortLabel(def.effort)}`;
 
 function seniority(def) {
   const pts = (MODEL_POINTS[def.model || ''] ?? 3) + (EFFORT_POINTS[def.effort || ''] ?? 2);
@@ -116,14 +117,14 @@ function paintBadge(el, def) {
   const lvl = seniority(def);
   el.textContent = lvl.short;
   el.dataset.level = lvl.key;
-  el.title = `${lvl.label} · ${modelLabel(def.model)} · ${effortLabel(def.effort)}`;
+  el.title = `${lvl.label} · ${levelDetails(def)}`;
 }
 
 function paintLevel(el, def) {
   const lvl = seniority(def);
   el.textContent = lvl.label;
   el.dataset.level = lvl.key;
-  el.title = `${modelLabel(def.model)} · ${effortLabel(def.effort)}`;
+  el.title = levelDetails(def);
 }
 
 // ---------- Lista lateral ----------
@@ -135,7 +136,7 @@ function renderItem(agent) {
     item.innerHTML = `
       <span class="avatar"><img alt="" draggable="false" /><span class="badge"></span></span>
       <div class="info">
-        <div class="name-row"><span class="name"></span><span class="bg-tasks" hidden></span></div>
+        <div class="name-row"><span class="name"></span><span class="provider-tag" hidden>Codex</span><span class="bg-tasks" hidden></span></div>
         <div class="profession"></div>
         <div class="activity"></div>
         <a class="task-tag" hidden></a>
@@ -167,6 +168,7 @@ function renderItem(agent) {
   }
   const { item, def } = agent;
   item.querySelector('.name').textContent = def.name;
+  item.querySelector('.provider-tag').hidden = def.provider !== 'codex';
   paintBadge(item.querySelector('.badge'), def);
   const prof = item.querySelector('.profession');
   prof.textContent = def.profession || '';
@@ -296,6 +298,7 @@ function renderOfficeLeftovers(cwd) {
 }
 
 function layoutSidebar() {
+  renderStatusProject(); // o nome do projeto ou a pasta do agente podem ter mudado
   const groups = groupedAgents();
   for (const [cwd, el] of officeEls) {
     if (!groups.has(cwd)) {
@@ -635,6 +638,7 @@ async function activate(id) {
   emptyEl.classList.add('hidden');
 
   updateAway();
+  renderStatusProject();
   await new Promise(requestAnimationFrame);
   agent.fit.fit();
   if (agent.running) agent.term.focus();
@@ -656,6 +660,7 @@ function updateAway() {
   const { def } = agent;
   document.getElementById('away-title').textContent = t('away.title', { name: def.name });
   paintLevel(document.getElementById('away-level'), def);
+  document.getElementById('away-provider').textContent = providerLabel(def.provider);
   document.getElementById('away-role').textContent = def.profession || '';
   document.getElementById('away-office').textContent = officeOf(def.cwd).name;
   const missing = missingFolders.has(def.cwd);
@@ -801,6 +806,7 @@ function removeAgent(id) {
     if (next) activate(next);
     else {
       updateAway();
+      renderStatusProject();
       emptyEl.classList.remove('hidden');
     }
   }
@@ -934,9 +940,43 @@ const fHint = document.getElementById('f-hint');
 const fModel = document.getElementById('f-model');
 const fEffort = document.getElementById('f-effort');
 const fLevel = document.getElementById('f-level');
-const paintFormLevel = () => paintLevel(fLevel, { model: fModel.value, effort: fEffort.value });
+const fProvider = document.getElementById('f-provider');
+const paintFormLevel = () => paintLevel(fLevel, { provider: fProvider.value, model: fModel.value, effort: fEffort.value });
 fModel.addEventListener('change', paintFormLevel);
 fEffort.addEventListener('change', paintFormLevel);
+
+let codexModels = []; // vem do cache do próprio Codex
+
+const providerDefaultText = (provider) => t(provider === 'codex' ? 'form.codexDefault' : 'form.claudeDefault');
+
+// Os modelos dependem da ferramenta. Um modelo salvo que saiu da lista continua como opção.
+function fillModelOptions(provider, selected) {
+  const models = provider === 'codex' ? codexModels : Object.keys(MODEL_NAMES);
+  const names = selected && !models.includes(selected) ? [...models, selected] : models;
+  fModel.replaceChildren(
+    new Option(providerDefaultText(provider), ''),
+    ...names.map((m) => new Option(MODEL_NAMES[m] || m, m)),
+  );
+  fModel.value = selected;
+  fEffort.options[0].textContent = providerDefaultText(provider);
+}
+
+// O que este agente usa (ou usava) na ferramenta; num agente novo, os padrões dos ajustes.
+function formLevelFor(def, provider) {
+  if (def?.provider === provider) return def;
+  if (def?.parked?.[provider]) return def.parked[provider];
+  return { model: provider === 'claude' ? settings.defaultModel : '', effort: settings.defaultEffort };
+}
+
+function showFormProvider(provider) {
+  const { model, effort } = formLevelFor(editingId ? agents.get(editingId).def : null, provider);
+  fProvider.value = provider;
+  fillModelOptions(provider, model);
+  fEffort.value = effort;
+  paintFormLevel();
+}
+
+fProvider.addEventListener('change', () => showFormProvider(fProvider.value));
 const fSave = document.getElementById('f-save');
 const fDelete = document.getElementById('f-delete');
 
@@ -1059,9 +1099,7 @@ function openForm(id = null, presetCwd = null) {
   fName.value = def?.name || suggestName();
   fInstr.value = def?.instructions || '';
   fProfession.value = def?.profession || '';
-  fModel.value = def ? def.model || '' : settings.defaultModel;
-  fEffort.value = def ? def.effort || '' : settings.defaultEffort;
-  paintFormLevel();
+  showFormProvider(def ? def.provider : settings.defaultProvider);
   formCwd = def?.cwd || presetCwd || lastCwd || defaultCwd;
   draftLook = def ? { ...def.appearance } : Avatar.randomAppearance();
   paintLook();
@@ -1139,6 +1177,7 @@ form.addEventListener('submit', async (ev) => {
   const name = fName.value.trim();
   const instructions = fInstr.value;
   const profession = fProfession.value.trim();
+  const provider = fProvider.value;
   const model = fModel.value;
   const effort = fEffort.value;
   if (!name) return;
@@ -1155,6 +1194,7 @@ form.addEventListener('submit', async (ev) => {
       name,
       profession,
       instructions,
+      provider,
       model,
       effort,
       appearance: draftLook,
@@ -1176,6 +1216,7 @@ form.addEventListener('submit', async (ev) => {
       cwd: formCwd,
       profession,
       instructions,
+      provider,
       model,
       effort,
       appearance: draftLook,
@@ -1311,6 +1352,8 @@ officeModal.addEventListener('mousedown', (ev) => {
 const settingsModal = document.getElementById('settings-modal');
 const settingsForm = document.getElementById('settings-form');
 const sCommand = document.getElementById('s-command');
+const sCodexCommand = document.getElementById('s-codex-command');
+const sProvider = document.getElementById('s-provider');
 const sCwd = document.getElementById('s-cwd');
 const sModel = document.getElementById('s-model');
 const sEffort = document.getElementById('s-effort');
@@ -1345,6 +1388,8 @@ function fillSettingsForm(s) {
   fillLanguages();
   sLanguage.value = s.language;
   sCommand.value = s.agentCommand;
+  sCodexCommand.value = s.codexCommand;
+  sProvider.value = s.defaultProvider;
   sVisibility.value = s.agentVisibility;
   draftCwd = s.defaultCwd;
   sCwd.textContent = s.defaultCwd.startsWith('~') ? s.defaultCwd : tildify(s.defaultCwd);
@@ -1397,6 +1442,8 @@ settingsForm.addEventListener('submit', async (ev) => {
     await window.api.saveSettings({
       language: sLanguage.value,
       agentCommand: sCommand.value,
+      codexCommand: sCodexCommand.value,
+      defaultProvider: sProvider.value,
       agentVisibility: sVisibility.value,
       defaultCwd: draftCwd,
       defaultModel: sModel.value,
@@ -1755,22 +1802,67 @@ const cardModal = document.getElementById('card-modal');
 const cardForm = document.getElementById('card-form');
 const cName = document.getElementById('c-name');
 const cDetails = document.getElementById('c-details');
-let openedCard = null; // { cwd, id, title, details } como estava ao abrir
+const cRepeat = document.getElementById('c-repeat');
+const cSchedule = document.getElementById('c-schedule');
+const cEvery = document.getElementById('c-every');
+const cUnit = document.getElementById('c-unit');
+const cNext = document.getElementById('c-next');
+let openedCard = null; // { cwd, id, title, details, recurrence, repeat, nextInput } como estava ao abrir
+let autoNext = false; // a próxima execução acompanha o intervalo até você escolher uma
+
+const UNIT_MS = { minutes: 60000, hours: 3600000, days: 86400000, weeks: 604800000 };
+
+// Formato do <input type="datetime-local">, no horário local.
+function localInput(ms) {
+  return new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+const repeatSnapshot = () => JSON.stringify([cRepeat.checked, cEvery.value, cUnit.value, cNext.value]);
+
+function suggestNext() {
+  const every = Number(cEvery.value);
+  if (autoNext && every >= 1) cNext.value = localInput(Date.now() + every * UNIT_MS[cUnit.value]);
+}
+
+cRepeat.addEventListener('change', () => {
+  cSchedule.hidden = !cRepeat.checked;
+  if (cRepeat.checked) suggestNext();
+});
+cEvery.addEventListener('input', suggestNext);
+cUnit.addEventListener('change', suggestNext);
+cNext.addEventListener('input', () => {
+  autoNext = false;
+});
+
+function formRecurrence() {
+  if (!cRepeat.checked) return null;
+  // Sem mexer no campo vale o valor exato de antes: ele não guarda os segundos.
+  const untouched = cNext.value === openedCard.nextInput;
+  const chosen = cNext.value ? new Date(cNext.value).toISOString() : null;
+  return { every: Number(cEvery.value), unit: cUnit.value, nextRunAt: untouched ? openedCard.recurrence?.nextRunAt : chosen };
+}
 
 async function openCardForm(card) {
   const cwd = boardCwd;
   if (!cwd) return;
   const details = card.hasDetails ? await window.api.getCardDetails(cwd, card.id) : '';
   if (boardCwd !== cwd) return;
-  openedCard = { cwd, id: card.id, title: card.title, details };
+  const rec = card.recurrence;
   cName.value = card.title;
   cDetails.value = details;
+  cRepeat.checked = !!rec;
+  cSchedule.hidden = !rec;
+  cEvery.value = rec?.every ?? 1;
+  cUnit.value = rec?.unit ?? 'days';
+  cNext.value = rec ? localInput(new Date(rec.nextRunAt).getTime()) : '';
+  autoNext = !rec;
+  openedCard = { cwd, id: card.id, title: card.title, details, recurrence: rec, repeat: repeatSnapshot(), nextInput: cNext.value };
   cardModal.classList.remove('hidden');
   cDetails.focus();
 }
 
 function closeCardForm() {
-  const changed = cName.value !== openedCard.title || cDetails.value !== openedCard.details;
+  const changed = cName.value !== openedCard.title || cDetails.value !== openedCard.details || repeatSnapshot() !== openedCard.repeat;
   if (changed && !confirm(t('confirm.discardCard'))) return;
   hideCardForm();
 }
@@ -1787,7 +1879,7 @@ cardForm.addEventListener('submit', async (ev) => {
   if (!title) return cName.focus();
   const { cwd, id } = openedCard;
   try {
-    const cards = await window.api.saveCard(cwd, id, { title, details: cDetails.value });
+    const cards = await window.api.saveCard(cwd, id, { title, details: cDetails.value, recurrence: formRecurrence() });
     if (boardCwd === cwd) {
       boardCards = cards;
       renderBoard();
@@ -1818,8 +1910,40 @@ async function startCard(card, agent) {
   if (error) alert(t(`board.startError.${error}`, { name: agent.def.name }));
 }
 
+// Hora futura: whenLabel só sabe falar do passado.
+function nextRunLabel(iso) {
+  const d = new Date(iso);
+  const hm = d.toLocaleTimeString(i18n.locale, { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === new Date().toDateString()) return t('when.today', { time: hm });
+  return `${d.toLocaleDateString(i18n.locale, { day: '2-digit', month: '2-digit' })} ${hm}`;
+}
+
+function renderCardRepeat(card, agent) {
+  const rec = card.recurrence;
+  const box = document.createElement('div');
+  box.className = 'card-repeat';
+  box.title = rec.lastRunAt ? t('board.repeatLast', { when: whenLabel(rec.lastRunAt) }) : t('board.repeatNever');
+  const every = document.createElement('span');
+  every.className = 'card-repeat-every';
+  every.textContent = `↻ ${t(`board.every.${rec.unit}`, { n: rec.every })}`;
+  const status = document.createElement('span');
+  status.className = 'card-repeat-status';
+  if (!agent) {
+    status.textContent = t('board.repeatPaused');
+  } else if (rec.lastError) {
+    status.classList.add('failed');
+    status.textContent = t(`board.startError.${rec.lastError}`, { name: agent.def.name });
+  } else if (new Date(rec.nextRunAt).getTime() <= Date.now()) {
+    status.textContent = t('board.repeatWaiting');
+  } else {
+    status.textContent = t('board.repeatNextAt', { when: nextRunLabel(rec.nextRunAt) });
+  }
+  box.append(every, status);
+  return box;
+}
+
 function renderCardStart(card, agent) {
-  if (card.startedAt) {
+  if (card.startedAt && !card.recurrence) {
     const done = document.createElement('span');
     done.className = 'card-started';
     done.textContent = `▶ ${t('board.started')}`;
@@ -1830,7 +1954,8 @@ function renderCardStart(card, agent) {
   btn.type = 'button';
   btn.className = 'card-start';
   btn.disabled = startingCards.has(card.id);
-  btn.textContent = btn.disabled ? t('board.starting') : `▶ ${t('board.start')}`;
+  const idleLabel = card.recurrence ? t('board.runNow') : t('board.start');
+  btn.textContent = btn.disabled ? t('board.starting') : `▶ ${idleLabel}`;
   btn.addEventListener('click', () => startCard(card, agent));
   return btn;
 }
@@ -1863,6 +1988,7 @@ function renderCard(card, agent) {
     mark.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h6" /></svg>';
     el.appendChild(mark);
   }
+  if (card.recurrence) el.appendChild(renderCardRepeat(card, agent));
   if (agent) el.appendChild(renderCardStart(card, agent));
   const ignoresClick = (ev) => starting || ev.target.closest('button, .card-edit');
   el.addEventListener('click', (ev) => {
@@ -2071,6 +2197,20 @@ boardAdd.addEventListener('keydown', async (ev) => {
 
 document.getElementById('board-close').addEventListener('click', closeBoard);
 
+// O agendador do app entregou ou está entregando um card recorrente.
+window.api.onBoardUpdated((cwd, cards, starting) => {
+  startingCards.clear();
+  for (const id of starting) startingCards.add(id);
+  if (boardCwd !== cwd) return;
+  boardCards = cards;
+  refreshBoard();
+});
+
+// "Próxima: hoje 14:30" vira "Esperando o agente" quando a hora passa.
+setInterval(() => {
+  if (boardCards.some((card) => card.recurrence)) refreshBoard();
+}, 30000);
+
 // ---------- Notas (texto livre, por projeto e por agente) ----------
 
 const NOTES_SAVE_DELAY_MS = 400;
@@ -2192,6 +2332,7 @@ window.addEventListener('beforeunload', flushNotes);
 
 document.addEventListener('keydown', (ev) => {
   if (menuFor && ev.key === 'Escape') return closeMenu();
+  if (!usageSection.hidden && ev.key === 'Escape') return setUsageOpen(false);
   if (!modal.classList.contains('hidden')) {
     if (ev.key === 'Escape') closeForm();
     if (ev.key === 'Enter' && ev.metaKey) form.requestSubmit();
@@ -2359,27 +2500,85 @@ function editUsageLabel(account, nameEl) {
 
 const usageSection = document.getElementById('usage');
 const usageToggle = document.getElementById('usage-toggle');
+const gaugesEl = document.getElementById('usage-gauges');
+const gaugeEls = new Map(); // conta -> elemento, reaproveitado para o ponteiro andar em vez de pular
 
-// O ícone mostra a cor do limite mais próximo de acabar, mesmo com o painel fechado.
-function renderUsageToggle() {
-  const percents = Object.values(usageState)
-    .flatMap(({ windows }) => [windows?.fiveHour, windows?.sevenDay])
-    .filter(Boolean)
-    .map(usagePercent);
-  const highest = percents.length ? Math.max(...percents) : null;
-  const label = t(usageSection.hidden ? 'usage.show' : 'usage.hide');
-  const title = highest === null ? label : `${label}\n${t('usage.highest', { percent: highest })}`;
-  usageToggle.dataset.level = highest === null ? 'none' : usageLevel(highest);
-  usageToggle.setAttribute('aria-expanded', String(!usageSection.hidden));
-  usageToggle.setAttribute('aria-label', title);
-  usageToggle.title = title;
+// Cor padrão de cada conta: sai do nome, então não muda quando outra conta aparece ou some.
+const USAGE_COLORS = ['#d97757', '#6aa7ef', '#4fbf7a', '#c49cf0', '#f2cf5b', '#ef7fb0', '#5ec8c8'];
+function usageColor(account) {
+  const custom = usageState[account]?.color;
+  if (custom) return custom;
+  let hash = 0;
+  for (const ch of account) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return USAGE_COLORS[hash % USAGE_COLORS.length];
 }
 
-usageSection.hidden = localStorage.getItem(USAGE_COLLAPSED_KEY) === 'true';
-usageToggle.addEventListener('click', () => {
-  usageSection.hidden = !usageSection.hidden;
-  localStorage.setItem(USAGE_COLLAPSED_KEY, String(usageSection.hidden));
+const usageName = (account) => usageState[account]?.label || usageDefaultName(account);
+
+function createGauge() {
+  const el = document.createElement('span');
+  el.className = 'gauge';
+  el.innerHTML =
+    '<svg viewBox="0 0 20 13" aria-hidden="true">' +
+    '<path class="gauge-track" d="M2 11a8 8 0 0 1 16 0" pathLength="100" />' +
+    '<path class="gauge-arc" d="M2 11a8 8 0 0 1 16 0" pathLength="100" />' +
+    '<g class="gauge-needle-wrap"><line class="gauge-needle" x1="10" y1="11" x2="10" y2="4.5" /></g>' +
+    '<circle class="gauge-hub" cx="10" cy="11" r="1.6" />' +
+    '</svg><span class="gauge-percent"></span>';
+  return el;
+}
+
+// Ponteiro de -90° (0%) a 90° (100%), sobre o uso da sessão de 5 horas.
+function paintGauge(el, account) {
+  const w = usageState[account]?.windows?.fiveHour;
+  const percent = w ? usagePercent(w) : 0;
+  el.style.setProperty('--gauge', usageColor(account));
+  el.classList.toggle('no-data', !w);
+  el.classList.toggle('warn', !!w && usageLevel(percent) === 'warn');
+  el.classList.toggle('critical', !!w && usageLevel(percent) === 'critical');
+  el.querySelector('.gauge-needle').style.transform = `rotate(${-90 + percent * 1.8}deg)`;
+  el.querySelector('.gauge-arc').style.strokeDasharray = `${percent} 100`;
+  el.querySelector('.gauge-percent').textContent = w ? `${percent}%` : '–';
+  el.title = `${usageName(account)}: ${w ? t('usage.used', { name: t('usage.fiveHourName'), percent }) : usageStatusText(usageState[account]?.status)}`;
+}
+
+function renderGauges() {
+  const accounts = Object.keys(usageState).sort();
+  for (const [account, el] of gaugeEls) {
+    if (!accounts.includes(account)) {
+      el.remove();
+      gaugeEls.delete(account);
+    }
+  }
+  for (const account of accounts) {
+    let el = gaugeEls.get(account);
+    if (!el) {
+      el = createGauge();
+      gaugeEls.set(account, el);
+      // Nasce no zero e varre até o valor no quadro seguinte.
+      requestAnimationFrame(() => requestAnimationFrame(() => paintGauge(el, account)));
+    } else paintGauge(el, account);
+    gaugesEl.append(el); // mantém a ordem
+  }
+  usageToggle.hidden = !accounts.length;
+}
+
+function renderUsageToggle() {
+  renderGauges();
+  const label = t(usageSection.hidden ? 'usage.show' : 'usage.hide');
+  usageToggle.setAttribute('aria-expanded', String(!usageSection.hidden));
+  usageToggle.setAttribute('aria-label', label);
+}
+
+function setUsageOpen(open) {
+  usageSection.hidden = !open;
   renderUsageToggle();
+}
+
+usageToggle.addEventListener('click', () => setUsageOpen(usageSection.hidden));
+document.addEventListener('mousedown', (ev) => {
+  if (usageSection.hidden || usageSection.contains(ev.target) || usageToggle.contains(ev.target)) return;
+  setUsageOpen(false);
 });
 
 function renderUsage() {
@@ -2420,7 +2619,19 @@ function renderUsage() {
     edit.title = t('usage.editLabel');
     edit.setAttribute('aria-label', t('usage.editLabel'));
     edit.addEventListener('click', () => editUsageLabel(account, name));
-    head.append(tag, name, edit);
+    const color = document.createElement('input');
+    color.type = 'color';
+    color.className = 'usage-color';
+    color.value = usageColor(account);
+    color.title = t('usage.color');
+    color.setAttribute('aria-label', t('usage.color'));
+    // Enquanto o seletor está aberto só o medidor muda; ao fechar, grava.
+    color.addEventListener('input', () => {
+      const el = gaugeEls.get(account);
+      if (el) el.style.setProperty('--gauge', color.value);
+    });
+    color.addEventListener('change', () => window.api.setUsageColor(account, color.value));
+    head.append(color, tag, name, edit);
     block.append(head);
 
     if (windows?.fiveHour) block.append(usageRow(t('usage.fiveHour'), t('usage.fiveHourName'), windows.fiveHour, updatedAt));
@@ -2440,6 +2651,35 @@ window.api.onUsage((state) => {
   renderUsage();
 });
 setInterval(renderUsage, 30000); // mantém a contagem até o reinício em dia
+
+// ---------- Barra de status: projeto e branch do agente aberto ----------
+
+const sbProject = document.getElementById('sb-project');
+const sbBranch = document.getElementById('sb-branch');
+let branchFor = null; // pasta da última consulta, para descartar respostas atrasadas
+
+async function renderStatusProject() {
+  const cwd = agents.get(activeId)?.def.cwd || null;
+  sbProject.hidden = !cwd;
+  if (!cwd) {
+    sbBranch.hidden = true;
+    branchFor = null;
+    return;
+  }
+  document.getElementById('sb-project-name').textContent = officeOf(cwd).name;
+  sbProject.title = cwd;
+  if (branchFor !== cwd) sbBranch.hidden = true; // trocou de projeto: não mostra a branch do outro
+  branchFor = cwd;
+  const branch = await window.api.gitBranch(cwd);
+  if (branchFor !== cwd) return;
+  sbBranch.hidden = !branch;
+  document.getElementById('sb-branch-name').textContent = branch || '';
+  sbBranch.title = branch ? t('status.branch', { branch }) : '';
+}
+
+// O agente pode trocar de branch a qualquer momento; consultar o git é barato.
+setInterval(() => document.hasFocus() && renderStatusProject(), 3000);
+window.addEventListener('focus', renderStatusProject);
 
 // ---------- Início ----------
 
@@ -2465,6 +2705,8 @@ function relocalize(bundle) {
     fTitle.textContent = t(editingMe ? 'me.editTitle' : id ? 'form.editTitle' : 'form.newTitle');
     fSave.textContent = t(editingMe || id ? 'form.save' : 'form.create');
     fHint.textContent = id ? t('form.editHint') : '';
+    fModel.options[0].textContent = providerDefaultText(fProvider.value);
+    fEffort.options[0].textContent = providerDefaultText(fProvider.value);
     paintFormLevel();
     paintLook();
   }
@@ -2483,6 +2725,7 @@ window.api.onPendingOffices((cwds) => {
   i18n = await window.api.getI18n();
   applyI18n();
   setSettings(await window.api.getSettings());
+  codexModels = await window.api.codexModels();
   const about = await window.api.getAbout();
   document.getElementById('about-author').textContent = about.author;
   document.getElementById('about-version').textContent = about.version;

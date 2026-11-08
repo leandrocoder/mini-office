@@ -1,0 +1,525 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mini Office</title>
+<meta name="description" content="A Mac terminal app that keeps your Claude Code and Codex agents in one list, each with a name, a job, a folder and a pixel art face.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#141517">
+<meta property="og:title" content="Mini Office">
+<meta property="og:description" content="A small office for your AI coding agents. Keep Claude Code and Codex agents in one list and see who needs you.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://leandrocoder.github.io/mini-office/">
+<meta property="og:image" content="https://leandrocoder.github.io/mini-office/assets/icon.png">
+<link rel="icon" type="image/png" href="assets/icon.png">
+<link rel="apple-touch-icon" href="assets/icon.png">
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #1a1b1e;
+  --bg-deep: #141517;
+  --panel: #1f2024;
+  --border: #2a2c31;
+  --border-strong: #3a3d44;
+  --text: #e4e6eb;
+  --body: #b4b7c0;
+  --muted: #868a95;
+  --hover: #22242a;
+  --active: #2c2f37;
+  --orange: #ef9344;
+  --purple: #c49cf0;
+  --cream: #f5d9ad;
+  --ok: #4fbf7a;
+  --sans: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'Segoe UI', Roboto, sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 76px; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { animation: none !important; } }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--body);
+  font: 17px/1.6 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+img { display: block; }
+a { color: inherit; }
+code { font-family: var(--mono); font-size: .88em; color: var(--text); background: var(--active); padding: .1em .36em; border-radius: 5px; }
+:focus-visible { outline: 2px solid var(--orange); outline-offset: 3px; border-radius: 4px; }
+
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+.pixel { image-rendering: pixelated; }
+
+/* Nav */
+.nav { position: sticky; top: 0; z-index: 10; background: rgba(20, 21, 23, .88); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }
+.nav .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 60px; }
+.nav img { height: 28px; width: auto; }
+.nav nav { display: flex; align-items: center; gap: 26px; font-size: 15px; }
+.nav nav a { text-decoration: none; color: var(--body); }
+.nav nav a:hover { color: var(--text); }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 20px; border-radius: 10px; font-weight: 600; font-size: 16px; text-decoration: none; border: 1px solid transparent; }
+.btn-main { background: var(--orange); color: #1b1408; }
+.btn-main:hover { background: #f5a45c; }
+.btn-line { border-color: var(--border-strong); color: var(--text); }
+.btn-line:hover { background: var(--hover); }
+.nav .btn-line { min-height: 36px; padding: 0 14px; font-size: 14px; }
+
+/* Hero */
+.hero { padding: 84px 0 0; background:
+  linear-gradient(to bottom, transparent 60%, var(--bg)),
+  repeating-conic-gradient(#1e1f23 0 25%, #1a1b1e 0 50%) 0 0 / 48px 48px; }
+.hero-text { max-width: 760px; }
+h1 { margin: 0 0 20px; color: var(--text); font-size: clamp(40px, 7vw, 72px); line-height: 1.04; letter-spacing: -.03em; font-weight: 700; }
+.lead { margin: 0 0 30px; font-size: clamp(18px, 2.2vw, 21px); line-height: 1.5; max-width: 660px; }
+.cta { display: flex; flex-wrap: wrap; gap: 12px; }
+.fine { margin: 16px 0 0; font-size: 14.5px; color: var(--muted); }
+
+/* App illustration */
+.window { background: var(--bg); border: 1px solid var(--border-strong); border-radius: 12px; overflow: hidden; box-shadow: 0 30px 80px rgba(0, 0, 0, .5); font-size: 13px; line-height: 1.35; }
+.hero .window { margin-top: 56px; }
+.bar { display: grid; grid-template-columns: 1fr minmax(180px, 420px) 1fr; align-items: center; gap: 12px; height: 40px; padding: 0 14px; background: var(--bg-deep); border-bottom: 1px solid var(--border); }
+.lights { display: flex; gap: 8px; }
+.lights i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; }
+.lights i:nth-child(2) { background: #febc2e; }
+.lights i:nth-child(3) { background: #28c840; }
+.search { background: var(--hover); border: 1px solid var(--border); border-radius: 7px; padding: 4px 10px; color: var(--muted); font-size: 12px; display: flex; justify-content: space-between; }
+.app { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 470px; }
+.side { background: var(--bg-deep); border-right: 1px solid var(--border); padding: 10px 8px; }
+.office-h { display: flex; justify-content: space-between; padding: 10px 8px 6px; color: var(--text); font-weight: 600; }
+.office-h span { color: var(--muted); font-weight: 400; }
+.agents { list-style: none; margin: 0; padding: 0; }
+.ag { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 8px; position: relative; }
+.ag.on { background: var(--active); }
+.ag .face { position: relative; flex: none; width: 40px; height: 40px; border-radius: 9px; background: var(--hover); overflow: hidden; }
+.ag .face img { width: 40px; height: 40px; object-fit: contain; }
+.ag .inf { min-width: 0; flex: 1; }
+.ag b { display: block; color: var(--text); font-weight: 600; }
+.role, .act { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.role { color: var(--muted); }
+.act { color: var(--body); margin-top: 1px; }
+.lvl { font-weight: 600; }
+.l-principal { color: #f2cf5b; } .l-staff { color: #f0a35e; } .l-senior { color: #c49cf0; } .l-mid { color: #6aa7ef; } .l-junior { color: #6cc38a; }
+.ping { flex: none; font-size: 15px; }
+.ag.off .face img { opacity: .55; }
+.ag.off b { color: var(--muted); }
+
+.term { padding: 18px 20px; font: 12.5px/1.65 var(--mono); color: #cfd2d9; min-width: 0; overflow: hidden; }
+.term p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.term .you { color: var(--text); background: var(--hover); border-left: 2px solid var(--orange); padding: 7px 10px; margin-bottom: 12px; }
+.term .dim { color: var(--muted); }
+.term .good { color: var(--ok); }
+.term .tool { color: var(--purple); }
+.term .gap { margin-top: 12px; }
+.caption { margin: 12px 0 0; text-align: center; font-size: 13.5px; color: var(--muted); }
+
+/* Feature sections */
+section { padding: 88px 0 0; }
+.feat { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 56px; align-items: center; }
+.feat.flip > :first-child { order: 2; }
+.eyebrow { margin: 0 0 8px; font: 600 13px/1.3 var(--mono); color: var(--orange); }
+h2 { margin: 0 0 14px; color: var(--text); font-size: clamp(28px, 4vw, 38px); line-height: 1.12; letter-spacing: -.02em; font-weight: 700; }
+h3 { margin: 0 0 6px; color: var(--text); font-size: 17px; font-weight: 600; }
+.feat p { margin: 0 0 14px; }
+.feat p:last-child { margin-bottom: 0; }
+
+.panel { background: var(--bg-deep); border: 1px solid var(--border); border-radius: 12px; padding: 12px; font-size: 13px; line-height: 1.35; min-width: 0; }
+
+/* Seniority */
+.levels { list-style: none; margin: 0; padding: 0; }
+.levels li { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 8px; }
+.levels li + li { border-top: 1px solid var(--border); border-radius: 0; }
+.levels img { width: 40px; height: 40px; object-fit: contain; flex: none; background: var(--hover); border-radius: 9px; }
+.levels .who { flex: 1; min-width: 0; color: var(--muted); font: 12px var(--mono); overflow-wrap: anywhere; }
+.levels .lvl { flex: none; font-size: 14px; }
+
+/* Board */
+.board-scroll { overflow-x: auto; }
+.board { display: grid; grid-template-columns: repeat(4, minmax(150px, 1fr)); gap: 10px; min-width: 640px; }
+.col { background: var(--panel); border: 1px solid var(--border); border-radius: 9px; padding: 9px; }
+.col-h { display: flex; align-items: center; gap: 7px; min-height: 24px; margin-bottom: 8px; color: var(--text); font-weight: 600; }
+.col-h img { width: 24px; height: 24px; object-fit: contain; border-radius: 5px; background: var(--hover); }
+.card { background: var(--active); border-radius: 7px; padding: 9px; color: var(--text); margin-bottom: 7px; }
+.card:last-child { margin-bottom: 0; }
+.card small { display: block; margin-top: 7px; color: var(--muted); font-size: 11.5px; }
+.start { display: inline-block; margin-top: 8px; padding: 3px 9px; border-radius: 6px; background: var(--orange); color: #1b1408; font-size: 11.5px; font-weight: 600; }
+.card.done { color: var(--muted); text-decoration: line-through; }
+
+/* Team */
+.chat { font: 12.5px/1.6 var(--mono); padding: 18px; color: #cfd2d9; }
+.chat p { margin: 0 0 12px; overflow-wrap: anywhere; }
+.chat p:last-child { margin: 0; }
+.chat .tool { color: var(--purple); }
+.chat .dim { color: var(--muted); }
+.chat .good { color: var(--ok); }
+
+/* Small features */
+.more { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px 40px; margin-top: 30px; }
+.more p { margin: 0; font-size: 15.5px; line-height: 1.55; }
+.usage { display: grid; gap: 8px; margin-top: 12px; font: 12px var(--mono); color: var(--muted); }
+.meter { display: grid; grid-template-columns: 24px 1fr 34px; gap: 8px; align-items: center; }
+.meter i { display: block; height: 6px; background: var(--active); border-radius: 3px; overflow: hidden; }
+.meter i::before { content: ''; display: block; height: 100%; width: var(--v); background: var(--ok); }
+.meter.warn i::before { background: var(--orange); }
+
+/* Local */
+.local { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 56px; align-items: start; }
+.local p { margin: 0 0 14px; }
+.tree { margin: 0; padding: 18px; font: 12.5px/1.75 var(--mono); color: #cfd2d9; overflow-x: auto; white-space: pre; }
+.tree .dim { color: var(--muted); }
+
+/* Install */
+.install { margin-top: 88px; padding: 72px 0 80px; background: var(--bg-deep); border-top: 1px solid var(--border); }
+.install-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 56px; align-items: start; }
+.code { position: relative; background: var(--bg); border: 1px solid var(--border-strong); border-radius: 12px; }
+.code pre { margin: 0; padding: 20px; padding-right: 76px; font: 14px/1.8 var(--mono); color: var(--text); overflow-x: auto; }
+.code .dim { color: var(--muted); }
+.copy { position: absolute; top: 10px; right: 10px; min-height: 32px; padding: 0 11px; font: 600 12.5px var(--sans); color: var(--text); background: var(--active); border: 1px solid var(--border-strong); border-radius: 7px; cursor: pointer; }
+.copy:hover { background: var(--border-strong); }
+.needs { margin: 0; padding: 0; list-style: none; }
+.needs li { padding: 12px 0; border-top: 1px solid var(--border); font-size: 15.5px; line-height: 1.5; }
+.needs li:first-child { border-top: 0; padding-top: 0; }
+.install h3 { margin-bottom: 12px; }
+.note { margin: 18px 0 0; font-size: 15px; line-height: 1.55; color: var(--muted); }
+
+footer { padding: 28px 0 40px; border-top: 1px solid var(--border); font-size: 14px; color: var(--muted); background: var(--bg-deep); }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; }
+footer p { margin: 0; }
+
+/* Tablet and phone */
+@media (max-width: 900px) {
+  section { padding-top: 64px; }
+  .feat, .feat.flip, .local, .install-grid { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .feat.flip > :first-child { order: 0; }
+  .more { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .install { margin-top: 64px; padding: 56px 0; }
+  .app { grid-template-columns: 260px minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  body { font-size: 16px; }
+  .wrap { padding: 0 16px; }
+  .nav nav a:not(.btn) { display: none; }
+  .hero { padding-top: 52px; }
+  .hero .window { margin-top: 40px; }
+  .cta .btn { flex: 1 1 100%; }
+  .bar { grid-template-columns: auto minmax(0, 1fr); }
+  .search kbd { display: none; }
+  .app { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  .side { border-right: 0; }
+  .term { display: none; }
+  .more { grid-template-columns: minmax(0, 1fr); gap: 26px; }
+}
+kbd { font: inherit; }
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap">
+    <a href="#top" aria-label="Mini Office home"><img src="assets/logo.png" alt="Mini Office" width="740" height="134"></a>
+    <nav aria-label="Main">
+      <a href="#features">Features</a>
+      <a href="#local">Your data</a>
+      <a href="#install">Install</a>
+      <a class="btn btn-line" href="https://github.com/leandrocoder/mini-office">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+  <div class="hero">
+    <div class="wrap">
+      <div class="hero-text">
+        <h1>A small office for your AI agents.</h1>
+        <p class="lead">Mini Office is a Mac terminal app that keeps your Claude Code and Codex agents in one list. Each one has a name, a job and a folder, and you can see what it's doing without opening its terminal.</p>
+        <div class="cta">
+          <a class="btn btn-main" href="#install">Install from source</a>
+          <a class="btn btn-line" href="#features">See what it does</a>
+        </div>
+      </div>
+
+      <figure style="margin:0">
+        <div class="window" role="img" aria-label="Illustration of the Mini Office window. A sidebar lists agents grouped by office, each with a pixel art face, a job and its current activity. The selected agent's terminal is open on the right.">
+          <div class="bar">
+            <div class="lights"><i></i><i></i><i></i></div>
+            <div class="search"><span>Search agents</span><kbd>⌘K</kbd></div>
+          </div>
+          <div class="app">
+            <div class="side">
+              <div class="office-h">Storefront <span>4</span></div>
+              <ul class="agents">
+                <li class="ag on">
+                  <div class="face"><img class="pixel" src="assets/avatars/nora.png" alt=""></div>
+                  <div class="inf"><b>Nora</b><span class="role"><span class="lvl l-staff">Staff</span> | Backend Engineer</span><span class="act">🧪 Running tests</span></div>
+                </li>
+                <li class="ag">
+                  <div class="face"><img class="pixel" src="assets/avatars/theo.png" alt=""></div>
+                  <div class="inf"><b>Theo</b><span class="role"><span class="lvl l-senior">Senior</span> | Frontend Engineer</span><span class="act">🎨 Designing styles.css</span></div>
+                </li>
+                <li class="ag">
+                  <div class="face"><img class="pixel" src="assets/avatars/maya.png" alt=""></div>
+                  <div class="inf"><b>Maya</b><span class="role"><span class="lvl l-principal">Principal</span> | Code Reviewer</span><span class="act">Waiting for your approval</span></div>
+                  <span class="ping" title="Asking for approval">✋</span>
+                </li>
+                <li class="ag off">
+                  <div class="face"><img class="pixel" src="assets/avatars/sam.png" alt=""></div>
+                  <div class="inf"><b>Sam</b><span class="role"><span class="lvl l-junior">Junior</span> | Docs Writer</span><span class="act">Not in the office</span></div>
+                </li>
+              </ul>
+              <div class="office-h">Mobile app <span>2</span></div>
+              <ul class="agents">
+                <li class="ag">
+                  <div class="face"><img class="pixel" src="assets/avatars/ravi.png" alt=""></div>
+                  <div class="inf"><b>Ravi</b><span class="role"><span class="lvl l-mid">Mid-level</span> | iOS Engineer</span><span class="act">Waiting for you</span></div>
+                  <span class="ping" title="Has a new reply">💬</span>
+                </li>
+                <li class="ag">
+                  <div class="face"><img class="pixel" src="assets/avatars/iris.png" alt=""></div>
+                  <div class="inf"><b>Iris</b><span class="role"><span class="lvl l-senior">Senior</span> | QA Engineer</span><span class="act">🔎 Searching the code</span></div>
+                </li>
+              </ul>
+            </div>
+            <div class="term" aria-hidden="true">
+              <p class="you">Add a retry to the payment webhook and cover it with tests</p>
+              <p>I'll read the webhook handler first, then add the retry.</p>
+              <p class="gap tool">Read  src/webhooks/payment.js</p>
+              <p class="tool">Edit  src/webhooks/payment.js</p>
+              <p class="dim">  + 18 lines, - 3 lines</p>
+              <p class="tool">Edit  test/webhooks/payment.test.js</p>
+              <p class="dim">  + 41 lines</p>
+              <p class="gap tool">Run   npm test</p>
+              <p class="good">  ✓ retries after a 503</p>
+              <p class="good">  ✓ stops after 3 attempts</p>
+              <p class="good">  ✓ doesn't retry a 400</p>
+              <p class="gap dim">Running the rest of the suite...</p>
+            </div>
+          </div>
+        </div>
+        <figcaption class="caption">An illustration of the app. The agents are made up, the faces come from its avatar editor.</figcaption>
+      </figure>
+    </div>
+  </div>
+
+  <section id="features">
+    <div class="wrap feat">
+      <div>
+        <p class="eyebrow">Agents</p>
+        <h2>Give each agent a job</h2>
+        <p>Every agent is a real login shell that starts Claude Code or Codex in its own folder. You pick its name, profession, instructions, model and effort, then dress it up in the avatar editor.</p>
+        <p>Agents in the same folder sit together in an office. The model and effort you choose become a seniority badge, from Junior up to Principal.</p>
+      </div>
+      <div class="panel">
+        <ul class="levels">
+          <li><img class="pixel" src="assets/avatars/maya.png" alt=""><span class="who">fable + max</span><span class="lvl l-principal">Principal</span></li>
+          <li><img class="pixel" src="assets/avatars/theo.png" alt=""><span class="who">opus + high</span><span class="lvl l-senior">Senior</span></li>
+          <li><img class="pixel" src="assets/avatars/ravi.png" alt=""><span class="who">sonnet + medium</span><span class="lvl l-mid">Mid-level</span></li>
+          <li><img class="pixel" src="assets/avatars/sam.png" alt=""><span class="who">haiku + low</span><span class="lvl l-junior">Junior</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap feat flip">
+      <div>
+        <p class="eyebrow">Attention</p>
+        <h2>See who needs you</h2>
+        <p>When an agent asks for approval, has a question or finishes its work, its card and the Dock icon tell you. If the window is in the background, you also get a system notification.</p>
+        <p>The line under each name shows what the agent is doing right now, so you only open the terminals that need you.</p>
+      </div>
+      <div class="panel">
+        <ul class="agents">
+          <li class="ag">
+            <div class="face"><img class="pixel" src="assets/avatars/maya.png" alt=""></div>
+            <div class="inf"><b>Maya</b><span class="act">Waiting for your approval</span></div>
+            <span class="ping">✋</span>
+          </li>
+          <li class="ag">
+            <div class="face"><img class="pixel" src="assets/avatars/iris.png" alt=""></div>
+            <div class="inf"><b>Iris</b><span class="act">Has a question for you</span></div>
+            <span class="ping">🙋</span>
+          </li>
+          <li class="ag">
+            <div class="face"><img class="pixel" src="assets/avatars/ravi.png" alt=""></div>
+            <div class="inf"><b>Ravi</b><span class="act">Waiting for you</span></div>
+            <span class="ping">💬</span>
+          </li>
+          <li class="ag">
+            <div class="face"><img class="pixel" src="assets/avatars/theo.png" alt=""></div>
+            <div class="inf"><b>Theo</b><span class="act">🎨 Designing styles.css</span></div>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="feat" style="grid-template-columns:minmax(0,1fr);gap:0;max-width:720px">
+        <div>
+          <p class="eyebrow">Board</p>
+          <h2>Plan the work on a board</h2>
+          <p>Each office has its own board, with a column for every agent. Drag a card to an agent and click Start task, and the title and details reach the agent as a request from you. If the agent is out of the office, the app starts a new session first.</p>
+          <p>There's a column for you too, called Carbon-based. A task can also repeat on a schedule, as long as the app is open and the Mac is awake.</p>
+        </div>
+      </div>
+      <div class="panel board-scroll" style="margin-top:28px" tabindex="0" aria-label="Example task board">
+        <div class="board">
+          <div class="col">
+            <div class="col-h">To do</div>
+            <div class="card">Update the checkout copy</div>
+            <div class="card">Clean up old feature flags</div>
+          </div>
+          <div class="col">
+            <div class="col-h"><img class="pixel" src="assets/avatars/you.png" alt=""> Carbon-based</div>
+            <div class="card">Review the pricing page</div>
+          </div>
+          <div class="col">
+            <div class="col-h"><img class="pixel" src="assets/avatars/nora.png" alt=""> Nora</div>
+            <div class="card">Add a retry to the payment webhook<small>Started</small></div>
+            <div class="card">Check the error logs<small>Repeats every day at 09:00</small></div>
+            <div class="card">Fix the slow orders query<br><span class="start">Start task</span></div>
+          </div>
+          <div class="col">
+            <div class="col-h">Done</div>
+            <div class="card done">Move images to the CDN</div>
+            <div class="card done">Fix the login redirect</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap feat">
+      <div>
+        <p class="eyebrow">Team</p>
+        <h2>Let agents pass work around</h2>
+        <p>Each agent gets two tools from the app. <code>list_agents</code> shows its colleagues and <code>send_task</code> hands a task to one of them. If the colleague is out of the office, the app starts a new conversation and delivers the task.</p>
+        <p>An agent whose last request came from another agent can't pass it on, so tasks don't turn into endless chains.</p>
+      </div>
+      <div class="panel chat" aria-label="Example of one agent passing a task to another">
+        <p><span class="dim">Nora</span><br>The webhook retry is done. Sam should update the docs.</p>
+        <p><span class="tool">send_task</span><span class="dim">(</span>agent_id: "sam", task: "Document the new retry behavior in the webhook guide"<span class="dim">)</span></p>
+        <p class="good">Sam was out of the office. Session started, task delivered.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <p class="eyebrow">And more</p>
+      <h2>The small stuff that helps</h2>
+      <div class="more">
+        <div>
+          <h3>Account limits</h3>
+          <p>See your 5 hour and 7 day usage for each Claude and Codex account, and when each limit resets.</p>
+          <div class="usage" aria-hidden="true">
+            <div class="meter"><span>5h</span><i style="--v:42%"></i><span>42%</span></div>
+            <div class="meter warn"><span>7d</span><i style="--v:78%"></i><span>78%</span></div>
+          </div>
+        </div>
+        <div>
+          <h3>Pick up where you left off</h3>
+          <p>Agents come back when you reopen the app. Start a new conversation or continue the last one with one click.</p>
+        </div>
+        <div>
+          <h3>Background tasks</h3>
+          <p>A green ring next to the name shows when an agent left something running. Hover it to see what.</p>
+        </div>
+        <div>
+          <h3>Notes</h3>
+          <p>Free text for each project and each agent, saved as you type. The agents don't read it, it's just for you.</p>
+        </div>
+        <div>
+          <h3>Current task tag</h3>
+          <p>Tag an agent with what it's working on and a link to the ticket or PR. Click the tag to open the link.</p>
+        </div>
+        <div>
+          <h3>Search and shortcuts</h3>
+          <p>Find an agent with <code>⌘K</code> by name, profession, office or task. Go back and forward with <code>⌘[</code> and <code>⌘]</code>.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="local">
+    <div class="wrap local">
+      <div>
+        <p class="eyebrow">Your data</p>
+        <h2>It all stays on your Mac</h2>
+        <p>Agents, boards and notes are saved as small files on your disk. To check your usage, the app asks the Claude and Codex CLIs. It doesn't read your credentials or call the API.</p>
+        <p>Your agents still talk to their AI provider as usual, the same as when you run the CLI yourself.</p>
+      </div>
+      <div class="panel">
+<pre class="tree"><span class="dim">~/Library/Application Support/mini-office/</span>
+store/
+  app.json                    <span class="dim">your profile and the order</span>
+  agents/&lt;id&gt;.json            <span class="dim">one agent</span>
+  offices/&lt;hash&gt;/office.json  <span class="dim">name, description, notes</span>
+  offices/&lt;hash&gt;/board.json   <span class="dim">the board cards</span>
+task-details/&lt;cardId&gt;.md      <span class="dim">long task text</span></pre>
+      </div>
+    </div>
+  </section>
+
+  <section id="install" class="install">
+    <div class="wrap">
+      <p class="eyebrow">Install</p>
+      <h2>Build it from source</h2>
+      <p style="margin:0 0 28px;max-width:640px">There's no download yet, so you build the app yourself. It takes a few commands.</p>
+      <div class="install-grid">
+        <div>
+          <div class="code">
+            <button class="copy" type="button" data-copy="install-code">Copy</button>
+<pre id="install-code">git clone https://github.com/leandrocoder/mini-office.git
+cd mini-office
+npm install
+npm start</pre>
+          </div>
+          <p class="note">To build the <code>.app</code> and put it in <code>/Applications</code>, run <code>npm run install:app</code>. It closes the app if it's open and replaces it with the new one.</p>
+          <p class="note">The app is in English and you can switch to Portuguese or Spanish in the settings.</p>
+        </div>
+        <div>
+          <h3>What you need</h3>
+          <ul class="needs">
+            <li>A Mac. The install script builds for Apple silicon.</li>
+            <li>Node.js and npm.</li>
+            <li>Claude Code or the Codex CLI, already logged in.</li>
+            <li>The first time you run a Codex agent, Codex asks if you trust the hooks. Choose Trust all and continue, or you lose the activity line and the option to continue a session.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Avatar art from <a href="https://github.com/marmottajr/habblaud">Habblaud</a> (MIT).</p>
+    <p>Independent project, not affiliated with Anthropic or OpenAI.</p>
+  </div>
+</footer>
+
+<script>
+document.querySelectorAll('[data-copy]').forEach(function (btn) {
+  btn.addEventListener('click', function () {
+    var text = document.getElementById(btn.dataset.copy).textContent;
+    if (!navigator.clipboard) return;
+    navigator.clipboard.writeText(text).then(function () {
+      btn.textContent = 'Copied';
+      setTimeout(function () { btn.textContent = 'Copy'; }, 1600);
+    }, function () {
+      btn.textContent = 'Press ⌘C';
+    });
+  });
+});
+</script>
+</body>
+</html>

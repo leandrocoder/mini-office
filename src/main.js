@@ -10,6 +10,9 @@ const { describeHook, describePrompt, recentTasks } = require('./activity');
 const background = require('./background');
 const mcp = require('./mcp');
 const { openStore } = require('./store');
+const providers = require('./providers');
+const { MODELS, EFFORTS, PROVIDERS, providerOf } = providers;
+const recurrence = require('./recurrence');
 const usage = require('./usage');
 const usageProbe = require('./usage-probe');
 const i18n = require('./i18n');
@@ -22,7 +25,7 @@ let offices = {}; // cwd -> { name, description, collapsed }: cada pasta é um e
 let officeOrder = []; // ordem dos escritórios na lista (cwds)
 let me = {}; // a pessoa que usa o app: { name, appearance }; vale para todos os escritórios
 let projectNotes = {}; // cwd -> texto livre (as notas de cada agente ficam no próprio agente)
-let boards = {}; // cwd -> [{ id, title, column, createdAt, hasDetails }]; column = 'todo', 'done', 'me' ou id de um agente da pasta
+let boards = {}; // cwd -> [{ id, title, column, createdAt, hasDetails, recurrence }]; column = 'todo', 'done', 'me' ou id de um agente da pasta
 let store = null;
 let win = null;
 const activity = new Map(); // agentId -> { emoji, text } enquanto trabalha
@@ -48,7 +51,9 @@ function bundledConfig() {
 const SETTINGS_DEFAULTS = {
   language: i18n.FALLBACK,
   agentCommand: 'claude {args}',
+  codexCommand: 'codex {args}',
   agentVisibility: 'all', // 'all' = todos os agentes do app; 'office' = só os da mesma pasta
+  defaultProvider: 'claude',
   defaultCwd: '~',
   defaultModel: '',
   defaultEffort: '',
@@ -75,9 +80,11 @@ function cleanSettings(raw, base) {
   };
   if (typeof raw.language === 'string' && i18n.has(raw.language)) out.language = raw.language;
   str('agentCommand');
+  str('codexCommand');
   str('defaultCwd');
   str('fontFamily');
   if (VISIBILITIES.includes(raw.agentVisibility)) out.agentVisibility = raw.agentVisibility;
+  if (PROVIDERS.includes(raw.defaultProvider)) out.defaultProvider = raw.defaultProvider;
   if (raw.defaultModel !== undefined) out.defaultModel = pick(raw.defaultModel, MODELS);
   if (raw.defaultEffort !== undefined) out.defaultEffort = pick(raw.defaultEffort, EFFORTS);
   num('fontSize', 9, 28);
@@ -165,8 +172,13 @@ function publicAgent(a) {
     profession: a.profession || '',
     instructions: a.instructions,
     appearance: a.appearance || null,
+    provider: providerOf(a),
     model: a.model || '',
     effort: a.effort || '',
+    // Modelo e effort que ele tinha na outra ferramenta, para o formulário oferecer de volta.
+    parked: Object.fromEntries(
+      Object.entries(a.parked || {}).map(([provider, p]) => [provider, { model: p.model || '', effort: p.effort || '' }]),
+    ),
     task: a.task || null,
     notes: a.notes || '',
     running: running.has(a.id),
@@ -194,7 +206,10 @@ function claudeConfigDirs() {
   return dirs;
 }
 
-function findSessionFile(sessionId) {
+const codexHomes = () => providers.codexHomes(os.homedir());
+
+function findSessionFile(sessionId, provider = 'claude') {
+  if (provider === 'codex') return providers.findCodexSession(codexHomes(), sessionId);
   for (const dir of claudeConfigDirs()) {
     const projects = path.join(dir, 'projects');
     let entries = [];
@@ -211,10 +226,6 @@ function findSessionFile(sessionId) {
   return null;
 }
 
-function sessionExists(sessionId) {
-  return !!findSessionFile(sessionId);
-}
-
 // Caminho do .jsonl de cada agente, guardado depois que aparece (procurar é caro).
 // A chave é o id da sessão: quando o agente troca de sessão (nova, /clear), o caminho muda.
 const sessionFiles = new Map(); // sessionId -> caminho
@@ -224,7 +235,7 @@ function sessionFileOf(agent) {
   if (!id) return null;
   let file = sessionFiles.get(id);
   if (file && fs.existsSync(file)) return file;
-  file = findSessionFile(id);
+  file = findSessionFile(id, providerOf(agent));
   if (file) sessionFiles.set(id, file);
   else sessionFiles.delete(id);
   return file;
@@ -268,10 +279,13 @@ function personaChanged(agent, persona) {
 
 const TEAM_TOOLS = ['list_agents', 'send_task'];
 
+const mcpUrl = (agent) => `http://127.0.0.1:${hookPort}/mcp/${hookToken}/${agent.id}`;
+const hookUrl = (agent) => `http://127.0.0.1:${hookPort}/hook/${hookToken}/${agent.id}`;
+
 function mcpConfig(agent) {
   return JSON.stringify({
     mcpServers: {
-      'mini-office': { type: 'http', url: `http://127.0.0.1:${hookPort}/mcp/${hookToken}/${agent.id}` },
+      'mini-office': { type: 'http', url: mcpUrl(agent) },
     },
   });
 }
@@ -279,8 +293,7 @@ function mcpConfig(agent) {
 // Hooks que avisam o Mini Office do que o agente está fazendo. A saída vai
 // para /dev/null: no UserPromptSubmit ela entraria no contexto do Claude.
 function hookSettings(agent) {
-  const url = `http://127.0.0.1:${hookPort}/hook/${hookToken}/${agent.id}`;
-  const command = `curl -s -m 2 -o /dev/null -X POST -H 'Content-Type: application/json' --data-binary @- ${url} >/dev/null 2>&1 || true`;
+  const command = `curl -s -m 2 -o /dev/null -X POST -H 'Content-Type: application/json' --data-binary @- ${hookUrl(agent)} >/dev/null 2>&1 || true`;
   const hook = [{ hooks: [{ type: 'command', command }] }];
   const toolHook = [{ matcher: '*', hooks: [{ type: 'command', command }] }];
   return JSON.stringify({
@@ -363,9 +376,7 @@ function statusLineSetting() {
   };
 }
 
-// Modelo e effort escolhidos no formulário ('' = padrão do Claude).
-const MODELS = ['haiku', 'sonnet', 'opus', 'fable'];
-const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+// Modelo e effort escolhidos no formulário ('' = padrão da ferramenta).
 const pick = (v, list) => (list.includes(v) ? v : '');
 
 // resume = true continua a última sessão; senão começa uma nova.
@@ -377,7 +388,7 @@ function claudeArgs(agent, resume) {
   const persona = buildPersona(agent);
   if (persona) args.push('--append-system-prompt', persona);
 
-  if (resume && agent.sessionId && sessionExists(agent.sessionId)) {
+  if (resume && agent.sessionId && findSessionFile(agent.sessionId)) {
     args.push('--resume', agent.sessionId);
     // O Claude congela o system prompt na 1ª mensagem da conversa. Se a
     // persona mudou desde então, pede para ele usar o texto novo.
@@ -392,11 +403,31 @@ function claudeArgs(agent, resume) {
   return args.map(shellQuote).join(' ');
 }
 
+// O Codex não aceita escolher o id da sessão: ele só chega nos hooks, depois do primeiro
+// pedido. Até lá o agente fica sem sessão para continuar.
+function codexAgentArgs(agent, resume) {
+  const resumeId = resume && agent.sessionId && findSessionFile(agent.sessionId, 'codex') ? agent.sessionId : null;
+  if (!resumeId) {
+    agent.sessionId = null;
+    agent.sessionAt = null;
+    saveAgents();
+  }
+  const args = providers.codexArgs({
+    model: agent.model,
+    effort: agent.effort,
+    persona: buildPersona(agent),
+    resumeId,
+    mcpUrl: hookPort ? mcpUrl(agent) : null,
+  });
+  return args.map(shellQuote).join(' ');
+}
+
 function agentScript(agent, resume) {
-  const args = claudeArgs(agent, resume);
-  const command = settings.agentCommand;
+  const codex = providerOf(agent) === 'codex';
+  const args = codex ? codexAgentArgs(agent, resume) : claudeArgs(agent, resume);
+  const command = codex ? settings.codexCommand : settings.agentCommand;
   const cmd = command.includes('{args}') ? command.replaceAll('{args}', args) : `${command} ${args}`;
-  // Quando o Claude sair, o processo termina junto e o agente sai do escritório.
+  // Quando a ferramenta sair, o processo termina junto e o agente sai do escritório.
   return cmd;
 }
 
@@ -478,16 +509,30 @@ function startAgent(agent, cols, rows, { resume = false } = {}) {
   if (folderMissing(agent.cwd)) return false;
   const userShell = process.env.SHELL || '/bin/zsh';
   const cwd = agent.cwd;
+  const codex = providerOf(agent) === 'codex';
+  const env = shellEnv();
+  if (codex && hookPort) env[providers.CODEX_HOOK_URL_ENV] = hookUrl(agent);
 
   const proc = pty.spawn(userShell, ['-l', '-i', '-c', agentScript(agent, resume)], {
     name: 'xterm-256color',
     cols: cols || 100,
     rows: rows || 30,
     cwd,
-    env: shellEnv(),
+    env,
   });
 
-  proc.onData((data) => send('pty:data', agent.id, data));
+  let startup = codex ? '' : null; // saída do Codex até ele avisar que está pronto
+  proc.onData((data) => {
+    send('pty:data', agent.id, data);
+    if (startup === null) return;
+    // A sequência pode vir partida entre dois pedaços da saída.
+    startup = (startup + data).slice(-providers.CODEX_READY_MARK.length * 2);
+    if (startup.includes(providers.CODEX_READY_MARK) && running.get(agent.id) === proc) {
+      startup = null;
+      markReady(agent.id);
+      setActivity(agent.id, describeHook({ hook_event_name: 'SessionStart' }));
+    }
+  });
   proc.onExit(({ exitCode }) => {
     // Ignora a saída de um processo que já foi substituído (reinício).
     if (running.get(agent.id) !== proc) return;
@@ -499,7 +544,7 @@ function startAgent(agent, cols, rows, { resume = false } = {}) {
   });
 
   running.set(agent.id, proc);
-  background.baseline(agent.id, sessionFileOf(agent));
+  background.baseline(agent.id, codex ? null : sessionFileOf(agent));
   sendBackground(agent.id);
   return true;
 }
@@ -520,8 +565,9 @@ function sendBackground(id) {
   send('agent:background', id, background.list(id));
 }
 
+// O histórico lido aqui é o formato do Claude Code; o Codex fica sem a lista de tarefas em background.
 function checkBackground(agent) {
-  if (!running.has(agent.id)) return;
+  if (!running.has(agent.id) || providerOf(agent) === 'codex') return;
   try {
     if (background.scan(agent.id, sessionFileOf(agent))) sendBackground(agent.id);
   } catch (err) {
@@ -646,10 +692,16 @@ function notifyViaScript(title, body) {
 
 const TASKS_KEPT = 12;
 
-function onHook(agentId, event) {
+function onHook(agentId, rawEvent) {
   const agent = findAgent(agentId);
   if (!agent || !running.has(agentId)) return;
-  rememberSession(agent, event.session_id);
+  const codex = providerOf(agent) === 'codex';
+  const event = codex ? providers.normalizeCodexEvent(rawEvent) : rawEvent;
+  // No Codex, as outras sessões que aparecem nos hooks podem ser de subagentes.
+  if (!codex || event.hook_event_name === 'SessionStart' || event.hook_event_name === 'UserPromptSubmit') {
+    rememberSession(agent, event.session_id);
+    if (codex && typeof event.transcript_path === 'string') sessionFiles.set(event.session_id, event.transcript_path);
+  }
   checkBackground(agent);
   trackTeamState(agentId, event);
   // Subagente terminou (inclusive parado pela interface, se o Claude disparar o hook nesse caso).
@@ -701,6 +753,8 @@ const readyAgents = new Set(); // o Claude já subiu (o SessionStart chegou)
 const readyWaiters = new Map(); // agentId -> [resolve]
 const waitingForUser = new Set(); // parado numa aprovação ou pergunta: um Enter responderia a ela
 const delegatedNow = new Set(); // o último pedido veio de outro agente
+const openTurns = new Map(); // agentId -> hora do último hook, enquanto ele trabalha num pedido
+const draftUntil = new Map(); // agentId -> até quando considerar que há texto seu no campo
 
 const READY_TIMEOUT_MS = 45000;
 const AFTER_READY_MS = 1500; // o SessionStart chega um pouco antes de o campo aceitar texto
@@ -714,19 +768,28 @@ function agentGone(id) {
   readyAgents.delete(id);
   waitingForUser.delete(id);
   delegatedNow.delete(id);
+  openTurns.delete(id);
+  draftUntil.delete(id);
   for (const resolve of readyWaiters.get(id) || []) resolve(false);
   readyWaiters.delete(id);
 }
 
+function markReady(id) {
+  readyAgents.add(id);
+  for (const resolve of readyWaiters.get(id) || []) resolve(true);
+  readyWaiters.delete(id);
+}
+
 function trackTeamState(id, event) {
+  if (openTurns.has(id)) openTurns.set(id, Date.now());
   switch (event.hook_event_name) {
     case 'SessionStart':
-      readyAgents.add(id);
-      for (const resolve of readyWaiters.get(id) || []) resolve(true);
-      readyWaiters.delete(id);
+      openTurns.delete(id);
+      markReady(id);
       waitingForUser.delete(id);
       break;
     case 'UserPromptSubmit': {
+      openTurns.set(id, Date.now());
       waitingForUser.delete(id);
       const prompt = String(event.prompt || '');
       if (prompt.includes(DELEGATION_MARK)) delegatedNow.add(id);
@@ -742,6 +805,7 @@ function trackTeamState(id, event) {
       else waitingForUser.delete(id);
       break;
     case 'Stop':
+      openTurns.delete(id);
       waitingForUser.delete(id);
       break;
   }
@@ -780,6 +844,7 @@ function teamMember(a) {
     profession: a.profession || '',
     office: officeName(a.cwd),
     folder: a.cwd,
+    tool: providerOf(a),
     model: a.model || 'default',
     effort: a.effort || 'default',
     status: on ? 'in_the_office' : 'out_of_office',
@@ -989,6 +1054,18 @@ ipcMain.handle('settings:set', (_e, patch) => {
 ipcMain.handle('i18n:get', () => i18n.bundle());
 ipcMain.handle('usage:get', () => usageState);
 ipcMain.handle('usage:label', (_e, account, label) => setUsageState(usage.setLabel(usageState, account, label)));
+ipcMain.handle('usage:color', (_e, account, color) => setUsageState(usage.setColor(usageState, account, color)));
+
+// Branch da pasta do agente, para a barra de status. Fora de um repositório devolve null;
+// com HEAD solto, o hash curto.
+ipcMain.handle('git:branch', (_e, cwd) => {
+  if (typeof cwd !== 'string' || !cwd) return null;
+  const git = (args) =>
+    new Promise((resolve) =>
+      execFile('git', ['-C', cwd, ...args], { timeout: 3000 }, (err, out) => resolve(err ? null : out.trim() || null)),
+    );
+  return git(['symbolic-ref', '--short', '-q', 'HEAD']).then((branch) => branch || git(['rev-parse', '--short', 'HEAD']));
+});
 
 ipcMain.handle('me:get', () => me);
 ipcMain.handle('me:update', (_e, { name, appearance }) => {
@@ -1098,7 +1175,10 @@ ipcMain.handle('agents:reorder', (_e, ids) => {
   saveAgents();
 });
 
-ipcMain.handle('agents:create', (_e, { name, cwd, profession, instructions, appearance, model, effort }) => {
+ipcMain.handle('agents:codexModels', () => providers.codexModels(codexHomes()));
+
+ipcMain.handle('agents:create', (_e, { name, cwd, profession, instructions, appearance, provider, model, effort }) => {
+  const chosen = pick(provider, PROVIDERS) || 'claude';
   const agent = {
     id: crypto.randomUUID(),
     sessionId: null, // criado quando o agente inicia
@@ -1107,7 +1187,8 @@ ipcMain.handle('agents:create', (_e, { name, cwd, profession, instructions, appe
     profession: (profession || '').trim(),
     instructions: instructions || '',
     appearance: appearance || null,
-    model: pick(model, MODELS),
+    provider: chosen,
+    model: providers.cleanModel(chosen, model),
     effort: pick(effort, EFFORTS),
     createdAt: new Date().toISOString(),
   };
@@ -1118,22 +1199,27 @@ ipcMain.handle('agents:create', (_e, { name, cwd, profession, instructions, appe
 
 // Retorna a definição atualizada e se é preciso reiniciar a sessão
 // para as mudanças valerem.
-// O visual não exige reinício; nome, instruções, modelo e effort sim.
+// O visual não exige reinício; nome, instruções, ferramenta, modelo e effort sim.
 ipcMain.handle('agents:update', (_e, id, patch) => {
   const agent = findAgent(id);
   if (!agent) return null;
   const name = patch.name !== undefined ? patch.name.trim() || agent.name : agent.name;
   const instructions = patch.instructions ?? agent.instructions;
   const profession = patch.profession !== undefined ? patch.profession.trim() : agent.profession || '';
-  const model = patch.model !== undefined ? pick(patch.model, MODELS) : agent.model || '';
-  const effort = patch.effort !== undefined ? pick(patch.effort, EFFORTS) : agent.effort || '';
+  const provider = pick(patch.provider, PROVIDERS) || providerOf(agent);
+  const switching = provider !== providerOf(agent);
+  const previous = switching ? agent.parked?.[provider] || {} : agent;
+  const model = patch.model !== undefined ? providers.cleanModel(provider, patch.model) : previous.model || '';
+  const effort = patch.effort !== undefined ? pick(patch.effort, EFFORTS) : previous.effort || '';
   const needsRestart =
     running.has(id) &&
-    (agent.name !== name ||
+    (switching ||
+      agent.name !== name ||
       agent.instructions !== instructions ||
       (agent.profession || '') !== profession ||
       (agent.model || '') !== model ||
       (agent.effort || '') !== effort);
+  providers.switchProvider(agent, provider);
   agent.name = name;
   agent.model = model;
   agent.effort = effort;
@@ -1203,7 +1289,7 @@ ipcMain.handle('boards:details', (_e, cwd, id) => {
 });
 
 // O texto vai antes do quadro: se cair no meio, sobra um arquivo sem uso, nunca um card sem texto.
-ipcMain.handle('boards:save', (_e, cwd, id, { title: rawTitle, details: rawDetails }) => {
+ipcMain.handle('boards:save', (_e, cwd, id, { title: rawTitle, details: rawDetails, recurrence: rawRecurrence }) => {
   const cards = boards[cwd] || [];
   const card = cards.find((c) => c.id === id);
   const title = cleanCardTitle(rawTitle);
@@ -1213,6 +1299,13 @@ ipcMain.handle('boards:save', (_e, cwd, id, { title: rawTitle, details: rawDetai
   card.title = title;
   if (details) card.hasDetails = true;
   else delete card.hasDetails;
+  const schedule = recurrence.cleanRecurrence(rawRecurrence, card.recurrence, Date.now());
+  if (schedule) {
+    card.recurrence = schedule;
+    delete card.startedAt; // recorrente pode rodar de novo; o que vale é a última execução
+  } else {
+    delete card.recurrence;
+  }
   return saveBoard(cwd, cards);
 });
 
@@ -1222,7 +1315,10 @@ ipcMain.handle('boards:move', (_e, cwd, id, column, beforeId) => {
   const card = cards.find((c) => c.id === id);
   const validColumn = column === 'todo' || column === 'done' || column === 'me' || agents.some((a) => a.id === column && a.cwd === cwd);
   if (!card || !validColumn) return cards;
-  if (card.column !== column) delete card.startedAt; // na coluna nova, ainda não foi iniciada
+  if (card.column !== column) {
+    delete card.startedAt; // na coluna nova, ainda não foi iniciada
+    if (card.recurrence) card.recurrence = recurrence.resumed(card.recurrence, Date.now());
+  }
   card.column = column;
   const rest = cards.filter((c) => c !== card);
   const at = rest.findIndex((c) => c.id === beforeId);
@@ -1230,23 +1326,110 @@ ipcMain.handle('boards:move', (_e, cwd, id, column, beforeId) => {
   return saveBoard(cwd, rest);
 });
 
-// "Iniciar tarefa": o título e os detalhes do card chegam ao agente como um pedido seu.
+// O título e os detalhes do card chegam ao agente como um pedido seu.
 const startingCards = new Set();
+const deliveringTo = new Set(); // agentes recebendo um card agora
+
+const columnAgent = (cwd, card) => agents.find((a) => a.id === card.column && a.cwd === cwd);
+
+async function deliverCard(card, target) {
+  startingCards.add(card.id);
+  deliveringTo.add(target.id);
+  try {
+    const details = card.hasDetails ? store.readDetails(card.id) : '';
+    const message = details ? `${card.title}\n\n${details}` : card.title;
+    const { error } = await deliverToAgent(target, cleanTask(message));
+    // O hook do pedido ainda vai chegar; até lá outro card não pode entrar.
+    if (!error) openTurns.set(target.id, Date.now());
+    return error;
+  } finally {
+    startingCards.delete(card.id);
+    deliveringTo.delete(target.id);
+  }
+}
 
 ipcMain.handle('boards:start', async (_e, cwd, id) => {
   const card = (boards[cwd] || []).find((c) => c.id === id);
-  const target = card && agents.find((a) => a.id === card.column && a.cwd === cwd);
-  if (!target || card.startedAt || startingCards.has(id)) return { cards: boards[cwd] || [] };
-  startingCards.add(id);
-  const details = card.hasDetails ? store.readDetails(id) : '';
-  const message = details ? `${card.title}\n\n${details}` : card.title;
-  const { error } = await deliverToAgent(target, cleanTask(message)).finally(() => startingCards.delete(id));
+  const target = card && columnAgent(cwd, card);
+  if (!target || (card.startedAt && !card.recurrence) || startingCards.has(id)) return { cards: boards[cwd] || [] };
+  const error = await deliverCard(card, target);
   if (!error) {
-    card.startedAt = new Date().toISOString();
+    // "Executar agora" numa recorrente não mexe na agenda.
+    if (card.recurrence) {
+      card.recurrence = { ...card.recurrence, lastRunAt: new Date().toISOString() };
+      delete card.recurrence.lastError;
+      delete card.recurrence.retryAt;
+    } else {
+      card.startedAt = new Date().toISOString();
+    }
     saveAgents();
   }
   return { cards: boards[cwd] || [], error };
 });
+
+// ---------- Tarefas recorrentes: o app entrega o card ao agente da coluna a cada x tempo ----------
+// Só roda com o app aberto e com o card na coluna de um agente. O que venceu com o app fechado
+// ou com o Mac dormindo roda uma vez, não uma para cada horário perdido.
+
+const RECURRING_TICK_MS = 15000;
+// O Stop não chega quando você interrompe o agente (Esc). Sem nenhum hook por este tempo,
+// o pedido é dado como encerrado para a tarefa não ficar presa para sempre.
+const TURN_STALE_MS = 10 * 60 * 1000;
+const DRAFT_HOLD_MS = 5 * 60 * 1000;
+
+// Enter e Ctrl+C encerram o que você estava digitando. Setas e outras sequências não são texto,
+// mas a colagem e o Shift+Enter (\x1b\r, uma linha nova no rascunho) são.
+function noteTyping(id, data) {
+  const escaped = data[0] === '\x1b';
+  if (!escaped && /[\r\x03]$/.test(data)) draftUntil.delete(id);
+  else if (!escaped || data === '\x1b\r' || data.startsWith('\x1b[200~')) draftUntil.set(id, Date.now() + DRAFT_HOLD_MS);
+}
+
+// A entrega manda colagem + Enter: no meio de um rascunho seu, enviaria os dois juntos.
+function freeForRecurring(id) {
+  if (deliveringTo.has(id) || waitingForUser.has(id)) return false;
+  if (Date.now() - (openTurns.get(id) ?? 0) < TURN_STALE_MS) return false;
+  return (draftUntil.get(id) ?? 0) <= Date.now();
+}
+
+function pushBoard(cwd) {
+  send('boards:updated', cwd, boards[cwd] || [], [...startingCards]);
+}
+
+async function runRecurringCard(cwd, card, target) {
+  const delivery = deliverCard(card, target);
+  pushBoard(cwd);
+  let error;
+  try {
+    error = await delivery;
+  } catch (err) {
+    console.error('mini-office: recurring task failed', err);
+    error = 'failed';
+  }
+  const rec = card.recurrence;
+  // 'waiting': você precisa responder o agente; continua vencida e tenta de novo quando ele liberar.
+  if (rec && error !== 'waiting') {
+    const now = Date.now();
+    card.recurrence = error ? recurrence.afterFailure(rec, now, error) : recurrence.afterSuccess(rec, now);
+    // Avisa só quando o problema aparece, não a cada nova tentativa.
+    if (error && rec.lastError !== error && settings.notifications) {
+      notify(target.id, target.name, t(`board.startError.${error}`, { name: target.name }));
+    }
+    saveAgents();
+  }
+  pushBoard(cwd);
+}
+
+function runDueCards() {
+  const now = Date.now();
+  for (const [cwd, cards] of Object.entries(boards)) {
+    for (const card of cards) {
+      if (!card.recurrence || startingCards.has(card.id) || !recurrence.isDue(card.recurrence, now)) continue;
+      const target = columnAgent(cwd, card);
+      if (target && freeForRecurring(target.id)) runRecurringCard(cwd, card, target);
+    }
+  }
+}
 
 ipcMain.handle('boards:delete', (_e, cwd, id) => {
   const cards = saveBoard(cwd, (boards[cwd] || []).filter((c) => c.id !== id));
@@ -1293,7 +1476,7 @@ ipcMain.handle('agents:tasks', (_e, id) => {
   // Filtra avisos do sistema gravados antes de serem ignorados no hook.
   const tasks = (agent.tasks || []).filter((t) => !String(t.text).startsWith('<'));
   if (tasks.length) return tasks.slice(0, 6);
-  return recentTasks(findSessionFile(agent.sessionId));
+  return recentTasks(findSessionFile(agent.sessionId, providerOf(agent)));
 });
 
 // resume = true: "Continuar a última sessão"; senão começa uma conversa nova.
@@ -1332,7 +1515,10 @@ ipcMain.on('agents:viewing', (_e, id) => {
   if (viewingId && windowFocused()) markSeen(viewingId);
 });
 
-ipcMain.on('pty:write', (_e, id, data) => running.get(id)?.write(data));
+ipcMain.on('pty:write', (_e, id, data) => {
+  noteTyping(id, data);
+  running.get(id)?.write(data);
+});
 
 ipcMain.on('pty:resize', (_e, id, cols, rows) => {
   if (cols > 0 && rows > 0) running.get(id)?.resize(cols, rows);
@@ -1359,6 +1545,8 @@ app.whenReady().then(async () => {
   refreshUsage();
   // Sem agente respondendo (o Codex nunca responde aqui), os números ficariam parados.
   setInterval(refreshUsage, USAGE_REFRESH_MS);
+  // Começa depois da janela carregar: a interface é quem inicia um agente que está fora.
+  setInterval(runDueCards, RECURRING_TICK_MS);
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
