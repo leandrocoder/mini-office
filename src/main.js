@@ -54,6 +54,7 @@ const SETTINGS_DEFAULTS = {
   agentCommand: 'claude {args}',
   codexCommand: 'codex {args}',
   agentVisibility: 'all', // 'all' = todos os agentes do app; 'office' = só os da mesma pasta
+  notesAccess: 'project', // notas que um agente pode ler e editar pelo MCP, ver NOTES_ACCESS
   defaultProvider: 'claude',
   defaultCwd: '~',
   defaultModel: '',
@@ -68,6 +69,9 @@ const SETTINGS_DEFAULTS = {
 };
 
 const VISIBILITIES = ['all', 'office'];
+// Do mais fechado ao mais aberto: só as próprias notas; + as do projeto; + as dos
+// outros agentes do projeto; + notas de outros projetos e dos agentes de lá.
+const NOTES_ACCESS = ['self', 'project', 'team', 'all'];
 
 let settingsFile = null;
 
@@ -85,6 +89,7 @@ function cleanSettings(raw, base) {
   str('defaultCwd');
   str('fontFamily');
   if (VISIBILITIES.includes(raw.agentVisibility)) out.agentVisibility = raw.agentVisibility;
+  if (NOTES_ACCESS.includes(raw.notesAccess)) out.notesAccess = raw.notesAccess;
   if (PROVIDERS.includes(raw.defaultProvider)) out.defaultProvider = raw.defaultProvider;
   if (raw.defaultModel !== undefined) out.defaultModel = pick(raw.defaultModel, MODELS);
   if (raw.defaultEffort !== undefined) out.defaultEffort = pick(raw.defaultEffort, EFFORTS);
@@ -278,7 +283,17 @@ function personaChanged(agent, persona) {
   return true;
 }
 
-const TEAM_TOOLS = ['list_agents', 'send_task', 'add_task', 'list_tasks', 'update_task', 'move_task', 'delete_task'];
+const TEAM_TOOLS = [
+  'list_agents',
+  'send_task',
+  'add_task',
+  'list_tasks',
+  'update_task',
+  'move_task',
+  'delete_task',
+  'read_notes',
+  'edit_notes',
+];
 
 const mcpUrl = (agent) => `http://127.0.0.1:${hookPort}/mcp/${hookToken}/${agent.id}`;
 const hookUrl = (agent) => `http://127.0.0.1:${hookPort}/hook/${hookToken}/${agent.id}`;
@@ -988,7 +1003,122 @@ function teamTools(me) {
       },
       run: ({ card_id }) => deleteTaskCard(me, card_id),
     },
+    {
+      name: 'read_notes',
+      description:
+        "Read notes in Mini Office: your own notes, your project's notes, or (if the user allows it in the settings) the notes of another agent or another project. With no arguments it returns your own notes. Returns the text and what you are allowed to edit.",
+      inputSchema: notesSchema(false),
+      run: (args) => readNotes(me, args),
+    },
+    {
+      name: 'edit_notes',
+      description:
+        "Edit notes in Mini Office. target \"self\" = your own notes, \"project\" = the notes of your project (or of another project, passing its exact folder), \"agent\" = the notes of another agent (passing its exact id from list_agents). Only edit notes of another agent or another project when the user clearly asked for it. What you can edit depends on the user's settings: if it is not allowed, the call fails and you should tell the user. Use mode \"append\" to add to the end without touching the rest, \"replace\" to write the whole text (empty text clears the notes).",
+      inputSchema: notesSchema(true),
+      run: (args) => editNotes(me, args),
+    },
   ];
+}
+
+// ---------- Notas pelo MCP ----------
+
+const NOTES_MAX = 100000;
+const cleanNotes = (text) => String(text || '').replace(/\r\n/g, '\n').slice(0, NOTES_MAX).trimEnd();
+
+function notesSchema(edit) {
+  return {
+    type: 'object',
+    properties: {
+      target: {
+        type: 'string',
+        enum: ['self', 'project', 'agent'],
+        description: 'Whose notes: "self" (yours, the default), "project" or "agent".',
+      },
+      agent_id: { type: 'string', description: 'With target "agent": the exact agent id, from list_agents.' },
+      folder: {
+        type: 'string',
+        description: 'With target "project": the exact project folder (the "folder" field of list_agents). Leave it out for your own project.',
+      },
+      ...(edit
+        ? {
+            text: { type: 'string', description: 'The text, in Markdown.' },
+            mode: { type: 'string', enum: ['replace', 'append'], description: 'Default "replace".' },
+          }
+        : {}),
+    },
+    required: edit ? ['target', 'text'] : [],
+    additionalProperties: false,
+  };
+}
+
+const knownProjects = () => new Set([...Object.keys(offices), ...Object.keys(projectNotes), ...agents.map((a) => a.cwd)]);
+
+// O que um agente pode editar com o nível de acesso atual, em palavras para ele.
+function notesRules() {
+  return {
+    self: 'You can only read and edit your own notes.',
+    project: 'You can read and edit your own notes and the notes of your project.',
+    team: 'You can read and edit your own notes, the notes of your project and the notes of the other agents in your project.',
+    all: 'You can read and edit your own notes, and the notes of any project and any agent.',
+  }[settings.notesAccess];
+}
+
+// Resolve o alvo e confere a permissão. Devolve { kind, agent? , cwd?, label }.
+function notesTarget(caller, { target = 'self', agent_id, folder }) {
+  const level = NOTES_ACCESS.indexOf(settings.notesAccess);
+  const denied = (what) =>
+    new Error(`You are not allowed to access ${what}. ${notesRules()} The user can change this in Settings > Agents. Tell the user.`);
+  if (target === 'self') return { kind: 'agent', agent: caller, label: 'your notes' };
+  if (target === 'agent') {
+    const id = String(agent_id || '').trim();
+    if (!id) throw new Error('Pass the agent_id, from list_agents.');
+    const agent = agents.find((a) => a.id === id);
+    if (!agent) throw new Error(`No agent with id "${id}". Use list_agents to get the ids.`);
+    if (agent.id === caller.id) return { kind: 'agent', agent: caller, label: 'your notes' };
+    const sameProject = agent.cwd === caller.cwd;
+    if (level < NOTES_ACCESS.indexOf(sameProject ? 'team' : 'all')) {
+      throw denied(`the notes of ${agent.name}${sameProject ? '' : ' (another project)'}`);
+    }
+    return { kind: 'agent', agent, label: `the notes of ${agent.name}` };
+  }
+  if (target === 'project') {
+    const cwd = folder === undefined || folder === '' ? caller.cwd : expandHome(String(folder).trim()).replace(/\/+$/, '') || '/';
+    if (!knownProjects().has(cwd)) {
+      throw new Error(`No project with folder "${folder}". Use the exact "folder" of an agent from list_agents.`);
+    }
+    const own = cwd === caller.cwd;
+    if (level < NOTES_ACCESS.indexOf(own ? 'project' : 'all')) {
+      throw denied(own ? 'the notes of your project' : `the notes of the ${officeName(cwd)} project`);
+    }
+    return { kind: 'project', cwd, label: `the notes of the ${officeName(cwd)} project` };
+  }
+  throw new Error('target must be "self", "project" or "agent".');
+}
+
+const notesOf = (dest) => (dest.kind === 'project' ? projectNotes[dest.cwd] : dest.agent.notes) || '';
+
+function readNotes(caller, args) {
+  const dest = notesTarget(caller, args);
+  const text = notesOf(dest);
+  return `${text ? `Here are ${dest.label}:\n\n${text}` : `${dest.label[0].toUpperCase()}${dest.label.slice(1)} are empty.`}\n\n(${notesRules()})`;
+}
+
+function editNotes(caller, { text, mode = 'replace', ...rest }) {
+  if (typeof text !== 'string') throw new Error('Pass the text.');
+  if (mode !== 'replace' && mode !== 'append') throw new Error('mode must be "replace" or "append".');
+  const dest = notesTarget(caller, rest);
+  const old = notesOf(dest).trimEnd();
+  const next = cleanNotes(mode === 'append' ? [old, text.trim()].filter(Boolean).join('\n\n') : text);
+  if (dest.kind === 'project') {
+    if (next) projectNotes[dest.cwd] = next;
+    else delete projectNotes[dest.cwd];
+    send('notes:changed', { cwd: dest.cwd }, next);
+  } else {
+    dest.agent.notes = next;
+    send('notes:changed', { agentId: dest.agent.id }, next);
+  }
+  saveAgents();
+  return next ? `Saved ${dest.label} (${next.length} characters).` : `Cleared ${dest.label}.`;
 }
 
 // Colunas do quadro de uma pasta, na ordem da tela.

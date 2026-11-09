@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('api', {
   deleteAgent: (id) => ipcRenderer.invoke('agents:delete', id),
   setProjectNotes: (cwd, text) => ipcRenderer.invoke('notes:setProject', cwd, text),
   setAgentNotes: (id, text) => ipcRenderer.invoke('notes:setAgent', id, text),
+  onNotesChanged: (cb) => ipcRenderer.on('notes:changed', (_e, target, text) => cb(target, text)),
   onPendingOffices: (cb) => ipcRenderer.on('boards:pending', (_e, cwds) => cb(cwds)),
   listCards: (cwd) => ipcRenderer.invoke('boards:list', cwd),
   addCard: (cwd, title) => ipcRenderer.invoke('boards:add', cwd, title),

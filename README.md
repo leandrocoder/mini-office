@@ -284,10 +284,15 @@ Cada agente recebe estas ferramentas do Mini Office (MCP, sem pedir aprovação)
 - `update_task`: muda o título e/ou os detalhes de um card;
 - `move_task`: move um card para To-do, Feito, a coluna do humano ou a de um agente.
   Mover para a coluna de um agente não começa a tarefa;
-- `delete_task`: apaga um card e os detalhes dele.
+- `delete_task`: apaga um card e os detalhes dele;
+- `read_notes` / `edit_notes`: leem e editam notas (as do próprio agente, as do
+  projeto, as de outro agente pelo id ou as de outro projeto pela pasta). A edição
+  troca o texto todo ou acrescenta no fim, e a tela de notas atualiza na hora.
 
 Em **Ajustes → Agentes** você escolhe se cada agente enxerga todos os agentes ou só
-os da mesma pasta. Agentes que já estavam rodando quando essas ferramentas entraram
+os da mesma pasta, e quais notas ele pode ler e editar: só as próprias; as próprias e
+as do projeto (padrão); também as dos outros agentes do projeto; ou também as de
+outros projetos e dos agentes de lá. Agentes que já estavam rodando quando essas ferramentas entraram
 precisam reiniciar para recebê-las.
 
 Para não virar uma corrente, um agente cujo último pedido veio de outro agente não

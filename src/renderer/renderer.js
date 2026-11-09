@@ -1366,6 +1366,7 @@ const sBounce = document.getElementById('s-bounce');
 const sNotify = document.getElementById('s-notify');
 const sLanguage = document.getElementById('s-language');
 const sVisibility = document.getElementById('s-visibility');
+const sNotesAccess = document.getElementById('s-notes-access');
 let draftCwd = null; // pasta escolhida no formulário (caminho absoluto ou com ~)
 
 function setSettings(next) {
@@ -1391,6 +1392,7 @@ function fillSettingsForm(s) {
   sCodexCommand.value = s.codexCommand;
   sProvider.value = s.defaultProvider;
   sVisibility.value = s.agentVisibility;
+  sNotesAccess.value = s.notesAccess;
   draftCwd = s.defaultCwd;
   sCwd.textContent = s.defaultCwd.startsWith('~') ? s.defaultCwd : tildify(s.defaultCwd);
   sCwd.title = s.defaultCwdPath || s.defaultCwd;
@@ -1445,6 +1447,7 @@ settingsForm.addEventListener('submit', async (ev) => {
       codexCommand: sCodexCommand.value,
       defaultProvider: sProvider.value,
       agentVisibility: sVisibility.value,
+      notesAccess: sNotesAccess.value,
       defaultCwd: draftCwd,
       defaultModel: sModel.value,
       defaultEffort: sEffort.value,
@@ -2376,6 +2379,28 @@ notesText.addEventListener('input', () => {
   notesDirty = true;
   clearTimeout(notesTimer);
   notesTimer = setTimeout(flushNotes, NOTES_SAVE_DELAY_MS);
+});
+
+// Um agente editou notas pelo MCP. Se elas estão abertas, o texto da tela é trocado.
+window.api.onNotesChanged((target, text) => {
+  if (target.cwd) {
+    if (text) projectNotes[target.cwd] = text;
+    else delete projectNotes[target.cwd];
+  } else {
+    const agent = agents.get(target.agentId);
+    if (!agent) return;
+    agent.def.notes = text;
+  }
+  const open = notesView && (target.cwd ? notesView.cwd === target.cwd : notesView.agentId === target.agentId);
+  if (open) {
+    clearTimeout(notesTimer);
+    notesDirty = false;
+    const { scrollTop } = notesText;
+    notesText.value = text;
+    notesText.scrollTop = scrollTop;
+  }
+  if (notesView) renderNotes();
+  else if (target.cwd) layoutSidebar(); // um escritório vazio pode passar a mostrar as notas
 });
 
 notesToProject.addEventListener('click', () => openNotes({ cwd: notesCwd() }));
