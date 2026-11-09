@@ -275,7 +275,7 @@
   "settings.visibilityAll": "Todos los agentes",
   "settings.visibilityOffice": "Solo los agentes de la misma carpeta",
   "settings.visibilityHint": "Los agentes pueden listar a estos colegas y pasarles tareas, aunque estén fuera de la oficina. Se aplica al instante.",
-  "persona.team": "Trabajas en Mini Office con otros agentes. Usa la herramienta list_agents para ver a tus colegas, incluidos los que están fuera de la oficina, y send_task para pasarle una tarea a uno de ellos cuando el usuario lo pida. Usa add_task para poner una tarjeta en el tablero de tareas de tu oficina sin empezar la tarea.",
+  "persona.team": "Trabajas en Mini Office con otros agentes. Usa la herramienta list_agents para ver a tus colegas, incluidos los que están fuera de la oficina, y send_task para pasarle una tarea a uno de ellos cuando el usuario lo pida. Usa add_task para poner una tarjeta en el tablero de tareas de tu oficina sin empezar la tarea, y list_tasks, update_task, move_task y delete_task para mantener el tablero al día.",
   "delegate.message": "{mark} Tarea de {name}: {task}",
   "search.placeholder": "Buscar agentes",
   "search.none": "No se encontraron agentes.",

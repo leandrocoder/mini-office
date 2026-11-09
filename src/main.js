@@ -278,7 +278,7 @@ function personaChanged(agent, persona) {
   return true;
 }
 
-const TEAM_TOOLS = ['list_agents', 'send_task', 'add_task'];
+const TEAM_TOOLS = ['list_agents', 'send_task', 'add_task', 'list_tasks', 'update_task', 'move_task', 'delete_task'];
 
 const mcpUrl = (agent) => `http://127.0.0.1:${hookPort}/mcp/${hookToken}/${agent.id}`;
 const hookUrl = (agent) => `http://127.0.0.1:${hookPort}/hook/${hookToken}/${agent.id}`;
@@ -926,7 +926,7 @@ function teamTools(me) {
     {
       name: 'add_task',
       description:
-        "Add a task card to your office's task board (To do column) without starting it. Use it to plan work the user will start later. Keep the title short and put all the context in details, since whoever starts the card does not see this conversation.",
+        "Add a task card to your office's task board (To do column) without starting it. Use it to plan work the user will start later. Keep the title short and put all the context in details, since whoever starts the card does not see this conversation. Returns the new card id.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -938,7 +938,133 @@ function teamTools(me) {
       },
       run: ({ title, details }) => addTaskCard(me, title, details),
     },
+    {
+      name: 'list_tasks',
+      description:
+        "List the cards on your office's task board, in board order. Each card has id, title, column (id and name), details (Markdown, empty if none), createdAt, startedAt (when it was delivered to an agent, if ever) and recurrence (if it repeats). Also returns the board's columns: \"todo\" (To do), \"me\" (the user), one per agent of the office (column id = agent id), and \"done\" (Done). Use the ids from here with update_task, move_task and delete_task.",
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      run: () => JSON.stringify(listTaskCards(me), null, 1),
+    },
+    {
+      name: 'update_task',
+      description:
+        "Edit a card on your office's task board. Pass the card id and at least one of title or details. A field you leave out stays as it is; details set to an empty string removes them. Does not move or start the card.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          card_id: { type: 'string', description: 'The card id, from list_tasks or add_task.' },
+          title: { type: 'string', description: 'Optional. New short title.' },
+          details: { type: 'string', description: 'Optional. New details in Markdown, replacing the old ones. Empty string removes them.' },
+        },
+        required: ['card_id'],
+        additionalProperties: false,
+      },
+      run: ({ card_id, title, details }) => updateTaskCard(me, card_id, { title, details }),
+    },
+    {
+      name: 'move_task',
+      description:
+        "Move a card to another column of your office's task board, at the end of that column. Columns: \"todo\" (To do), \"done\" (Done), \"me\" (assigned to the user), or an agent id from list_tasks to assign it to that agent. Moving to an agent column does not start the task, the user starts it from the board. Use \"done\" when the work is finished.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          card_id: { type: 'string', description: 'The card id, from list_tasks or add_task.' },
+          column: { type: 'string', description: 'Target column id: "todo", "done", "me" or an agent id of this office.' },
+        },
+        required: ['card_id', 'column'],
+        additionalProperties: false,
+      },
+      run: ({ card_id, column }) => moveTaskCard(me, card_id, column),
+    },
+    {
+      name: 'delete_task',
+      description:
+        "Delete a card from your office's task board for good, details included. Use it for cards that are wrong or replaced by another one. For finished work, prefer move_task to \"done\".",
+      inputSchema: {
+        type: 'object',
+        properties: { card_id: { type: 'string', description: 'The card id, from list_tasks or add_task.' } },
+        required: ['card_id'],
+        additionalProperties: false,
+      },
+      run: ({ card_id }) => deleteTaskCard(me, card_id),
+    },
   ];
+}
+
+// Colunas do quadro de uma pasta, na ordem da tela.
+function boardColumns(cwd) {
+  return [
+    { id: 'todo', name: 'To do' },
+    { id: 'me', name: me.name || 'User' },
+    ...agents.filter((a) => a.cwd === cwd).map((a) => ({ id: a.id, name: a.name })),
+    { id: 'done', name: 'Done' },
+  ];
+}
+
+function boardCard(cwd, id) {
+  const card = (boards[cwd] || []).find((c) => c.id === String(id || ''));
+  if (!card) throw new Error(`No card with id "${id}" on the ${officeName(cwd)} board. Use list_tasks to see the cards.`);
+  return card;
+}
+
+function listTaskCards(caller) {
+  const cwd = caller.cwd;
+  const columns = boardColumns(cwd);
+  const known = new Set(columns.map((c) => c.id));
+  return {
+    office: officeName(cwd),
+    columns,
+    cards: (boards[cwd] || []).map((card) => {
+      const column = known.has(card.column) ? card.column : 'todo'; // agente saiu: o quadro mostra em To do
+      return {
+        id: card.id,
+        title: card.title,
+        column: { id: column, name: columns.find((c) => c.id === column).name },
+        details: card.hasDetails ? store.readDetails(card.id) : '',
+        createdAt: card.createdAt || null,
+        startedAt: card.startedAt || null,
+        ...(card.recurrence ? { recurrence: card.recurrence } : {}),
+      };
+    }),
+  };
+}
+
+function updateTaskCard(caller, id, { title: rawTitle, details: rawDetails }) {
+  const cwd = caller.cwd;
+  const card = boardCard(cwd, id);
+  if (rawTitle === undefined && rawDetails === undefined) throw new Error('Pass a title, details or both.');
+  const title = rawTitle === undefined ? card.title : cleanCardTitle(rawTitle);
+  if (!title) throw new Error('The title is empty.');
+  if (rawDetails !== undefined) {
+    const details = cleanCardDetails(rawDetails);
+    store.writeDetails(card.id, details); // antes do quadro, como no boards:save
+    if (details) card.hasDetails = true;
+    else delete card.hasDetails;
+  }
+  card.title = title;
+  saveBoard(cwd, boards[cwd]);
+  pushBoard(cwd);
+  return `Updated card ${card.id} ("${title}").`;
+}
+
+function moveTaskCard(caller, id, column) {
+  const cwd = caller.cwd;
+  const card = boardCard(cwd, id);
+  const target = boardColumns(cwd).find((c) => c.id === column);
+  if (!target) throw new Error(`Unknown column "${column}". Use "todo", "done", "me" or an agent id from list_tasks.`);
+  if (startingCards.has(card.id)) throw new Error('This card is being delivered to an agent right now. Try again in a moment.');
+  moveCard(cwd, card.id, column);
+  pushBoard(cwd);
+  return `Moved "${card.title}" to ${target.name}.`;
+}
+
+function deleteTaskCard(caller, id) {
+  const cwd = caller.cwd;
+  const card = boardCard(cwd, id);
+  if (startingCards.has(card.id)) throw new Error('This card is being delivered to an agent right now. Try again in a moment.');
+  deleteCard(cwd, card.id);
+  pushBoard(cwd);
+  return `Deleted "${card.title}".`;
 }
 
 // Card novo no To-do do quadro da pasta de quem chamou. O texto vai antes do quadro,
@@ -956,7 +1082,7 @@ function addTaskCard(me, rawTitle, rawDetails) {
   }
   saveBoard(cwd, [...(boards[cwd] || []), card]);
   pushBoard(cwd); // o quadro pode estar aberto
-  return `Added "${title}" to the To do column of the ${officeName(cwd)} board.`;
+  return `Added "${title}" to the To do column of the ${officeName(cwd)} board. Card id: ${id}`;
 }
 
 function handleMcpRequest(req, res, agentId) {
@@ -1392,7 +1518,9 @@ ipcMain.handle('boards:save', (_e, cwd, id, { title: rawTitle, details: rawDetai
 });
 
 // Põe o card na coluna, antes de beforeId (sem beforeId, no fim da coluna).
-ipcMain.handle('boards:move', (_e, cwd, id, column, beforeId) => {
+ipcMain.handle('boards:move', (_e, cwd, id, column, beforeId) => moveCard(cwd, id, column, beforeId));
+
+function moveCard(cwd, id, column, beforeId) {
   const cards = boards[cwd] || [];
   const card = cards.find((c) => c.id === id);
   const validColumn = column === 'todo' || column === 'done' || column === 'me' || agents.some((a) => a.id === column && a.cwd === cwd);
@@ -1406,7 +1534,7 @@ ipcMain.handle('boards:move', (_e, cwd, id, column, beforeId) => {
   const at = rest.findIndex((c) => c.id === beforeId);
   rest.splice(at < 0 ? rest.length : at, 0, card);
   return saveBoard(cwd, rest);
-});
+}
 
 // O título e os detalhes do card chegam ao agente como um pedido seu.
 const startingCards = new Set();
@@ -1513,11 +1641,13 @@ function runDueCards() {
   }
 }
 
-ipcMain.handle('boards:delete', (_e, cwd, id) => {
+ipcMain.handle('boards:delete', (_e, cwd, id) => deleteCard(cwd, id));
+
+function deleteCard(cwd, id) {
   const cards = saveBoard(cwd, (boards[cwd] || []).filter((c) => c.id !== id));
   store.writeDetails(id, '');
   return cards;
-});
+}
 
 // Tag da tarefa em que o agente está (texto + link opcional). Não reinicia a sessão.
 function normalizeUrl(raw) {
