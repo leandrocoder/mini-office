@@ -69,6 +69,9 @@ contextBridge.exposeInMainWorld('api', {
 
   openExternal: (url) => ipcRenderer.send('open:external', url),
 
+  getChanges: (id) => ipcRenderer.invoke('changes:get', id),
+  runChanges: (id, action, arg) => ipcRenderer.invoke('changes:run', id, action, arg),
+
   remoteStatus: () => ipcRenderer.invoke('remote:status'),
   rotateRemoteToken: () => ipcRenderer.invoke('remote:rotate'),
   onRemoteStatus: (cb) => ipcRenderer.on('remote:status', (_e, status) => cb(status)),

@@ -211,6 +211,10 @@
               <span id="f-cwd" class="folder-path"></span>
               <button type="button" id="f-pick" data-i18n="form.pick"></button>
             </div>
+            <label class="check agent-only" id="f-isolated-row">
+              <input id="f-isolated" type="checkbox" /> <span data-i18n="form.isolated"></span>
+            </label>
+            <p class="hint agent-only" id="f-isolated-hint"></p>
 
             <label for="f-instructions" class="agent-only" data-i18n="form.instructions"></label>
             <textarea
@@ -235,6 +239,7 @@
       <button type="button" role="menuitem" data-action="edit" data-i18n="menu.edit"></button>
       <button type="button" role="menuitem" data-action="task" data-i18n="menu.task"></button>
       <button type="button" role="menuitem" data-action="notes" data-i18n="menu.notes"></button>
+      <button type="button" role="menuitem" data-action="changes" data-i18n="menu.changes"></button>
       <button type="button" role="menuitem" data-action="stop" data-i18n="menu.stop"></button>
       <div class="menu-sep"></div>
       <button type="button" role="menuitem" data-action="delete" class="danger" data-i18n="menu.fire"></button>
@@ -326,6 +331,30 @@
           <button type="submit" class="primary" data-i18n="form.save"></button>
         </div>
       </form>
+    </div>
+
+    <div id="changes-modal" class="modal hidden">
+      <div class="dialog changes-dialog" role="dialog" aria-labelledby="changes-title">
+        <div class="changes-head">
+          <h2 id="changes-title"></h2>
+          <span id="changes-branch" class="changes-branch"></span>
+          <span class="spacer"></span>
+          <button type="button" id="changes-refresh" class="link" data-i18n="changes.refresh"></button>
+        </div>
+        <div class="changes-body">
+          <ul id="changes-files" class="changes-files"></ul>
+          <pre id="changes-diff" class="changes-diff"></pre>
+        </div>
+        <p id="changes-status" class="hint changes-status"></p>
+        <div class="form-actions changes-actions">
+          <input id="changes-message" type="text" data-i18n-placeholder="changes.messagePlaceholder" />
+          <button type="button" id="changes-commit" data-i18n="changes.commit"></button>
+          <button type="button" id="changes-push" data-i18n="changes.push"></button>
+          <button type="button" id="changes-pr" data-i18n="changes.pr"></button>
+          <button type="button" id="changes-merge"></button>
+          <button type="button" id="changes-close" class="primary" data-i18n="changes.close"></button>
+        </div>
+      </div>
     </div>
 
     <div id="settings-modal" class="modal hidden">

@@ -176,4 +176,4 @@ async function probeAll({ home, env, cwd, onInstalls, onResult }) {
   );
 }
 
-module.exports = { findInstalls, probeAll };
+module.exports = { findInstalls, probeAll, loginPath };

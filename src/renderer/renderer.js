@@ -919,6 +919,7 @@ menuEl.addEventListener('click', (ev) => {
   if (btn.dataset.action === 'edit') openForm(id);
   else if (btn.dataset.action === 'task') openTaskForm(id);
   else if (btn.dataset.action === 'notes') openNotes({ agentId: id });
+  else if (btn.dataset.action === 'changes') openChanges(id);
   else if (btn.dataset.action === 'stop') endShift(id);
   else if (btn.dataset.action === 'delete') confirmDelete(id);
 });
@@ -947,7 +948,8 @@ async function endShift(id) {
 async function confirmDelete(id) {
   const agent = agents.get(id);
   if (!agent) return false;
-  const warning = agent.def.notes.trim() ? `\n\n${t('confirm.fireNotes')}` : '';
+  let warning = agent.def.notes.trim() ? `\n\n${t('confirm.fireNotes')}` : '';
+  if (agent.def.worktree) warning += `\n\n${t('confirm.fireWorktree', { branch: agent.def.worktree.branch })}`;
   if (!confirm(t('confirm.fire', { name: agent.def.name }) + warning)) return false;
   await window.api.deleteAgent(id);
   removeAgent(id);
@@ -972,6 +974,8 @@ const fModel = document.getElementById('f-model');
 const fEffort = document.getElementById('f-effort');
 const fLevel = document.getElementById('f-level');
 const fProvider = document.getElementById('f-provider');
+const fIsolated = document.getElementById('f-isolated');
+const fIsolatedHint = document.getElementById('f-isolated-hint');
 const paintFormLevel = () => paintLevel(fLevel, { provider: fProvider.value, model: fModel.value, effort: fEffort.value });
 fModel.addEventListener('change', paintFormLevel);
 fEffort.addEventListener('change', paintFormLevel);
@@ -1137,6 +1141,8 @@ function openForm(id = null, presetCwd = null) {
   fCwd.textContent = tildify(formCwd || '');
   fCwd.title = formCwd || '';
   fPick.hidden = !!def; // a pasta é fixa depois de criado (a conversa fica ligada a ela)
+  fIsolated.checked = !!def?.isolated;
+  paintIsolation(def);
   fDelete.hidden = !def;
   fHint.textContent = def ? t('form.editHint') : '';
 
@@ -1194,12 +1200,26 @@ function closeForm() {
   agents.get(activeId)?.term?.focus();
 }
 
+// O worktree só existe dentro de um repositório git.
+async function paintIsolation(def = null) {
+  const cwd = formCwd;
+  fIsolatedHint.textContent = '';
+  const info = cwd ? await window.api.gitInfo(cwd) : null;
+  if (cwd !== formCwd) return; // a pasta mudou enquanto consultava
+  const repo = !!info?.root;
+  fIsolated.disabled = !repo && !fIsolated.checked;
+  if (!repo) fIsolatedHint.textContent = t('form.isolatedNotRepo');
+  else if (def?.worktree) fIsolatedHint.textContent = t('form.isolatedBranch', { branch: def.worktree.branch, base: def.worktree.base });
+  else fIsolatedHint.textContent = t('form.isolatedHint', { branch: info.branch || 'HEAD' });
+}
+
 fPick.addEventListener('click', async () => {
   const picked = await window.api.pickFolder(formCwd);
   if (!picked) return;
   formCwd = picked;
   fCwd.textContent = tildify(picked);
   fCwd.title = picked;
+  paintIsolation();
   if (!fName.value.trim()) fName.value = basename(picked);
 });
 
@@ -1221,7 +1241,7 @@ form.addEventListener('submit', async (ev) => {
     closeForm();
   } else if (editingId) {
     const id = editingId;
-    const { agent: def, needsRestart } = await window.api.updateAgent(id, {
+    const { agent: def, needsRestart, worktreeError } = await window.api.updateAgent(id, {
       name,
       profession,
       instructions,
@@ -1229,6 +1249,7 @@ form.addEventListener('submit', async (ev) => {
       model,
       effort,
       appearance: draftLook,
+      isolated: fIsolated.checked,
     });
     const agent = agents.get(id);
     def.appearance = Avatar.normalizeAppearance(def.appearance);
@@ -1238,6 +1259,7 @@ form.addEventListener('submit', async (ev) => {
     refreshNotes();
     if (id === activeId) updateAway();
     closeForm();
+    if (worktreeError) alert(t(`form.worktreeError.${worktreeError}`));
     if (needsRestart) restart(id);
   } else {
     if (!formCwd) return;
@@ -1251,7 +1273,9 @@ form.addEventListener('submit', async (ev) => {
       model,
       effort,
       appearance: draftLook,
+      isolated: fIsolated.checked,
     });
+    if (def.worktreeError) alert(t(`form.worktreeError.${def.worktreeError}`));
     addAgent(def);
     layoutSidebar();
     closeForm();
@@ -1268,6 +1292,175 @@ fDelete.addEventListener('click', async () => {
 document.getElementById('f-cancel').addEventListener('click', closeForm);
 modal.addEventListener('mousedown', (ev) => {
   if (ev.target === modal) closeForm();
+});
+
+// ---------- Mudanças do agente: diff, commit, push, PR e merge ----------
+
+const changesModal = document.getElementById('changes-modal');
+const changesTitle = document.getElementById('changes-title');
+const changesBranch = document.getElementById('changes-branch');
+const changesFiles = document.getElementById('changes-files');
+const changesDiff = document.getElementById('changes-diff');
+const changesStatus = document.getElementById('changes-status');
+const changesMessage = document.getElementById('changes-message');
+const changesMerge = document.getElementById('changes-merge');
+const changesButtons = ['changes-commit', 'changes-push', 'changes-pr', 'changes-merge'].map((x) => document.getElementById(x));
+let changesFor = null;
+let changesData = null;
+
+const STATUS_LETTER = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R', copied: 'C', untracked: 'U', conflict: '!' };
+
+function setChangesStatus(text, error = false) {
+  changesStatus.textContent = text;
+  changesStatus.classList.toggle('error', error);
+}
+
+// Pinta o diff linha a linha. Cada arquivo ganha uma âncora para a lista da esquerda.
+function paintDiff(diff) {
+  const frag = document.createDocumentFragment();
+  for (const line of diff.split('\n')) {
+    const span = document.createElement('span');
+    if (line.startsWith('diff --git')) {
+      span.className = 'file-head';
+      span.dataset.file = line.replace(/^diff --git a\/.* b\//, '');
+    } else if (line.startsWith('+++') || line.startsWith('---') || /^(index|new file|deleted file|similarity|rename|Binary)/.test(line)) {
+      span.className = 'meta';
+    } else if (line.startsWith('@@')) span.className = 'hunk';
+    else if (line.startsWith('+')) span.className = 'add';
+    else if (line.startsWith('-')) span.className = 'del';
+    span.textContent = line + '\n';
+    frag.append(span);
+  }
+  changesDiff.replaceChildren(frag);
+  changesDiff.scrollTop = 0;
+}
+
+function renderChanges() {
+  const c = changesData;
+  const agent = agents.get(changesFor);
+  changesTitle.textContent = t('changes.title', { name: agent?.def.name || '' });
+  if (!c || c.error) {
+    changesBranch.textContent = '';
+    changesFiles.replaceChildren();
+    changesDiff.textContent = '';
+    setChangesStatus(t(`changes.error.${c?.error || 'failed'}`), true);
+    changesButtons.forEach((b) => (b.disabled = true));
+    return;
+  }
+  changesBranch.textContent = c.base ? `${c.branch} → ${c.base}` : c.branch || '';
+  const items = [];
+  for (const f of c.files) {
+    const li = document.createElement('li');
+    li.title = f.from ? `${f.from} → ${f.path}` : f.path;
+    const st = document.createElement('span');
+    st.className = `st ${f.status}`;
+    st.textContent = STATUS_LETTER[f.status] || '?';
+    const name = document.createElement('span');
+    name.className = 'file';
+    name.textContent = f.path;
+    li.append(st, name);
+    li.addEventListener('click', () => {
+      const head = [...changesDiff.querySelectorAll('.file-head')].find((x) => x.dataset.file === f.path);
+      if (head) changesDiff.scrollTop = head.offsetTop - changesDiff.offsetTop;
+    });
+    items.push(li);
+  }
+  if (c.commits.length) {
+    const label = document.createElement('li');
+    label.className = 'group-label';
+    label.textContent = t('changes.commits', { count: c.commits.length });
+    items.push(label);
+    for (const commit of c.commits) {
+      const li = document.createElement('li');
+      li.className = 'commit';
+      li.textContent = `${commit.hash} ${commit.subject}`;
+      items.push(li);
+    }
+  }
+  changesFiles.replaceChildren(...items);
+  paintDiff(c.diff || '');
+  if (!c.files.length) changesDiff.textContent = t('changes.none');
+
+  const [commit, push, pr] = changesButtons;
+  commit.disabled = !c.dirty;
+  push.disabled = !c.branch || (c.unpushed === 0 && !c.dirty && c.upstream !== null);
+  pr.disabled = !c.branch;
+  changesMerge.hidden = !c.isolated;
+  changesMerge.textContent = t('changes.merge', { base: c.base || '' });
+  changesMerge.disabled = !c.isolated || c.dirty || !c.commits.length;
+  let status = c.truncated ? t('changes.truncated') : '';
+  if (c.unpushed > 0) status = [status, t('changes.unpushed', { count: c.unpushed })].filter(Boolean).join(' ');
+  setChangesStatus(status);
+}
+
+async function loadChanges() {
+  const id = changesFor;
+  setChangesStatus(t('changes.loading'));
+  const data = await window.api.getChanges(id);
+  if (changesFor !== id) return;
+  changesData = data;
+  renderChanges();
+}
+
+function openChanges(id) {
+  if (!agents.has(id)) return;
+  changesFor = id;
+  changesData = null;
+  changesMessage.value = '';
+  changesFiles.replaceChildren();
+  changesDiff.textContent = '';
+  changesModal.classList.remove('hidden');
+  loadChanges();
+}
+
+function closeChanges() {
+  changesModal.classList.add('hidden');
+  changesFor = null;
+  agents.get(activeId)?.term?.focus();
+}
+
+async function runChanges(action, arg, okKey) {
+  const id = changesFor;
+  changesButtons.forEach((b) => (b.disabled = true));
+  setChangesStatus(t(`changes.running.${action}`));
+  const result = await window.api.runChanges(id, action, arg);
+  if (changesFor !== id) return;
+  await loadChanges();
+  if (result.error) {
+    setChangesStatus(t(`changes.error.${result.error}`) + (result.detail ? ` (${result.detail.split('\n').slice(-2).join(' ')})` : ''), true);
+  } else {
+    setChangesStatus(t(okKey, { url: result.url || '' }));
+    if (result.url) window.api.openExternal(result.url);
+  }
+  return result;
+}
+
+document.getElementById('changes-commit').addEventListener('click', async () => {
+  const msg = changesMessage.value.trim();
+  if (!msg) {
+    setChangesStatus(t('changes.error.emptyMessage'), true);
+    changesMessage.focus();
+    return;
+  }
+  const result = await runChanges('commit', msg, 'changes.done.commit');
+  if (!result?.error) changesMessage.value = '';
+});
+document.getElementById('changes-push').addEventListener('click', () => runChanges('push', null, 'changes.done.push'));
+document.getElementById('changes-pr').addEventListener('click', () => runChanges('pr', null, 'changes.done.pr'));
+changesMerge.addEventListener('click', () => {
+  if (!confirm(t('changes.mergeConfirm', { branch: changesData?.branch, base: changesData?.base }))) return;
+  runChanges('merge', null, 'changes.done.merge');
+});
+document.getElementById('changes-refresh').addEventListener('click', loadChanges);
+document.getElementById('changes-close').addEventListener('click', closeChanges);
+changesMessage.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter') document.getElementById('changes-commit').click();
+});
+changesModal.addEventListener('mousedown', (ev) => {
+  if (ev.target === changesModal) closeChanges();
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && !changesModal.classList.contains('hidden')) closeChanges();
 });
 
 // ---------- Tarefa atual (tag com link) ----------

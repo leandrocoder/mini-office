@@ -3020,3 +3020,149 @@ button.sb-item[aria-expanded='true'] {
 #s-remote-rotate {
   margin-top: 10px;
 }
+
+/* ---------- Mudanças do agente (diff, commit, PR) ---------- */
+
+.changes-dialog {
+  width: min(1100px, calc(100% - 48px));
+  height: calc(100% - 32px);
+  overflow: hidden;
+}
+
+.changes-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.changes-head h2 {
+  margin: 0;
+}
+
+.changes-branch {
+  font-family: Menlo, monospace;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.changes-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(180px, 280px) 1fr;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.changes-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  font-size: 12px;
+}
+
+.changes-files li {
+  display: flex;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.changes-files li:hover {
+  background: var(--hover);
+}
+
+.changes-files li.commit {
+  cursor: default;
+  color: var(--muted);
+}
+
+.changes-files .st {
+  flex: none;
+  width: 14px;
+  font-family: Menlo, monospace;
+  font-weight: 700;
+}
+
+.changes-files .st.added,
+.changes-files .st.untracked {
+  color: var(--ok);
+}
+
+.changes-files .st.deleted {
+  color: #e5534b;
+}
+
+.changes-files .st.modified,
+.changes-files .st.renamed {
+  color: #d6a64f;
+}
+
+.changes-files .file {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+}
+
+.changes-files .group-label {
+  margin: 10px 0 4px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--muted);
+  cursor: default;
+}
+
+.changes-diff {
+  margin: 0;
+  overflow: auto;
+  padding: 10px 12px;
+  background: #0f1012;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: 12px/1.45 Menlo, 'SF Mono', monospace;
+  white-space: pre;
+  tab-size: 4;
+}
+
+.changes-diff .add {
+  color: #6fd08c;
+  background: rgba(79, 191, 122, 0.08);
+}
+
+.changes-diff .del {
+  color: #f07f78;
+  background: rgba(229, 83, 75, 0.08);
+}
+
+.changes-diff .hunk {
+  color: #79a8d9;
+}
+
+.changes-diff .file-head {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.changes-diff .meta {
+  color: var(--muted);
+}
+
+.changes-status.error {
+  color: var(--accent);
+}
+
+.changes-actions input {
+  flex: 1;
+  min-width: 160px;
+}
+
+.changes-actions button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}

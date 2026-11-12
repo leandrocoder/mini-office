@@ -155,6 +155,30 @@ app manda a notificação pelo `osascript`: ela aparece normalmente, mas em nome
 do Editor de Scripts, e clicar nela não abre o agente. Se não aparecer nada,
 libere o Editor de Scripts em Ajustes do Sistema → Notificações.
 
+## Branch separado (worktree) e mudanças
+
+No formulário do agente, **Trabalhar num branch separado (git worktree)** dá ao agente uma cópia
+própria do repositório, num branch `mini-office/<nome>-<id>` criado a partir do branch em que a
+pasta estava. Ela fica em `~/Library/Application Support/mini-office/worktrees/`. Se a pasta do
+agente é uma subpasta do repositório, ele trabalha na mesma subpasta dentro da cópia. Assim dois
+agentes na mesma pasta não brigam por arquivos, index e branch. Ligar ou desligar começa uma
+conversa nova, porque a sessão fica ligada à pasta. Na primeira vez numa cópia nova o Claude
+pergunta se confia na pasta (dá para responder pelo celular também).
+
+Desligar remove a cópia se não houver nada sem commit, e o branch fica. Demitir o agente faz o mesmo.
+
+`⋯` → **Mudanças…** mostra o que o agente mudou: a lista de arquivos e o diff. Num agente com
+worktree, é tudo desde que o branch saiu da base (commits e trabalho sem commit), mais os commits
+do branch. Num agente sem worktree, só o que ainda não tem commit na pasta. Os botões:
+
+- **Commit de tudo**: `git add -A` e commit com a mensagem do campo.
+- **Push**: `git push -u origin <branch>`.
+- **Abrir PR**: push e `gh pr create --fill` contra o branch base, e abre o PR no navegador. Se o
+  branch já tem PR, abre o que existe. Precisa do GitHub CLI logado (`gh auth login`).
+- **Merge em <base>**: só com worktree. Faz `git merge --no-ff` do branch do agente na pasta
+  principal. Recusa se a pasta principal não está no branch base ou tem mudança sem commit, ou se o
+  agente tem trabalho sem commit. Com conflito, desfaz o merge e avisa.
+
 ## Celular
 
 Em **Ajustes → Celular** você liga o acesso pelo celular. O app passa a servir uma página na
@@ -438,6 +462,7 @@ Valores iniciais dos ajustes (vale o que não foi mudado na tela de ajustes):
 - `scripts/check-i18n.js`: confere se todos os idiomas têm as mesmas chaves
 - `src/mcp.js`: servidor MCP mínimo das ferramentas da equipe
 - `src/remote.js` e `src/remote/`: servidor e página do acesso pelo celular
+- `src/worktrees.js`: worktree por agente, diff, commit, push, PR e merge
 - `src/screens.js` e `src/menu.js`: cópia da tela de cada terminal e leitura do menu de opções aberto
 - `src/background.js`: tarefas em background de cada agente (lidas do histórico da sessão)
 - `src/preload.js`: ponte segura entre a interface e o processo principal

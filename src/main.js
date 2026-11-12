@@ -19,6 +19,7 @@ const usage = require('./usage');
 const usageProbe = require('./usage-probe');
 const i18n = require('./i18n');
 const screens = require('./screens');
+const worktrees = require('./worktrees');
 const { keysTo } = require('./menu');
 const remote = require('./remote');
 const QRCode = require('qrcode');
@@ -196,6 +197,8 @@ function publicAgent(a) {
     ),
     task: a.task || null,
     notes: a.notes || '',
+    isolated: !!a.isolated,
+    worktree: a.isolated && a.worktree ? { branch: a.worktree.branch, base: a.worktree.base, path: a.worktree.path } : null,
     running: running.has(a.id),
     activity: activity.get(a.id) || null,
     attention: attention.get(a.id) || null,
@@ -534,7 +537,8 @@ function startAgent(agent, cols, rows, { resume = false } = {}) {
   if (running.has(agent.id)) return true;
   if (folderMissing(agent.cwd)) return false;
   const userShell = process.env.SHELL || '/bin/zsh';
-  const cwd = agent.cwd;
+  const cwd = workDir(agent);
+  if (folderMissing(cwd)) return false;
   const codex = providerOf(agent) === 'codex';
   const env = shellEnv();
   if (codex && hookPort) env[providers.CODEX_HOOK_URL_ENV] = hookUrl(agent);
@@ -1573,7 +1577,7 @@ ipcMain.handle('agents:reorder', (_e, ids) => {
 
 ipcMain.handle('agents:codexModels', () => providers.codexModels(codexHomes()));
 
-ipcMain.handle('agents:create', (_e, { name, cwd, profession, instructions, appearance, provider, model, effort }) => {
+ipcMain.handle('agents:create', async (_e, { name, cwd, profession, instructions, appearance, provider, model, effort, isolated }) => {
   const chosen = pick(provider, PROVIDERS) || 'claude';
   const agent = {
     id: crypto.randomUUID(),
@@ -1588,15 +1592,16 @@ ipcMain.handle('agents:create', (_e, { name, cwd, profession, instructions, appe
     effort: pick(effort, EFFORTS),
     createdAt: new Date().toISOString(),
   };
+  const worktreeError = isolated ? await setIsolation(agent, true) : null;
   agents.push(agent);
   saveAgents();
-  return publicAgent(agent);
+  return { ...publicAgent(agent), worktreeError };
 });
 
 // Retorna a definição atualizada e se é preciso reiniciar a sessão
 // para as mudanças valerem.
 // O visual não exige reinício; nome, instruções, ferramenta, modelo e effort sim.
-ipcMain.handle('agents:update', (_e, id, patch) => {
+ipcMain.handle('agents:update', async (_e, id, patch) => {
   const agent = findAgent(id);
   if (!agent) return null;
   const name = patch.name !== undefined ? patch.name.trim() || agent.name : agent.name;
@@ -1607,9 +1612,15 @@ ipcMain.handle('agents:update', (_e, id, patch) => {
   const previous = switching ? agent.parked?.[provider] || {} : agent;
   const model = patch.model !== undefined ? providers.cleanModel(provider, patch.model) : previous.model || '';
   const effort = patch.effort !== undefined ? pick(patch.effort, EFFORTS) : previous.effort || '';
+  // Entrar ou sair do worktree troca a pasta da sessão: a conversa recomeça.
+  const isolating = typeof patch.isolated === 'boolean' && patch.isolated !== !!agent.isolated;
+  const worktreeError = isolating ? await setIsolation(agent, patch.isolated) : null;
+  const moved = isolating && !worktreeError;
+  if (moved) agent.sessionId = null;
   const needsRestart =
     running.has(id) &&
     (switching ||
+      moved ||
       agent.name !== name ||
       agent.instructions !== instructions ||
       (agent.profession || '') !== profession ||
@@ -1623,8 +1634,82 @@ ipcMain.handle('agents:update', (_e, id, patch) => {
   agent.instructions = instructions;
   if (patch.appearance) agent.appearance = patch.appearance;
   saveAgents();
-  return { agent: publicAgent(agent), needsRestart };
+  return { agent: publicAgent(agent), needsRestart, worktreeError };
 });
+
+// ---------- Worktree por agente e mudanças ----------
+
+const worktreesDir = () => path.join(app.getPath('userData'), 'worktrees');
+
+// Pasta onde a sessão do agente roda: o worktree dele ou a pasta do escritório.
+const workDir = (agent) => (agent.isolated && agent.worktree?.cwd) || agent.cwd;
+
+// Liga ou desliga o worktree. Ao desligar, o worktree sai se não tiver nada sem commit
+// (o branch fica). Devolve null ou o código do erro (o agente fica como estava).
+async function setIsolation(agent, on) {
+  if (!on) {
+    if (agent.worktree) await worktrees.remove(agent.worktree);
+    agent.isolated = false;
+    return null;
+  }
+  const made = await worktrees.ensure({ baseDir: worktreesDir(), agent, existing: agent.worktree });
+  if (made.error) {
+    console.warn('[worktree] não criou', made.error, made.detail || '');
+    return made.error;
+  }
+  agent.isolated = true;
+  agent.worktree = made;
+  return null;
+}
+
+// Antes de iniciar: o worktree pode ter sido apagado por fora. Recria do mesmo branch.
+async function prepareWorktree(agent) {
+  if (!agent.isolated || (agent.worktree && !folderMissing(agent.worktree.cwd))) return true;
+  const made = await worktrees.ensure({ baseDir: worktreesDir(), agent, existing: agent.worktree });
+  if (made.error) {
+    console.warn('[worktree] não recriou', made.error, made.detail || '');
+    return false;
+  }
+  agent.worktree = made;
+  saveAgents();
+  return true;
+}
+
+// PATH do shell de login: o app aberto pelo Finder não acha o gh nem as credenciais do git.
+let toolPath = null;
+async function toolEnv() {
+  const env = shellEnv();
+  if (!toolPath) toolPath = await usageProbe.loginPath(env);
+  return { ...env, PATH: toolPath || env.PATH, GIT_TERMINAL_PROMPT: '0' };
+}
+
+async function agentChanges(id) {
+  const agent = findAgent(id);
+  if (!agent) return null;
+  const base = agent.isolated ? agent.worktree?.base : null;
+  const result = await worktrees.changes({ dir: workDir(agent), base });
+  return { ...result, isolated: !!agent.isolated, name: agent.name };
+}
+
+async function changesAction(id, action, arg) {
+  const agent = findAgent(id);
+  if (!agent) return { error: 'notFound' };
+  const dir = workDir(agent);
+  switch (action) {
+    case 'commit':
+      return worktrees.commitAll(dir, arg);
+    case 'push':
+      return worktrees.push(dir, await toolEnv());
+    case 'pr':
+      return worktrees.createPr(dir, { base: agent.isolated ? agent.worktree?.base : null, env: await toolEnv() });
+    case 'merge':
+      return agent.isolated ? worktrees.mergeIntoBase(agent.worktree) : { error: 'notWorktree' };
+  }
+  return { error: 'failed' };
+}
+
+ipcMain.handle('changes:get', (_e, id) => agentChanges(id));
+ipcMain.handle('changes:run', (_e, id, action, arg) => changesAction(id, action, arg));
 
 // ---------- Memória do Claude Code (só leitura) ----------
 
@@ -1921,8 +2006,10 @@ ipcMain.handle('agents:setTask', (_e, id, task) => {
   return publicAgent(agent);
 });
 
-ipcMain.handle('agents:delete', (_e, id) => {
+ipcMain.handle('agents:delete', async (_e, id) => {
   stopAgent(id);
+  const leaving = findAgent(id);
+  if (leaving?.worktree) await worktrees.remove(leaving.worktree); // com trabalho sem commit, fica
   clearAttention(id);
   // As tarefas de quem saiu voltam para o To-do.
   for (const card of boards[findAgent(id)?.cwd] || []) {
@@ -1947,9 +2034,10 @@ ipcMain.handle('agents:tasks', (_e, id) => {
 });
 
 // resume = true: "Continuar a última sessão"; senão começa uma conversa nova.
-ipcMain.handle('agents:start', (_e, id, cols, rows, resume) => {
+ipcMain.handle('agents:start', async (_e, id, cols, rows, resume) => {
   const agent = findAgent(id);
-  return agent ? startAgent(agent, cols, rows, { resume: !!resume }) : false;
+  if (!agent || !(await prepareWorktree(agent))) return false;
+  return startAgent(agent, cols, rows, { resume: !!resume });
 });
 
 ipcMain.handle('folders:missing', () => checkFolders());
@@ -1969,9 +2057,10 @@ ipcMain.handle('agents:lastSession', (_e, id) => {
 // Finalizar expediente: encerra a sessão do Claude, o agente continua na lista.
 ipcMain.handle('agents:stop', (_e, id) => stopAgent(id));
 
-ipcMain.handle('agents:restart', (_e, id, cols, rows) => {
+ipcMain.handle('agents:restart', async (_e, id, cols, rows) => {
   const agent = findAgent(id);
   if (!agent || folderMissing(agent.cwd)) return false; // não derruba a sessão sem poder voltar
+  if (!(await prepareWorktree(agent))) return false;
   stopAgent(id);
   // Reinício por mudança no agente: a conversa continua.
   return startAgent(agent, cols, rows, { resume: true });
