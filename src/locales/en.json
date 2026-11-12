@@ -569,5 +569,13 @@
   "officeForm.mcpScope.local": "Claude, only this folder",
   "officeForm.mcpScope.user": "Claude, all folders",
   "officeForm.mcpScope.gone": "not found anymore",
-  "officeForm.mcpRestart": "{names} must restart to apply the MCP access. Restart now? The conversation continues."
+  "officeForm.mcpRestart": "{names} must restart to apply the MCP access. Restart now? The conversation continues.",
+  "officeForm.rules": "Tool blocks",
+  "officeForm.rulesPlaceholder": "WebFetch\nWebSearch\nBash\nRead(~/.ssh/**)",
+  "officeForm.rulesAll": "Apply to all agents",
+  "officeForm.rulesSome": "Apply only to the checked agents",
+  "officeForm.rulesHint": "Claude Code deny rules, one per line (tools like WebFetch, Bash, Write, or rules like Read(**/.env)). With \"only the checked agents\", new agents are not blocked. Unlike a .claude/settings.json in the folder, which applies to every session there, this can lock down a single agent.",
+  "officeForm.rulesImport": "Bring {count} rules from the folder's .claude/settings.json",
+  "officeForm.rulesImportConfirm": "The {count} imported rules will be removed from the folder's .claude/settings.json and will only apply through this office. Continue?",
+  "officeForm.rulesProjectError": "Could not change the folder's .claude/settings.json. The rules there still apply to every agent."
 }

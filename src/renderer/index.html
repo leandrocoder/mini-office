@@ -355,6 +355,18 @@
         <div id="o-mcp" class="mcp-list"></div>
         <p class="hint" data-i18n="officeForm.mcpHint"></p>
 
+        <label for="o-rules" data-i18n="officeForm.rules"></label>
+        <textarea id="o-rules" rows="5" spellcheck="false" class="mono" data-i18n-placeholder="officeForm.rulesPlaceholder"></textarea>
+        <div class="rules-scope">
+          <select id="o-rules-scope">
+            <option value="all" data-i18n="officeForm.rulesAll"></option>
+            <option value="some" data-i18n="officeForm.rulesSome"></option>
+          </select>
+          <div id="o-rules-agents" class="mcp-agents"></div>
+        </div>
+        <button type="button" id="o-rules-import" class="link" hidden></button>
+        <p class="hint" data-i18n="officeForm.rulesHint"></p>
+
         <div class="form-actions">
           <span class="spacer"></span>
           <button type="button" id="o-cancel" data-i18n="form.cancel"></button>

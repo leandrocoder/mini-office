@@ -3315,3 +3315,25 @@ button.sb-item[aria-expanded='true'] {
   display: block;
   margin-top: 14px;
 }
+
+.rules-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.rules-scope select {
+  width: auto;
+  align-self: flex-start;
+}
+
+#o-rules-import {
+  align-self: flex-start;
+  margin-top: 6px;
+}
+
+/* O formulário do escritório pode ficar mais alto que a janela: rola em vez de espremer os campos. */
+#office-form > * {
+  flex-shrink: 0;
+}

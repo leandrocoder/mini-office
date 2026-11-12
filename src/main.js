@@ -25,6 +25,7 @@ const checkpoints = require('./checkpoints');
 const triggers = require('./triggers');
 const search = require('./search');
 const mcpAccess = require('./mcp-access');
+const toolRules = require('./tool-rules');
 const { createRuns, lastAssistantText, clip } = require('./runs');
 const { keysTo } = require('./menu');
 const remote = require('./remote');
@@ -381,10 +382,13 @@ function hookSettings(agent) {
   const hook = [{ hooks: [{ type: 'command', command }] }];
   const toolHook = [{ matcher: '*', hooks: [{ type: 'command', command }] }];
   // Servidores MCP da pasta que este agente não pode usar (dados do escritório).
-  const { deny, disabledMcpjsonServers } = mcpAccess.blockSettings(mcpAccess.deniedFor(offices[agent.cwd]?.mcpAccess, agent.id));
+  const { deny: mcpDeny = [], disabledMcpjsonServers } = mcpAccess.blockSettings(mcpAccess.deniedFor(offices[agent.cwd]?.mcpAccess, agent.id));
+  // Bloqueios de ferramentas do escritório que valem para este agente.
+  const ruleDeny = toolRules.rulesFor(offices[agent.cwd]?.toolRules, agent.id);
+  const deny = [...new Set([...mcpDeny, ...ruleDeny])];
   return JSON.stringify({
     // As ferramentas da equipe não pedem aprovação: delegar é o trabalho delas.
-    permissions: { allow: TEAM_TOOLS.map((name) => `mcp__mini-office__${name}`), ...(deny ? { deny } : {}) },
+    permissions: { allow: TEAM_TOOLS.map((name) => `mcp__mini-office__${name}`), ...(deny.length ? { deny } : {}) },
     ...(disabledMcpjsonServers ? { disabledMcpjsonServers } : {}),
     hooks: {
       SessionStart: hook,
@@ -1791,19 +1795,32 @@ ipcMain.handle('offices:update', (_e, cwd, patch) => {
   if (patch.name !== undefined) office.name = patch.name.trim() || path.basename(cwd);
   if (patch.description !== undefined) office.description = patch.description.trim();
   if (patch.collapsed !== undefined) office.collapsed = !!patch.collapsed;
-  let affected = [];
-  if (patch.mcpAccess !== undefined) {
-    const here = agents.filter((a) => a.cwd === cwd);
-    const before = new Map(here.map((a) => [a.id, mcpAccess.deniedFor(office.mcpAccess, a.id).join()]));
-    office.mcpAccess = mcpAccess.cleanAccess(patch.mcpAccess, here.map((a) => a.id));
-    // Quem está trabalhando só pega a mudança ao reiniciar.
-    affected = here.filter((a) => running.has(a.id) && providerOf(a) === 'claude' && before.get(a.id) !== mcpAccess.deniedFor(office.mcpAccess, a.id).join()).map((a) => a.id);
+  const here = agents.filter((a) => a.cwd === cwd);
+  const blocked = (a) => [mcpAccess.deniedFor(office.mcpAccess, a.id).join(), toolRules.rulesFor(office.toolRules, a.id).join()].join('|');
+  const before = new Map(here.map((a) => [a.id, blocked(a)]));
+  if (patch.mcpAccess !== undefined) office.mcpAccess = mcpAccess.cleanAccess(patch.mcpAccess, here.map((a) => a.id));
+  if (patch.toolRules !== undefined) {
+    const cleaned = toolRules.cleanToolRules(patch.toolRules, here.map((a) => a.id));
+    if (cleaned) office.toolRules = cleaned;
+    else delete office.toolRules;
   }
+  // Regras importadas do .claude/settings.json da pasta: saem de lá (agora valem só pelo escritório).
+  let projectChanged = false;
+  let projectError = null;
+  if (Array.isArray(patch.removeFromProject) && patch.removeFromProject.length) {
+    const result = toolRules.removeFromProject(cwd, toolRules.cleanRules(patch.removeFromProject));
+    projectError = result.error || null;
+    projectChanged = result.removed > 0;
+  }
+  // Quem está trabalhando só pega a mudança ao reiniciar.
+  const affected = here
+    .filter((a) => running.has(a.id) && providerOf(a) === 'claude' && (projectChanged || before.get(a.id) !== blocked(a)))
+    .map((a) => a.id);
   if (patch.setupScript !== undefined) office.setupScript = String(patch.setupScript).trim().slice(0, 4000);
   if (patch.runScript !== undefined) office.runScript = String(patch.runScript).trim().slice(0, 1000);
   offices[cwd] = office;
   saveAgents();
-  return { office, affected };
+  return { office, affected, projectError };
 });
 
 // Arquivos .claude.json de todos os perfis (onde ficam os servidores MCP do usuário e locais).
@@ -1815,6 +1832,8 @@ function claudeJsonFiles() {
   }
   return files;
 }
+
+ipcMain.handle('rules:project', (_e, cwd) => (typeof cwd === 'string' && cwd ? toolRules.projectDeny(cwd) : []));
 
 ipcMain.handle('mcp:servers', (_e, cwd) => (typeof cwd === 'string' && cwd ? mcpAccess.listServers(cwd, claudeJsonFiles()) : []));
 
@@ -2463,6 +2482,7 @@ ipcMain.handle('agents:delete', async (_e, id) => {
   const leaving = findAgent(id);
   if (leaving?.worktree) await worktrees.remove(leaving.worktree); // com trabalho sem commit, fica
   if (leaving && offices[leaving.cwd]?.mcpAccess) offices[leaving.cwd].mcpAccess = mcpAccess.withoutAgent(offices[leaving.cwd].mcpAccess, id);
+  if (leaving && offices[leaving.cwd]?.toolRules) offices[leaving.cwd].toolRules = toolRules.withoutAgent(offices[leaving.cwd].toolRules, id);
   clearAttention(id);
   // As tarefas de quem saiu voltam para o To-do.
   for (const card of boards[findAgent(id)?.cwd] || []) {

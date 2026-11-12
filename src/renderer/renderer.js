@@ -1635,6 +1635,12 @@ const oSetup = document.getElementById('o-setup');
 const oRun = document.getElementById('o-run');
 const oMcp = document.getElementById('o-mcp');
 let draftMcp = {}; // servidor -> ids com acesso (só os restritos)
+const oRules = document.getElementById('o-rules');
+const oRulesScope = document.getElementById('o-rules-scope');
+const oRulesAgents = document.getElementById('o-rules-agents');
+const oRulesImport = document.getElementById('o-rules-import');
+let draftRuleAgents = []; // com "só os marcados": quem fica bloqueado
+let importedRules = []; // regras trazidas do .claude/settings.json, que saem de lá ao salvar
 let editingOffice = null;
 
 function openOfficeForm(cwd) {
@@ -1648,6 +1654,12 @@ function openOfficeForm(cwd) {
   oRun.value = office.runScript || '';
   draftMcp = JSON.parse(JSON.stringify(office.mcpAccess || {}));
   loadMcpServers(cwd);
+  oRules.value = (office.toolRules?.rules || []).join('\n');
+  oRulesScope.value = office.toolRules?.agents ? 'some' : 'all';
+  draftRuleAgents = [...(office.toolRules?.agents || [])];
+  importedRules = [];
+  renderRuleAgents(cwd);
+  loadProjectRules(cwd);
   officeModal.classList.remove('hidden');
   oName.focus();
   oName.select();
@@ -1716,6 +1728,62 @@ function renderMcpServers(cwd, servers) {
   );
 }
 
+// Agentes que ficam bloqueados quando as regras valem "só para os marcados".
+function renderRuleAgents(cwd) {
+  const some = oRulesScope.value === 'some';
+  oRulesAgents.hidden = !some;
+  if (!some) return;
+  const team = [...agents.values()].filter((a) => a.def.cwd === cwd);
+  if (!team.length) {
+    oRulesAgents.textContent = t('officeForm.mcpNoAgents');
+    return;
+  }
+  oRulesAgents.replaceChildren(
+    ...team.map((agent) => {
+      const box = document.createElement('label');
+      box.className = 'check';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = draftRuleAgents.includes(agent.def.id);
+      input.addEventListener('change', () => {
+        draftRuleAgents = draftRuleAgents.filter((id) => id !== agent.def.id);
+        if (input.checked) draftRuleAgents.push(agent.def.id);
+      });
+      box.append(input, ` ${agent.def.name}`);
+      return box;
+    }),
+  );
+}
+
+oRulesScope.addEventListener('change', () => renderRuleAgents(editingOffice));
+
+// Regras de deny no .claude/settings.json da pasta valem para todos ali; dá para trazê-las para cá.
+let projectRules = [];
+async function loadProjectRules(cwd) {
+  oRulesImport.hidden = true;
+  projectRules = await window.api.projectDenyRules(cwd);
+  if (editingOffice !== cwd) return;
+  paintRulesImport();
+}
+
+function paintRulesImport() {
+  const current = new Set(oRules.value.split('\n').map((r) => r.trim()));
+  const missing = projectRules.filter((r) => !importedRules.includes(r));
+  oRulesImport.hidden = !missing.length;
+  oRulesImport.textContent = t('officeForm.rulesImport', { count: missing.length });
+  oRulesImport.dataset.count = String(missing.filter((r) => !current.has(r)).length);
+}
+
+oRulesImport.addEventListener('click', () => {
+  const lines = oRules.value.split('\n').map((r) => r.trim()).filter(Boolean);
+  for (const rule of projectRules) if (!lines.includes(rule)) lines.push(rule);
+  oRules.value = lines.join('\n');
+  importedRules = [...projectRules];
+  oRulesScope.value = 'some';
+  renderRuleAgents(editingOffice);
+  paintRulesImport();
+});
+
 function closeOfficeForm() {
   officeModal.classList.add('hidden');
   editingOffice = null;
@@ -1726,16 +1794,20 @@ officeForm.addEventListener('submit', async (ev) => {
   ev.preventDefault();
   if (!editingOffice) return;
   const cwd = editingOffice;
-  const { office, affected } = await window.api.updateOffice(cwd, {
+  if (importedRules.length && !confirm(t('officeForm.rulesImportConfirm', { count: importedRules.length }))) return;
+  const { office, affected, projectError } = await window.api.updateOffice(cwd, {
     name: oName.value,
     description: oDesc.value,
     setupScript: oSetup.value,
     runScript: oRun.value,
     mcpAccess: draftMcp,
+    toolRules: { rules: oRules.value, agents: oRulesScope.value === 'some' ? draftRuleAgents : null },
+    removeFromProject: importedRules,
   });
   offices[cwd] = office;
   closeOfficeForm();
   layoutSidebar();
+  if (projectError) alert(t('officeForm.rulesProjectError'));
   // Quem está no escritório só pega a mudança dos servidores MCP ao reiniciar (a conversa continua).
   const names = affected.map((id) => agents.get(id)?.def.name).filter(Boolean);
   if (names.length && confirm(t('officeForm.mcpRestart', { names: names.join(', ') }))) affected.forEach((id) => restart(id));

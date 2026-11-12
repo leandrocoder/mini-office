@@ -227,6 +227,20 @@ Para quem não tem acesso, a sessão recebe pelo `--settings` uma regra `deny` d
 conecta). Os arquivos da pasta e do Claude não mudam. Quem já está no escritório precisa reiniciar
 para valer, e o app oferece reiniciar na hora (a conversa continua). Vale para agentes do Claude.
 
+## Bloqueios de ferramentas por agente
+
+Nos dados do escritório (✎), **Bloqueios de ferramentas** guarda regras de deny do Claude Code, uma
+por linha (`WebFetch`, `Bash`, `Write`, `Read(~/.ssh/**)`...), que valem para **todos os agentes** ou
+**só para os marcados**. Com "só os marcados", agentes novos não ficam bloqueados. As regras vão para a
+sessão de cada agente pelo `--settings`.
+
+Um `.claude/settings.json` na pasta vale para qualquer sessão aberta ali, e no Claude Code um deny
+vence qualquer permissão, então ele não deixa liberar um agente só. **Trazer N regras do
+.claude/settings.json da pasta** copia as regras de deny de lá para cá; ao salvar, elas saem do
+arquivo (o resto dele fica igual) e passam a valer só pelo escritório. Ex.: na pasta da Nena, que lê o
+WhatsApp, os bloqueios de internet e terminal ficam só para ela, e os outros agentes da pasta usam a
+internet. Quem está no escritório precisa reiniciar para valer, e o app oferece reiniciar na hora.
+
 ## Consumo de tokens
 
 A tela de fora do escritório e o celular mostram quanto o agente gastou hoje, nos últimos 7 dias e

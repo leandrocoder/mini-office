@@ -569,5 +569,13 @@
   "officeForm.mcpScope.local": "Claude, só esta pasta",
   "officeForm.mcpScope.user": "Claude, todas as pastas",
   "officeForm.mcpScope.gone": "não encontrado mais",
-  "officeForm.mcpRestart": "{names} precisa reiniciar para valer o acesso aos servidores MCP. Reiniciar agora? A conversa continua."
+  "officeForm.mcpRestart": "{names} precisa reiniciar para valer o acesso aos servidores MCP. Reiniciar agora? A conversa continua.",
+  "officeForm.rules": "Bloqueios de ferramentas",
+  "officeForm.rulesPlaceholder": "WebFetch\nWebSearch\nBash\nRead(~/.ssh/**)",
+  "officeForm.rulesAll": "Valem para todos os agentes",
+  "officeForm.rulesSome": "Valem só para os agentes marcados",
+  "officeForm.rulesHint": "Regras de deny do Claude Code, uma por linha (ferramentas como WebFetch, Bash, Write, ou regras como Read(**/.env)). Com \"só para os marcados\", agentes novos não ficam bloqueados. Diferente de um .claude/settings.json na pasta, que vale para todas as sessões ali, isto tranca um agente só.",
+  "officeForm.rulesImport": "Trazer {count} regras do .claude/settings.json da pasta",
+  "officeForm.rulesImportConfirm": "As {count} regras importadas vão sair do .claude/settings.json da pasta e passar a valer só pelo escritório. Continuar?",
+  "officeForm.rulesProjectError": "Não deu para alterar o .claude/settings.json da pasta. As regras de lá continuam valendo para todos os agentes."
 }

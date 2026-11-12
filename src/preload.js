@@ -55,6 +55,7 @@ contextBridge.exposeInMainWorld('api', {
   agentUsage: (id) => ipcRenderer.invoke('agents:usage', id),
   searchHistory: (query) => ipcRenderer.invoke('search:history', query),
   mcpServers: (cwd) => ipcRenderer.invoke('mcp:servers', cwd),
+  projectDenyRules: (cwd) => ipcRenderer.invoke('rules:project', cwd),
   runAgentApp: (id) => ipcRenderer.invoke('agents:run', id),
   stopAgent: (id) => ipcRenderer.invoke('agents:stop', id),
   recentTasks: (id) => ipcRenderer.invoke('agents:tasks', id),
