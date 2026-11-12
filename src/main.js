@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification, powerSaveBlocker } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -22,6 +22,7 @@ const screens = require('./screens');
 const worktrees = require('./worktrees');
 const tokens = require('./tokens');
 const checkpoints = require('./checkpoints');
+const triggers = require('./triggers');
 const { createRuns, lastAssistantText, clip } = require('./runs');
 const { keysTo } = require('./menu');
 const remote = require('./remote');
@@ -76,6 +77,7 @@ const SETTINGS_DEFAULTS = {
   notifications: true,
   dockBounce: true,
   dockBadge: true,
+  keepAwake: false, // não deixa o Mac dormir com tarefa recorrente ou gatilho ativo
   remoteEnabled: false, // acesso pelo celular
   remotePort: 4517,
 };
@@ -113,6 +115,7 @@ function cleanSettings(raw, base) {
   bool('dockBounce');
   bool('dockBadge');
   bool('remoteEnabled');
+  bool('keepAwake');
   num('remotePort', 1024, 65535);
   return out;
 }
@@ -1456,6 +1459,7 @@ function listTaskCards(caller) {
         startedAt: card.startedAt || null,
         ...(card.run ? { status: card.run.state } : {}),
         ...(card.from ? { from: card.from } : {}),
+        ...(card.trigger ? { trigger: card.trigger.type } : {}),
         ...(card.recurrence ? { recurrence: card.recurrence } : {}),
       };
     }),
@@ -1642,6 +1646,7 @@ ipcMain.handle('settings:set', (_e, patch) => {
   settings = cleanSettings(patch || {}, settings);
   saveSettings();
   updateBadge();
+  updateKeepAwake();
   if (settings.language !== before) changeLanguage();
   applyRemote();
   return publicSettings();
@@ -2140,7 +2145,7 @@ ipcMain.handle('boards:details', (_e, cwd, id) => {
 });
 
 // O texto vai antes do quadro: se cair no meio, sobra um arquivo sem uso, nunca um card sem texto.
-ipcMain.handle('boards:save', (_e, cwd, id, { title: rawTitle, details: rawDetails, recurrence: rawRecurrence }) => {
+ipcMain.handle('boards:save', (_e, cwd, id, { title: rawTitle, details: rawDetails, recurrence: rawRecurrence, trigger: rawTrigger }) => {
   const cards = boards[cwd] || [];
   const card = cards.find((c) => c.id === id);
   const title = cleanCardTitle(rawTitle);
@@ -2157,6 +2162,15 @@ ipcMain.handle('boards:save', (_e, cwd, id, { title: rawTitle, details: rawDetai
   } else {
     delete card.recurrence;
   }
+  const trigger = triggers.cleanTrigger(rawTrigger, card.trigger);
+  if (trigger) {
+    card.trigger = trigger;
+    delete card.startedAt; // pode rodar de novo a cada evento
+    setTimeout(pollTriggers, 1000); // a primeira consulta registra o que já existe
+  } else {
+    delete card.trigger;
+  }
+  updateKeepAwake();
   return saveBoard(cwd, cards);
 });
 
@@ -2177,7 +2191,9 @@ function moveCard(cwd, id, column, beforeId) {
   const rest = cards.filter((c) => c !== card);
   const at = rest.findIndex((c) => c.id === beforeId);
   rest.splice(at < 0 ? rest.length : at, 0, card);
-  return saveBoard(cwd, rest);
+  const saved = saveBoard(cwd, rest);
+  updateKeepAwake();
+  return saved;
 }
 
 // O título e os detalhes do card chegam ao agente como um pedido seu.
@@ -2186,12 +2202,12 @@ const deliveringTo = new Set(); // agentes recebendo um card agora
 
 const columnAgent = (cwd, card) => agents.find((a) => a.id === card.column && a.cwd === cwd);
 
-async function deliverCard(card, target) {
+async function deliverCard(card, target, extra = '') {
   startingCards.add(card.id);
   deliveringTo.add(target.id);
   try {
     const details = card.hasDetails ? store.readDetails(card.id) : '';
-    const message = cleanTask(details ? `${card.title}\n\n${details}` : card.title);
+    const message = cleanTask([card.title, details, extra].filter(Boolean).join('\n\n'));
     const cwd = target.cwd;
     const run = runs.add(target.id, { message, cardId: card.id, cwd });
     const { error } = await deliverToAgent(target, message);
@@ -2288,10 +2304,82 @@ function runDueCards() {
   const now = Date.now();
   for (const [cwd, cards] of Object.entries(boards)) {
     for (const card of cards) {
+      if (card.trigger?.pending?.length && !startingCards.has(card.id)) {
+        const target = columnAgent(cwd, card);
+        if (target && freeForRecurring(target.id)) runTriggeredCard(cwd, card, target);
+        continue;
+      }
       if (!card.recurrence || startingCards.has(card.id) || !recurrence.isDue(card.recurrence, now)) continue;
       const target = columnAgent(cwd, card);
       if (target && freeForRecurring(target.id)) runRecurringCard(cwd, card, target);
     }
+  }
+}
+
+// ---------- Gatilhos do GitHub ----------
+
+const TRIGGER_POLL_MS = 5 * 60 * 1000;
+let pollingTriggers = false;
+
+// Uma consulta por pasta e tipo, para todos os cards com gatilho na coluna de um agente.
+async function pollTriggers() {
+  if (pollingTriggers) return;
+  pollingTriggers = true;
+  try {
+    const env = await toolEnv();
+    const results = new Map(); // "cwd\0type" -> resposta do gh
+    for (const [cwd, cards] of Object.entries(boards)) {
+      for (const card of cards) {
+        if (!card.trigger || !columnAgent(cwd, card)) continue;
+        const key = `${cwd}\0${card.trigger.type}`;
+        if (!results.has(key)) results.set(key, await triggers.query(card.trigger.type, cwd, env));
+        const result = results.get(key);
+        if (result.error) {
+          card.trigger.lastError = result.error;
+          continue;
+        }
+        delete card.trigger.lastError;
+        const { fresh, seen } = triggers.diff(card.trigger, triggers.events(card.trigger.type, result.items));
+        card.trigger.seen = seen;
+        card.trigger.checkedAt = new Date().toISOString();
+        if (fresh.length) card.trigger.pending = [...(card.trigger.pending || []), ...fresh].slice(-20);
+      }
+      pushBoard(cwd);
+    }
+    saveAgents();
+    runDueCards();
+  } catch (err) {
+    console.warn('[gatilhos] falhou', err.message);
+  } finally {
+    pollingTriggers = false;
+  }
+}
+
+async function runTriggeredCard(cwd, card, target) {
+  const event = card.trigger.pending[0];
+  const delivery = deliverCard(card, target, triggers.describe(card.trigger.type, event));
+  pushBoard(cwd);
+  const error = await delivery.catch(() => 'failed');
+  if (!error) {
+    card.trigger.pending = card.trigger.pending.slice(1);
+    card.trigger.lastRunAt = new Date().toISOString();
+  } else if (error !== 'waiting') {
+    card.trigger.lastError = error;
+  }
+  saveAgents();
+  pushBoard(cwd);
+}
+
+// Mac acordado enquanto houver tarefa recorrente ou com gatilho na coluna de um agente.
+let awakeBlocker = null;
+function updateKeepAwake() {
+  const active =
+    settings.keepAwake &&
+    Object.entries(boards).some(([cwd, cards]) => cards.some((c) => (c.recurrence || c.trigger) && columnAgent(cwd, c)));
+  if (active && awakeBlocker === null) awakeBlocker = powerSaveBlocker.start('prevent-app-suspension');
+  if (!active && awakeBlocker !== null) {
+    powerSaveBlocker.stop(awakeBlocker);
+    awakeBlocker = null;
   }
 }
 
@@ -2719,6 +2807,9 @@ app.whenReady().then(async () => {
   // Começa depois da janela carregar: a interface é quem inicia um agente que está fora.
   setInterval(runDueCards, RECURRING_TICK_MS);
   setInterval(deliverReplies, 3000);
+  setTimeout(pollTriggers, 20000);
+  setInterval(pollTriggers, TRIGGER_POLL_MS);
+  updateKeepAwake();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

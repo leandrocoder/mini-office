@@ -518,5 +518,22 @@
   "form.command": "Command",
   "settings.customCommand": "Default command for Other CLI",
   "form.commandHint": "Runs in the agent's folder. {model} is the model typed in the form (left out if empty) and {persona_file} a file with the agent's name, profession and instructions. Examples: gemini -m {model} · aider --model {model} --read {persona_file} · amp · cursor-agent. Without hooks, Mini Office reads the state from the terminal: ready when the output stops after opening, working after Enter, finished after a few quiet seconds. Team tools (MCP) are not available.",
-  "form.modelTextPlaceholder": "model, e.g. gemini-3-pro"
+  "form.modelTextPlaceholder": "model, e.g. gemini-3-pro",
+  "board.trigger": "Run when…",
+  "board.trigger.none": "Only when I start it",
+  "board.trigger.ciFailed": "CI fails on a PR of mine",
+  "board.trigger.reviewRequested": "A PR asks for my review",
+  "board.trigger.issueAssigned": "An issue is assigned to me",
+  "board.triggerHint": "Checks GitHub (gh) every 5 minutes, in this office's repository. When something new shows up, the card goes to the agent of its column with the link. What already exists when you turn it on doesn't count.",
+  "board.triggerFirst": "first check soon",
+  "board.triggerWatching": "watching",
+  "board.triggerPending": "{count} waiting for the agent",
+  "board.triggerChecked": "Last check {when}",
+  "board.triggerError.noGh": "GitHub CLI (gh) not found",
+  "board.triggerError.failed": "gh failed (logged in? is this a GitHub repo?)",
+  "board.triggerError.folderMissing": "the folder no longer exists",
+  "board.triggerError.notReady": "{name} did not get ready",
+  "board.triggerError.left": "{name} left the office",
+  "settings.keepAwake": "Keep the Mac awake while there are recurring or triggered tasks",
+  "settings.keepAwakeHint": "Tasks only run with the app open and the Mac awake. This stops idle sleep while a recurring or triggered card is in an agent's column. Closing the lid still sleeps."
 }

@@ -309,6 +309,15 @@
           <p class="hint" data-i18n="board.repeatHint"></p>
         </div>
 
+        <label for="c-trigger" data-i18n="board.trigger"></label>
+        <select id="c-trigger">
+          <option value="" data-i18n="board.trigger.none"></option>
+          <option value="ciFailed" data-i18n="board.trigger.ciFailed"></option>
+          <option value="reviewRequested" data-i18n="board.trigger.reviewRequested"></option>
+          <option value="issueAssigned" data-i18n="board.trigger.issueAssigned"></option>
+        </select>
+        <p class="hint" data-i18n="board.triggerHint"></p>
+
         <div class="form-actions">
           <span class="spacer"></span>
           <button type="button" id="c-cancel" data-i18n="form.cancel"></button>
@@ -390,6 +399,8 @@
         <section class="settings-pane" data-pane="general">
           <label for="s-language" data-i18n="settings.language"></label>
           <select id="s-language"></select>
+          <label class="check"><input id="s-keep-awake" type="checkbox" /> <span data-i18n="settings.keepAwake"></span></label>
+          <p class="hint" data-i18n="settings.keepAwakeHint"></p>
           <p class="hint" data-i18n="settings.languageHint"></p>
         </section>
 

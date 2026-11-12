@@ -518,5 +518,22 @@
   "form.command": "Comando",
   "settings.customCommand": "Comando por defecto de Otra CLI",
   "form.commandHint": "Se ejecuta en la carpeta del agente. {model} es el modelo escrito en el formulario (se quita si está vacío) y {persona_file} un archivo con el nombre, la profesión y las instrucciones del agente. Ejemplos: gemini -m {model} · aider --model {model} --read {persona_file} · amp · cursor-agent. Sin hooks, Mini Office lee el estado de la terminal: listo cuando la salida para después de abrir, trabajando después del Enter, terminó tras unos segundos sin salida. Las herramientas del equipo (MCP) no están disponibles.",
-  "form.modelTextPlaceholder": "modelo, ej.: gemini-3-pro"
+  "form.modelTextPlaceholder": "modelo, ej.: gemini-3-pro",
+  "board.trigger": "Ejecutar cuando…",
+  "board.trigger.none": "Solo cuando yo la inicie",
+  "board.trigger.ciFailed": "La CI falle en un PR mío",
+  "board.trigger.reviewRequested": "Un PR pida mi revisión",
+  "board.trigger.issueAssigned": "Me asignen una issue",
+  "board.triggerHint": "Consulta GitHub (gh) cada 5 minutos, en el repositorio de esta oficina. Cuando aparece algo nuevo, la tarjeta va al agente de su columna con el enlace. Lo que ya existe al activarlo no cuenta.",
+  "board.triggerFirst": "primera consulta pronto",
+  "board.triggerWatching": "vigilando",
+  "board.triggerPending": "{count} esperando al agente",
+  "board.triggerChecked": "Última consulta {when}",
+  "board.triggerError.noGh": "GitHub CLI (gh) no encontrado",
+  "board.triggerError.failed": "gh falló (¿sesión iniciada? ¿es un repositorio de GitHub?)",
+  "board.triggerError.folderMissing": "la carpeta ya no existe",
+  "board.triggerError.notReady": "{name} no estuvo listo",
+  "board.triggerError.left": "{name} salió de la oficina",
+  "settings.keepAwake": "Mantener el Mac despierto mientras haya tareas recurrentes o con disparador",
+  "settings.keepAwakeHint": "Las tareas solo se ejecutan con la app abierta y el Mac despierto. Esto evita que el Mac duerma por inactividad mientras haya una tarjeta recurrente o con disparador en la columna de un agente. Cerrar la tapa igual lo duerme."
 }

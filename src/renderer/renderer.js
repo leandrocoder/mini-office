@@ -1692,6 +1692,7 @@ const sNotify = document.getElementById('s-notify');
 const sLanguage = document.getElementById('s-language');
 const sVisibility = document.getElementById('s-visibility');
 const sNotesAccess = document.getElementById('s-notes-access');
+const sKeepAwake = document.getElementById('s-keep-awake');
 const sRemote = document.getElementById('s-remote');
 const sRemotePort = document.getElementById('s-remote-port');
 const remoteStatusEl = document.getElementById('remote-status');
@@ -1735,6 +1736,7 @@ function fillSettingsForm(s) {
   sBounce.checked = s.dockBounce;
   sNotify.checked = s.notifications;
   sRemote.checked = s.remoteEnabled;
+  sKeepAwake.checked = s.keepAwake;
   sRemotePort.value = s.remotePort;
 }
 
@@ -1792,6 +1794,7 @@ settingsForm.addEventListener('submit', async (ev) => {
       dockBounce: sBounce.checked,
       notifications: sNotify.checked,
       remoteEnabled: sRemote.checked,
+      keepAwake: sKeepAwake.checked,
       remotePort: sRemotePort.value,
     }),
   );
@@ -2204,6 +2207,7 @@ const cardForm = document.getElementById('card-form');
 const cName = document.getElementById('c-name');
 const cDetails = document.getElementById('c-details');
 const cRepeat = document.getElementById('c-repeat');
+const cTrigger = document.getElementById('c-trigger');
 const cSchedule = document.getElementById('c-schedule');
 const cEvery = document.getElementById('c-every');
 const cUnit = document.getElementById('c-unit');
@@ -2218,7 +2222,7 @@ function localInput(ms) {
   return new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
-const repeatSnapshot = () => JSON.stringify([cRepeat.checked, cEvery.value, cUnit.value, cNext.value]);
+const repeatSnapshot = () => JSON.stringify([cRepeat.checked, cEvery.value, cUnit.value, cNext.value, cTrigger.value]);
 
 function suggestNext() {
   const every = Number(cEvery.value);
@@ -2256,6 +2260,7 @@ async function openCardForm(card) {
   cEvery.value = rec?.every ?? 1;
   cUnit.value = rec?.unit ?? 'days';
   cNext.value = rec ? localInput(new Date(rec.nextRunAt).getTime()) : '';
+  cTrigger.value = card.trigger?.type || '';
   autoNext = !rec;
   openedCard = { cwd, id: card.id, title: card.title, details, recurrence: rec, repeat: repeatSnapshot(), nextInput: cNext.value };
   cardModal.classList.remove('hidden');
@@ -2280,7 +2285,12 @@ cardForm.addEventListener('submit', async (ev) => {
   if (!title) return cName.focus();
   const { cwd, id } = openedCard;
   try {
-    const cards = await window.api.saveCard(cwd, id, { title, details: cDetails.value, recurrence: formRecurrence() });
+    const cards = await window.api.saveCard(cwd, id, {
+      title,
+      details: cDetails.value,
+      recurrence: formRecurrence(),
+      trigger: cTrigger.value ? { type: cTrigger.value } : null,
+    });
     if (boardCwd === cwd) {
       boardCards = cards;
       renderBoard();
@@ -2355,8 +2365,30 @@ function renderCardRun(card) {
   return pill;
 }
 
+// Gatilho do GitHub: o tipo e como está (esperando evento, eventos na fila, erro).
+function renderCardTrigger(card, agent) {
+  const tr = card.trigger;
+  const box = document.createElement('div');
+  box.className = 'card-repeat';
+  const what = document.createElement('span');
+  what.className = 'card-repeat-every';
+  what.textContent = `⚡ ${t(`board.trigger.${tr.type}`)}`;
+  const status = document.createElement('span');
+  status.className = 'card-repeat-status';
+  if (!agent) status.textContent = t('board.repeatPaused');
+  else if (tr.lastError) {
+    status.classList.add('failed');
+    status.textContent = t(`board.triggerError.${tr.lastError}`, { name: agent.def.name });
+  } else if (tr.pending?.length) status.textContent = t('board.triggerPending', { count: tr.pending.length });
+  else if (!tr.seen) status.textContent = t('board.triggerFirst');
+  else status.textContent = t('board.triggerWatching');
+  box.title = tr.checkedAt ? t('board.triggerChecked', { when: whenLabel(tr.checkedAt) }) : '';
+  box.append(what, status);
+  return box;
+}
+
 function renderCardStart(card, agent) {
-  if (card.run && !card.recurrence) return renderCardRun(card);
+  if (card.run && !card.recurrence && !card.trigger) return renderCardRun(card);
   if (card.startedAt && !card.recurrence) {
     const done = document.createElement('span');
     done.className = 'card-started';
@@ -2409,9 +2441,10 @@ function renderCard(card, agent) {
     el.appendChild(from);
   }
   if (card.recurrence) el.appendChild(renderCardRepeat(card, agent));
+  if (card.trigger) el.appendChild(renderCardTrigger(card, agent));
   if (agent) el.appendChild(renderCardStart(card, agent));
   else if (card.run) el.appendChild(renderCardRun(card));
-  if (card.recurrence && card.run && agent) el.appendChild(renderCardRun(card));
+  if ((card.recurrence || card.trigger) && card.run && agent) el.appendChild(renderCardRun(card));
   const ignoresClick = (ev) => starting || ev.target.closest('button, .card-edit');
   el.addEventListener('click', (ev) => {
     if (ignoresClick(ev) || ev.detail !== 1) return;
