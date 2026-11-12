@@ -1,0 +1,114 @@
+// Gera o Mini Office.app em dist/ com o código protegido:
+// - processo principal (src/*.js) compilado em bytecode V8, sem o código-fonte;
+// - renderer, preloads e a janela do celular ofuscados;
+// - Electron Fuses: sem rodar como Node, sem NODE_OPTIONS nem --inspect, e o app só abre
+//   se o app.asar estiver intacto (o digest dele vai no binário);
+// - assinatura ad-hoc no fim (sem Developer ID por enquanto).
+// Depois confere o app abrindo ele num perfil temporário (MINI_OFFICE_SMOKE).
+// Uso: npm run package
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const JavaScriptObfuscator = require('javascript-obfuscator');
+const { flipFuses, FuseVersion, FuseV1Options } = require('@electron/fuses');
+
+const root = path.join(__dirname, '..');
+const electronBin = require('electron'); // caminho do Electron de desenvolvimento (mesma versão do app)
+const electronVersion = require('electron/package.json').version;
+
+// Arquivos que rodam no navegador (renderer, preloads, janela invisível do celular).
+const OBFUSCATE = ['src/preload.js', 'src/renderer/renderer.js', 'src/remote-host/host.js', 'src/remote-host/preload.js', 'src/remote/rtc.js'];
+// Da página do celular, o app só usa o rtc.js (a página fica no GitHub Pages).
+const DROP = ['src/remote/app.js', 'src/remote/index.html', 'src/remote/styles.css', 'src/remote/manifest.webmanifest'];
+
+const OBFUSCATOR_OPTIONS = {
+  compact: true,
+  target: 'browser',
+  identifierNamesGenerator: 'hexadecimal',
+  renameGlobals: false, // as funções globais do renderer continuam com o mesmo nome
+  stringArray: true,
+  stringArrayEncoding: ['base64'],
+  stringArrayThreshold: 0.75,
+  splitStrings: false,
+  controlFlowFlattening: false, // deixaria o terminal e as listas lentos
+  deadCodeInjection: false,
+  selfDefending: false,
+  sourceMap: false,
+};
+
+function obfuscate(file) {
+  const code = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, JavaScriptObfuscator.obfuscate(code, OBFUSCATOR_OPTIONS).getObfuscatedCode());
+}
+
+async function protect({ buildPath }) {
+  const at = (p) => path.join(buildPath, p);
+  for (const f of DROP) fs.rmSync(at(f), { force: true });
+  for (const f of OBFUSCATE) obfuscate(at(f));
+  const mainFiles = fs
+    .readdirSync(at('src'))
+    .filter((f) => f.endsWith('.js') && f !== 'preload.js')
+    .map((f) => at(path.join('src', f)));
+  execFileSync(electronBin, [path.join(__dirname, 'compile-bytecode.js'), ...mainFiles], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    stdio: 'inherit',
+  });
+}
+
+function smokeTest(appPath) {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'mini-office-smoke-'));
+  const bin = path.join(appPath, 'Contents', 'MacOS', 'Mini Office');
+  try {
+    const out = execFileSync(bin, [], {
+      env: { ...process.env, MINI_OFFICE_SMOKE: profile },
+      encoding: 'utf8',
+      timeout: 60000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const line = out.split('\n').find((l) => l.startsWith('SMOKE '));
+    if (line !== 'SMOKE OK') throw new Error(line || `sem resposta do app:\n${out}`);
+  } finally {
+    fs.rmSync(profile, { recursive: true, force: true });
+  }
+}
+
+(async () => {
+  const { packager } = await import('@electron/packager');
+  const [appDir] = await packager({
+    dir: root,
+    name: 'Mini Office',
+    platform: 'darwin',
+    arch: 'arm64',
+    out: path.join(root, 'dist'),
+    overwrite: true,
+    icon: path.join(root, 'build', 'icon.icns'),
+    appBundleId: 'com.leandro.mini-office',
+    electronVersion,
+    asar: { unpackDir: 'node_modules/node-pty' },
+    ignore: [/^\/dist/, /^\/docs/, /^\/vendor/, /^\/scripts/, /^\/test/, /^\/site/, /^\/\.github/, /^\/README\.md$/],
+    afterCopy: [protect],
+  });
+  const appPath = path.join(appDir, 'Mini Office.app');
+
+  await flipFuses(appPath, {
+    version: FuseVersion.V1,
+    resetAdHocDarwinSignature: true,
+    [FuseV1Options.RunAsNode]: false,
+    [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
+    [FuseV1Options.EnableNodeCliInspectArguments]: false,
+    [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
+    [FuseV1Options.OnlyLoadAppFromAsar]: true,
+    [FuseV1Options.EnableCookieEncryption]: true,
+  });
+
+  // Assinatura ad-hoc do pacote inteiro: o Apple Silicon não abre binário sem assinatura válida.
+  execFileSync('codesign', ['--force', '--deep', '--sign', '-', appPath], { stdio: 'inherit' });
+  execFileSync('codesign', ['--verify', '--deep', '--strict', appPath], { stdio: 'inherit' });
+
+  smokeTest(appPath);
+  console.log(`OK: ${path.relative(root, appPath)} (protegido, Fuses ligados, teste de abertura passou)`);
+})().catch((err) => {
+  console.error(err.message || err);
+  process.exit(1);
+});

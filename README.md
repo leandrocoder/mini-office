@@ -507,7 +507,26 @@ Para gerar o `.app` e instalar em `/Applications` (fecha o app aberto e troca pe
 npm run install:app
 ```
 
-O `npm run package` só gera o app em `dist/`. O `node-pty` fica fora do `app.asar` porque o `spawn-helper` precisa ser um arquivo de verdade.
+O `npm run package` só gera o app em `dist/` (`scripts/package.js`). O `node-pty` fica fora do `app.asar` porque o `spawn-helper` precisa ser um arquivo de verdade.
+
+### Proteção do build
+
+O código é proprietário (ver `LICENSE`). O `npm run package` protege o app:
+
+- **Bytecode**: os arquivos do processo principal (`src/*.js`) viram bytecode V8 (`.jsc`, com o
+  `bytenode`), compilado pelo próprio Electron. No app só ficam os `.jsc` e um stub que carrega cada um.
+- **Ofuscação**: renderer, preloads e a janela do celular vão ofuscados (`javascript-obfuscator`).
+  A página do celular no GitHub Pages também (`npm run build:site`).
+- **Electron Fuses**: não roda como Node (`ELECTRON_RUN_AS_NODE`), ignora `NODE_OPTIONS` e
+  `--inspect`, só carrega o app do `app.asar` e confere o digest dele ao abrir. Se alguém mudar
+  um byte do `app.asar`, o app não abre (`ASAR Integrity Violation`), mesmo reassinando.
+- **Assinatura ad-hoc** (sem Developer ID por enquanto). Quem baixar pelo navegador precisa liberar
+  em Ajustes do Sistema → Privacidade e Segurança → **Abrir mesmo assim** na primeira vez.
+
+No fim, o script abre o app empacotado num perfil temporário (`MINI_OFFICE_SMOKE=<pasta>`), confere
+se a janela e a janela invisível do celular carregaram sem erro e falha o build se não.
+
+Nada disso deixa o código impossível de ler, só caro. A proteção de verdade é a licença.
 
 ## Uso
 
