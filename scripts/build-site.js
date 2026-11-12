@@ -1,0 +1,31 @@
+// Monta o site do GitHub Pages em site/: a página de apresentação (docs/) na raiz e a
+// página do celular em app/. Uso: npm run build:site (o workflow do Pages roda o mesmo).
+const fs = require('fs');
+const path = require('path');
+
+const root = path.join(__dirname, '..');
+const out = path.join(root, 'site');
+const app = path.join(out, 'app');
+
+fs.rmSync(out, { recursive: true, force: true });
+fs.cpSync(path.join(root, 'docs'), out, { recursive: true });
+fs.mkdirSync(app, { recursive: true });
+
+const files = {
+  'index.html': 'src/remote/index.html',
+  'app.js': 'src/remote/app.js',
+  'rtc.js': 'src/remote/rtc.js',
+  'styles.css': 'src/remote/styles.css',
+  'manifest.webmanifest': 'src/remote/manifest.webmanifest',
+  'avatar.js': 'src/renderer/vendor/habblaud-avatar.js',
+  'icon.png': 'build/icon.png',
+};
+for (const [name, from] of Object.entries(files)) {
+  const src = path.join(root, from);
+  if (!fs.existsSync(src)) {
+    console.error(`falta ${from}${name === 'avatar.js' ? ' (rode npm run build:avatar)' : ''}`);
+    process.exit(1);
+  }
+  fs.copyFileSync(src, path.join(app, name));
+}
+console.log(`site montado em ${path.relative(root, out)}/`);

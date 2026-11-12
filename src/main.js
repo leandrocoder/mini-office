@@ -82,8 +82,6 @@ const SETTINGS_DEFAULTS = {
   dockBadge: true,
   keepAwake: false, // não deixa o Mac dormir com tarefa recorrente ou gatilho ativo
   remoteEnabled: false, // acesso pelo celular
-  remotePort: 4517,
-  remoteNetworks: 'all', // 'all' = Wi-Fi e Tailscale; 'tailscale' = só Tailscale
   checkpoints: true, // foto da pasta de trabalho a cada pedido
   checkpointsKeep: 40,
   worktreeDefault: false, // agentes novos já em branch separado
@@ -130,13 +128,11 @@ function cleanSettings(raw, base) {
   num('checkpointsKeep', 5, 200);
   bool('worktreeDefault');
   bool('prDraft');
-  if (raw.remoteNetworks === 'all' || raw.remoteNetworks === 'tailscale') out.remoteNetworks = raw.remoteNetworks;
   if (typeof raw.worktreeDir === 'string') {
     const dir = raw.worktreeDir.trim();
     if (!dir || path.isAbsolute(expandHome(dir))) out.worktreeDir = dir;
   }
   if (raw.branchPrefix !== undefined && worktrees.cleanPrefix(raw.branchPrefix) !== null) out.branchPrefix = worktrees.cleanPrefix(raw.branchPrefix);
-  num('remotePort', 1024, 65535);
   return out;
 }
 
@@ -1657,6 +1653,7 @@ function createWindow() {
 
   win.on('closed', () => {
     win = null;
+    closeRemoteWindow(); // senão a janela invisível segura o app aberto
   });
 }
 
@@ -2595,26 +2592,28 @@ ipcMain.on('open:external', (_e, url) => {
 });
 
 // ---------- Acesso pelo celular ----------
-// Página servida na rede (Wi-Fi ou Tailscale), pareada por QR code com um token. Ela lê
-// os agentes e a tela do terminal de cada um e responde menus de aprovação e perguntas
-// andando com as setas até a opção escolhida: o Enter puro escolheria a opção marcada,
-// que nem sempre é "Yes" (no "confiar nesta pasta?" é "No, exit").
+// A página do celular fica no GitHub Pages e conversa com o Mac por WebRTC, pareada por QR
+// code (id do Mac no signaling + token). Uma janela invisível (src/remote-host) cuida do
+// WebRTC; a autenticação e a API ficam em src/remote.js. A página lê os agentes e a tela do
+// terminal de cada um e responde menus de aprovação e perguntas andando com as setas até a
+// opção escolhida: o Enter puro escolheria a opção marcada, que nem sempre é "Yes" (no
+// "confiar nesta pasta?" é "No, exit").
 
-const REMOTE_DIR = path.join(__dirname, 'remote');
-const remoteServer = remote.createRemote({
-  files: {
-    '/index.html': path.join(REMOTE_DIR, 'index.html'),
-    '/app.js': path.join(REMOTE_DIR, 'app.js'),
-    '/styles.css': path.join(REMOTE_DIR, 'styles.css'),
-    '/manifest.webmanifest': path.join(REMOTE_DIR, 'manifest.webmanifest'),
-    '/icon.png': path.join(__dirname, '..', 'build', 'icon.png'),
-    '/avatar.js': path.join(__dirname, 'renderer', 'vendor', 'habblaud-avatar.js'),
-  },
-  api: remoteApi(),
-});
-let remoteToken = null;
-let remoteError = null; // 'portInUse' | 'failed' quando o servidor não subiu
+const REMOTE_PAGE_URL = process.env.MINI_OFFICE_REMOTE_URL || 'https://leandrocoder.github.io/mini-office/app/';
+
+let remoteWin = null; // janela invisível do WebRTC
+let remoteSignal = 'off'; // 'off' | 'connecting' | 'online' | 'offline' | 'idTaken'
+let remoteCreds = null; // { token, hostId, signalToken }
 let remoteFile = null;
+
+const hostSend = (channel, ...args) => {
+  if (remoteWin && !remoteWin.isDestroyed()) remoteWin.webContents.send(channel, ...args);
+};
+const remoteHub = remote.createRemote({
+  api: remoteApi(),
+  send: (key, text) => hostSend('rh:send', key, text),
+  drop: (key) => hostSend('rh:drop', key),
+});
 
 const KEYS = {
   enter: '\r',
@@ -2630,65 +2629,111 @@ const KEYS = {
 };
 const MENU_STEP_MS = 120; // tempo para a tela mostrar o cursor na opção nova
 
+function saveRemoteCreds() {
+  fs.mkdirSync(path.dirname(remoteFile), { recursive: true });
+  fs.writeFileSync(remoteFile, JSON.stringify(remoteCreds, null, 2), { mode: 0o600 });
+}
+
 function loadRemoteToken() {
   remoteFile = path.join(app.getPath('userData'), 'remote.json');
+  let saved = {};
   try {
-    remoteToken = JSON.parse(fs.readFileSync(remoteFile, 'utf8')).token || null;
+    saved = JSON.parse(fs.readFileSync(remoteFile, 'utf8')) || {};
   } catch {}
-  if (!remoteToken) rotateRemoteToken();
+  remoteCreds = {
+    token: saved.token || remote.newToken(),
+    hostId: /^[a-z0-9]{16,64}$/.test(saved.hostId || '') ? saved.hostId : `mo${remote.newId()}`,
+    signalToken: saved.signalToken || remote.newId(16),
+  };
+  if (JSON.stringify(saved) !== JSON.stringify(remoteCreds)) saveRemoteCreds();
+  remoteHub.setToken(remoteCreds.token);
 }
 
 function rotateRemoteToken() {
-  remoteToken = remote.newToken();
-  fs.mkdirSync(path.dirname(remoteFile), { recursive: true });
-  fs.writeFileSync(remoteFile, JSON.stringify({ token: remoteToken }, null, 2), { mode: 0o600 });
-  remoteServer.setToken(remoteToken);
+  remoteCreds.token = remote.newToken();
+  saveRemoteCreds();
+  remoteHub.setToken(remoteCreds.token);
 }
 
-// Endereço em que o servidor escuta: todas as redes, ou só o IP do Tailscale.
-function remoteHost() {
-  if (settings.remoteNetworks !== 'tailscale') return '0.0.0.0';
-  return remote.addresses().find((a) => a.kind === 'tailscale')?.address || null;
+function remoteConfig() {
+  return { hostId: remoteCreds.hostId, signalToken: remoteCreds.signalToken };
 }
 
-let remoteHostNow = null;
+function openRemoteWindow() {
+  remoteSignal = 'connecting';
+  remoteWin = new BrowserWindow({
+    show: false,
+    width: 320,
+    height: 240,
+    webPreferences: {
+      preload: path.join(__dirname, 'remote-host', 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+  const w = remoteWin;
+  w.loadFile(path.join(__dirname, 'remote-host', 'index.html'));
+  // Se a janela cair, abre de novo (o celular reconecta sozinho).
+  w.webContents.on('render-process-gone', () => {
+    if (remoteWin === w) closeRemoteWindow();
+    setTimeout(applyRemote, 2000);
+  });
+  w.on('closed', () => {
+    if (remoteWin === w) {
+      remoteWin = null;
+      remoteHub.disconnectAll();
+    }
+  });
+}
+
+function closeRemoteWindow() {
+  const w = remoteWin;
+  remoteWin = null;
+  remoteHub.disconnectAll();
+  remoteSignal = 'off';
+  if (w && !w.isDestroyed()) w.destroy();
+}
+
+const fromRemoteWin = (e) => remoteWin && !remoteWin.isDestroyed() && e.sender === remoteWin.webContents;
+ipcMain.on('rh:ready', (e) => fromRemoteWin(e) && hostSend('rh:config', remoteConfig()));
+ipcMain.on('rh:status', async (e, status) => {
+  if (!fromRemoteWin(e)) return;
+  remoteSignal = String(status);
+  send('remote:status', await remoteStatus());
+});
+ipcMain.on('rh:open', (e, key, fps) => fromRemoteWin(e) && remoteHub.connect(String(key), fps || {}));
+ipcMain.on('rh:message', async (e, key, text) => {
+  if (!fromRemoteWin(e)) return;
+  const had = remoteHub.clients();
+  remoteHub.message(String(key), text);
+  if (remoteHub.clients() !== had) send('remote:status', await remoteStatus()); // um celular entrou
+});
+ipcMain.on('rh:close', async (e, key) => {
+  if (!fromRemoteWin(e)) return;
+  const had = remoteHub.clients();
+  remoteHub.disconnect(String(key));
+  if (remoteHub.clients() !== had) send('remote:status', await remoteStatus());
+});
+
 async function applyRemote() {
-  const want = settings.remoteEnabled;
-  const host = want ? remoteHost() : null;
-  if (!want) {
-    remoteServer.stop();
-    remoteError = null;
-    remoteHostNow = null;
-  } else if (!host) {
-    remoteServer.stop();
-    remoteError = 'noTailscale';
-    remoteHostNow = null;
-  } else if (!remoteServer.running() || remoteServer.port() !== settings.remotePort || remoteHostNow !== host) {
-    const result = await remoteServer.start({ port: settings.remotePort, token: remoteToken, host });
-    remoteError = result.error || null;
-    remoteHostNow = result.error ? null : host;
-  }
+  if (settings.remoteEnabled && !remoteWin && win) openRemoteWindow();
+  else if (!settings.remoteEnabled && remoteWin) closeRemoteWindow();
   send('remote:status', await remoteStatus());
 }
 
+const remoteUrl = () => `${REMOTE_PAGE_URL}#h=${remoteCreds.hostId}&k=${remoteCreds.token}`;
+
 async function remoteStatus() {
-  const port = remoteServer.port();
-  const links = port
-    ? await Promise.all(
-        remote.addresses().filter((a) => remoteHostNow === '0.0.0.0' || a.address === remoteHostNow).map(async ({ address, kind, iface }) => {
-          const url = `http://${address}:${port}/#k=${remoteToken}`;
-          return { kind, iface, address, url, qr: await QRCode.toDataURL(url, { margin: 1, width: 240 }) };
-        }),
-      )
-    : [];
+  const on = !!(settings.remoteEnabled && remoteWin);
+  const url = on ? remoteUrl() : null;
   return {
     enabled: settings.remoteEnabled,
-    running: remoteServer.running(),
-    port: settings.remotePort,
-    networks: settings.remoteNetworks,
-    error: remoteError,
-    clients: remoteServer.clients(),
-    links,
+    signal: on ? remoteSignal : 'off',
+    clients: remoteHub.clients(),
+    page: REMOTE_PAGE_URL,
+    qr: url ? await QRCode.toDataURL(url, { margin: 1, width: 240 }) : null,
   };
 }
 
@@ -2699,7 +2744,7 @@ function remoteAgentsChanged() {
   if (remoteAgentsTimer) return;
   remoteAgentsTimer = setTimeout(() => {
     remoteAgentsTimer = null;
-    remoteServer.broadcast('agents');
+    remoteHub.broadcast('agents');
   }, 150);
 }
 
@@ -2710,13 +2755,13 @@ function remoteScreenChanged(id) {
     id,
     setTimeout(() => {
       screenTimers.delete(id);
-      remoteServer.broadcast('screen', { id });
+      remoteHub.broadcast('screen', { id });
     }, 250),
   );
 }
 
 function remoteNotify(channel, args) {
-  if (!remoteServer.clients()) return;
+  if (!remoteHub.clients()) return;
   switch (channel) {
     case 'pty:data':
       return remoteScreenChanged(args[0]);
@@ -2728,7 +2773,7 @@ function remoteNotify(channel, args) {
       return remoteAgentsChanged();
     case 'boards:updated':
     case 'boards:pending':
-      return remoteServer.broadcast('boards');
+      return remoteHub.broadcast('boards');
   }
 }
 
@@ -2887,11 +2932,6 @@ function remoteApi() {
   };
 }
 
-// O Tailscale pode subir (ou trocar de IP) depois do app: confere de tempos em tempos.
-setInterval(() => {
-  if (settings?.remoteEnabled && remoteHost() !== remoteHostNow) applyRemote();
-}, 30000).unref?.();
-
 ipcMain.handle('remote:status', () => remoteStatus());
 ipcMain.handle('remote:rotate', async () => {
   rotateRemoteToken();
@@ -2935,5 +2975,5 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   killAll();
-  remoteServer.stop();
+  closeRemoteWindow();
 });

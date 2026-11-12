@@ -11,6 +11,11 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="icon.png" />
     <link rel="icon" href="icon.png" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src wss://0.peerjs.com; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
     <link rel="stylesheet" href="styles.css" />
     <title>Mini Office</title>
   </head>
@@ -31,6 +36,7 @@
     <div id="toast" class="toast hidden" role="status"></div>
 
     <script src="avatar.js"></script>
+    <script src="rtc.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

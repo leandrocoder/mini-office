@@ -408,6 +408,26 @@ main {
   margin-top: 8px;
 }
 
+/* Microfone: à esquerda, longe do Enviar. Vermelho pulsando enquanto escuta. */
+.composer-actions .mic {
+  margin-right: auto;
+  min-width: 48px;
+  font-size: 18px;
+}
+
+.composer-actions .mic.on {
+  color: #fff;
+  background: var(--danger);
+  border-color: var(--danger);
+  animation: listening 1.2s ease-in-out infinite;
+}
+
+@keyframes listening {
+  50% {
+    opacity: 0.6;
+  }
+}
+
 .stop {
   margin-top: 18px;
 }
@@ -484,4 +504,12 @@ main {
 
 .card-meta .run.review {
   color: var(--ok);
+}
+
+.pairing .learn {
+  display: inline-block;
+  margin-top: 18px;
+  font-size: 15px;
+  color: var(--accent);
+  text-decoration: none;
 }

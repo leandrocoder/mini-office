@@ -260,10 +260,21 @@ Clicar num resultado abre o agente ou o quadro.
 
 ## Celular
 
-Em **Ajustes → Celular** você liga o acesso pelo celular. O app passa a servir uma página na
-sua rede (porta 4517 por padrão) e mostra um QR code para cada endereço do Mac: um do Wi-Fi e,
-se o Tailscale estiver ligado, um do Tailscale. Leia o QR code com a câmera e a página abre já
-pareada. No iPhone, **Compartilhar → Adicionar à Tela de Início** abre ela como um app.
+Em **Ajustes → Celular** você liga o acesso pelo celular e aparece um QR code. Leia com a câmera
+e a página abre já pareada, no Wi-Fi ou no 4G, sem instalar nada no Mac nem no celular. No iPhone,
+**Compartilhar → Adicionar à Tela de Início** abre ela como um app.
+
+Como conecta: a página fica no GitHub Pages (`https://leandrocoder.github.io/mini-office/app/`,
+publicada pelo workflow `.github/workflows/pages.yml` a partir de `src/remote`). O QR code leva o
+id do Mac no servidor de signaling e o token de acesso no `#` do link, que não sai do celular. O
+Mac (uma janela invisível, `src/remote-host`) e o celular se encontram no servidor público do PeerJS
+(`0.peerjs.com`) e abrem um data channel WebRTC direto, cifrado com DTLS. Quando a rede não deixa a
+conexão direta, os dados passam cifrados pelo relay TURN do PeerJS. A API (`src/remote.js`) é a
+mesma de antes, só que pelo data channel.
+
+Para testar a página sem publicar: `npm run build:site`, sirva a pasta `site/` em `http://localhost`
+(o microfone e o WebCrypto pedem HTTPS ou localhost) e abra o app com
+`MINI_OFFICE_REMOTE_URL=http://localhost:<porta>/app/ npm start`.
 
 Na página:
 
@@ -273,8 +284,10 @@ Na página:
 - **Um agente**: a ferramenta que ele quer usar (o comando, o arquivo), as opções do menu aberto
   como botões, a tela do terminal, teclas (`↑` `↓` `⏎` `Esc` `Tab` `⇧Tab` `^C`) e um campo de texto.
   **Enviar** manda o texto como um pedido seu (cola e aperta Enter, como uma tarefa do quadro);
-  **Só digitar** escreve no terminal sem Enter, para responder um "Other" de uma pergunta. Fora do
-  escritório, dá para iniciar o trabalho ou continuar a última sessão.
+  **Só digitar** escreve no terminal sem Enter, para responder um "Other" de uma pergunta. O 🎤
+  ao lado transforma a fala em texto no campo, ao vivo (reconhecimento de fala do navegador); você
+  confere e toca em **Enviar**. Fora do escritório, dá para iniciar o trabalho ou continuar a
+  última sessão.
 - **Quadro**: os cards pendentes de cada escritório, com **Iniciar tarefa** nos que estão na coluna
   de um agente.
 
@@ -287,14 +300,15 @@ página avisa. Funciona com os menus do Claude Code (aprovação, perguntas, men
 
 Segurança:
 
-- Toda chamada da página leva o token do QR code. Sem ele o servidor responde 401, e depois de 20
-  tentativas erradas em 10 minutos o endereço fica bloqueado. O token fica em
-  `~/Library/Application Support/mini-office/remote.json`, e **Gerar código novo** troca o token e
-  derruba na hora quem estava conectado.
-- A página fala só com o Mac, por HTTP na rede local. Nada passa por servidor de terceiros. Fora de
-  casa, use o Tailscale (ele cifra a conexão entre os aparelhos). Não abra a porta no roteador.
-- Na primeira vez o macOS pode perguntar se o Mini Office aceita conexões de entrada. Sem permitir,
-  o celular não conecta.
+- O token nunca passa pela rede. Quando o canal abre, o Mac manda um nonce, o celular responde com
+  um HMAC do token sobre os nonces e os fingerprints DTLS das duas pontas, e o Mac responde com o
+  HMAC dele. Sem o token não entra, e o celular só manda pedidos depois de conferir a prova do Mac.
+  Se o signaling trocasse os SDPs para ficar no meio, os fingerprints vistos de cada lado seriam
+  outros e as provas não bateriam.
+- O token e o id do Mac ficam em `~/Library/Application Support/mini-office/remote.json`.
+  **Gerar código novo** troca o token e derruba na hora quem estava conectado.
+- Depende dos servidores gratuitos do PeerJS para os dois se encontrarem (e do relay quando a rede
+  bloqueia a conexão direta). Se eles caírem, o celular não conecta até voltarem.
 
 Limites: a página só recebe avisos enquanto está aberta (sem notificação push com o celular
 bloqueado) e precisa da janela do Mini Office aberta no Mac para iniciar um agente que está fora.
@@ -547,8 +561,7 @@ O ⚙︎ no topo da lista (ou `⌘,`) abre os ajustes do app:
 - **Git**: se agentes novos já começam num branch separado, a pasta dos worktrees (vale para
   cópias novas), o prefixo do branch (`mini-office/` por padrão; vale para branches novos), abrir
   PRs como rascunho, e se o app tira um checkpoint a cada pedido e quantos guarda por agente.
-- **Celular**: liga o acesso, de onde aceitar conexões (Wi-Fi e Tailscale, ou só Tailscale: aí o
-  servidor escuta só no IP do Tailscale e volta sozinho quando ele conecta) e a porta.
+- **Celular**: liga o acesso pelo celular e mostra o QR code.
 - **Avisos**: liga ou desliga o número no Dock, o ícone pulando e a notificação
   do sistema. O balão 💬 no avatar e o ícone no card aparecem sempre.
 

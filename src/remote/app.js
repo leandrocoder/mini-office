@@ -1,9 +1,11 @@
-/* global HabblaudAvatar */
-// Página do celular. Fala só com o Mini Office (mesma origem), com o token de
-// pareamento que veio no QR code (#k=...). Sem token, mostra como parear.
+/* global HabblaudAvatar, MoRtc */
+// Página do celular, publicada no GitHub Pages. Conversa com o Mini Office do Mac por
+// WebRTC (src/remote/rtc.js), com o id do Mac e o token que vieram no QR code
+// (#h=...&k=...). O token nunca sai do celular: a autenticação é um HMAC sobre os nonces
+// e os fingerprints DTLS (ver src/remote.js). Sem pareamento, mostra como parear.
 'use strict';
 
-const TOKEN_KEY = 'mini-office-token';
+const PAIR_KEY = 'mini-office-pair';
 const view = document.getElementById('view');
 const titleEl = document.getElementById('title');
 const backBtn = document.getElementById('back');
@@ -11,7 +13,7 @@ const connEl = document.getElementById('conn');
 const tabsEl = document.getElementById('tabs');
 const toastEl = document.getElementById('toast');
 
-let token = null;
+let pair = null; // { h: id do Mac no signaling, k: token }
 let strings = {};
 let state = null; // { me, agents, offices, officeNames }
 let route = { name: 'agents' }; // agents | agent (id) | board
@@ -19,8 +21,9 @@ let detail = null; // dados do agente aberto
 let boards = null;
 let wrapLines = true;
 let draft = '';
+let started = false; // já recebeu o hello e montou a tela
 
-// ---------- Token ----------
+// ---------- Pareamento guardado ----------
 
 function storage(fn) {
   try {
@@ -30,14 +33,21 @@ function storage(fn) {
   }
 }
 
-function readToken() {
-  const m = location.hash.match(/[#&]k=([\w-]+)/);
-  if (m) {
-    storage((s) => s.setItem(TOKEN_KEY, m[1]));
+function readPair() {
+  const h = location.hash.match(/[#&]h=([a-z0-9]+)/);
+  const k = location.hash.match(/[#&]k=([\w-]+)/);
+  if (h && k) {
+    const next = { h: h[1], k: k[1] };
+    storage((s) => s.setItem(PAIR_KEY, JSON.stringify(next)));
     history.replaceState(null, '', location.pathname);
-    return m[1];
+    return next;
   }
-  return storage((s) => s.getItem(TOKEN_KEY));
+  try {
+    const saved = JSON.parse(storage((s) => s.getItem(PAIR_KEY)) || 'null');
+    return saved?.h && saved?.k ? saved : null;
+  } catch {
+    return null;
+  }
 }
 
 // ---------- Textos ----------
@@ -47,99 +57,242 @@ function t(key, vars) {
   return vars ? text.replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m)) : text;
 }
 
-// ---------- API ----------
+// ---------- Conexão com o Mac (WebRTC) ----------
 
-class Unauthorized extends Error {}
+const REQUEST_TIMEOUT_MS = 90000; // entregar uma mensagem pode esperar o agente ficar pronto
+const ATTEMPT_TIMEOUT_MS = 15000;
 
-async function api(path, body) {
-  const res = await fetch(path, {
-    method: body ? 'POST' : 'GET',
-    headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-    cache: 'no-store',
-  });
-  if (res.status === 401) throw new Unauthorized();
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok && !data.error) data.error = 'failed';
-  return data;
-}
-
-// Ação com aviso do resultado: erro conhecido vira uma frase.
-async function act(path, body, okText) {
-  try {
-    const result = await api(path, body);
-    if (result.error) toast(t(`remote.err.${result.error}`), true);
-    else if (okText) toast(okText);
-    return result;
-  } catch (err) {
-    if (err instanceof Unauthorized) return showPairing(true);
-    toast(t('remote.err.failed'), true);
-    return { error: 'failed' };
-  }
-}
-
-// ---------- Eventos ao vivo ----------
-// fetch com leitura em pedaços (o EventSource não manda o cabeçalho com o token).
-
-let streamCtl = null;
+let sig = null;
+let pc = null;
+let channel = null;
+let framer = null;
+let connectionId = '';
+let remoteSet = false;
+let pendingCandidates = [];
+let authed = false;
+let auth = null; // { macProof } esperado do Mac
+let attemptTimer = null;
 let retryTimer = null;
+let stopped = false;
+let reqSeq = 0;
+const requests = new Map(); // id -> { resolve, timer }
+let readyWaiters = [];
 
 function setConn(on) {
   connEl.className = `conn ${on ? 'on' : 'off'}`;
   connEl.title = on ? t('remote.connected') : t('remote.disconnected');
 }
 
-async function connect() {
-  streamCtl?.abort();
-  clearTimeout(retryTimer);
-  const ctl = new AbortController();
-  streamCtl = ctl;
-  try {
-    const res = await fetch('/api/events', { headers: { Authorization: `Bearer ${token}` }, signal: ctl.signal, cache: 'no-store' });
-    if (res.status === 401) return showPairing(true);
-    if (!res.ok || !res.body) throw new Error('stream');
-    setConn(true);
-    refreshAll();
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = '';
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      let cut;
-      while ((cut = buf.indexOf('\n\n')) >= 0) {
-        handleEvent(buf.slice(0, cut));
-        buf = buf.slice(cut + 2);
-      }
-    }
-    throw new Error('closed');
-  } catch (err) {
-    if (ctl.signal.aborted) return;
+const b64url = (buf) =>
+  btoa(String.fromCharCode(...new Uint8Array(buf)))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+
+async function hmac(key, parts) {
+  const enc = new TextEncoder();
+  const k = await crypto.subtle.importKey('raw', enc.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return b64url(await crypto.subtle.sign('HMAC', k, enc.encode(parts.join('|'))));
+}
+
+function startTransport() {
+  stopped = false;
+  if (sig) return sig.nudge();
+  sig = new MoRtc.SignalingClient(`mop${MoRtc.randomId(16)}`, MoRtc.randomId(16));
+  sig.onMessage = onSignal;
+  sig.onOpen = () => {
+    if (!channel) call();
+  };
+  sig.connect();
+}
+
+function teardown() {
+  clearTimeout(attemptTimer);
+  const c = channel;
+  const p = pc;
+  channel = null;
+  framer = null;
+  pc = null;
+  remoteSet = false;
+  pendingCandidates = [];
+  auth = null;
+  if (authed) {
+    authed = false;
     setConn(false);
-    retryTimer = setTimeout(connect, 3000);
+  }
+  for (const r of requests.values()) {
+    clearTimeout(r.timer);
+    r.resolve({ error: 'failed' });
+  }
+  requests.clear();
+  try {
+    c?.close();
+    p?.close();
+  } catch {}
+}
+
+function retry(delay) {
+  teardown();
+  clearTimeout(retryTimer);
+  if (stopped) return;
+  retryTimer = setTimeout(() => (sig?.connected ? call() : sig?.nudge()), delay);
+}
+
+async function call() {
+  const s = sig;
+  if (!s || !s.connected || stopped) return;
+  teardown();
+  connectionId = `dc_${MoRtc.randomId(10)}`;
+  const cid = connectionId;
+  const peer = new RTCPeerConnection({ iceServers: MoRtc.ICE_SERVERS });
+  pc = peer;
+  const ch = peer.createDataChannel(MoRtc.CHANNEL);
+  channel = ch;
+  framer = MoRtc.framer(ch, (text) => {
+    if (channel === ch) onText(text);
+  });
+  ch.onclose = () => {
+    if (channel === ch) retry(1000);
+  };
+  peer.onicecandidate = (e) => {
+    if (e.candidate && pc === peer) s.send('CANDIDATE', pair.h, MoRtc.candidatePayload(e.candidate, cid));
+  };
+  peer.onconnectionstatechange = () => {
+    if (pc === peer && peer.connectionState === 'failed') retry(1000);
+  };
+  // Sem resposta a tempo (o Mac está desligado, ou a rede bloqueia): de novo.
+  attemptTimer = setTimeout(() => {
+    if (pc === peer && !authed) {
+      if (!started) showUnreachable();
+      retry(2000);
+    }
+  }, ATTEMPT_TIMEOUT_MS);
+  try {
+    await peer.setLocalDescription(await peer.createOffer());
+    if (pc === peer && peer.localDescription) s.send('OFFER', pair.h, MoRtc.offerPayload(peer.localDescription.sdp, cid));
+  } catch {
+    retry(2000);
   }
 }
 
-function handleEvent(chunk) {
-  let event = 'message';
-  let data = '';
-  for (const line of chunk.split('\n')) {
-    if (line.startsWith('event: ')) event = line.slice(7);
-    else if (line.startsWith('data: ')) data += line.slice(6);
+async function onSignal(m) {
+  if (m.src !== pair?.h) return;
+  const p = pc;
+  if (!p) return;
+  if (m.type === 'ANSWER' && m.payload?.connectionId === connectionId && m.payload.sdp) {
+    try {
+      await p.setRemoteDescription(m.payload.sdp);
+      remoteSet = true;
+      for (const c of pendingCandidates.splice(0)) await p.addIceCandidate(c).catch(() => {});
+    } catch {
+      retry(2000);
+    }
+  } else if (m.type === 'CANDIDATE' && m.payload?.connectionId === connectionId && m.payload.candidate) {
+    if (remoteSet) await p.addIceCandidate(m.payload.candidate).catch(() => {});
+    else pendingCandidates.push(m.payload.candidate);
   }
-  let payload = null;
+}
+
+async function onText(text) {
+  let m;
   try {
-    payload = data ? JSON.parse(data) : null;
-  } catch {}
+    m = JSON.parse(text);
+  } catch {
+    return;
+  }
+  if (m.t === 'hi' && !authed && pc) {
+    const phoneFp = MoRtc.fingerprint(pc.localDescription?.sdp);
+    const macFp = MoRtc.fingerprint(pc.remoteDescription?.sdp);
+    const nonce = MoRtc.randomId(24);
+    const parts = [m.nonce, nonce, phoneFp, macFp];
+    const ch = channel;
+    const proof = await hmac(pair.k, ['phone', ...parts]);
+    const macProof = await hmac(pair.k, ['mac', ...parts]);
+    if (channel !== ch) return;
+    auth = { macProof };
+    framer.send(JSON.stringify({ t: 'auth', nonce, proof }));
+  } else if (m.t === 'ok' && auth && !authed) {
+    // Só o Mac de verdade sabe o token: sem a prova dele, não manda nada.
+    if (m.proof !== auth.macProof) return retry(5000);
+    authed = true;
+    clearTimeout(attemptTimer);
+    setConn(true);
+    for (const w of readyWaiters.splice(0)) w();
+    onReady();
+  } else if (m.t === 'denied') {
+    stopped = true;
+    teardown();
+    showPairing(true);
+  } else if (m.t === 'res' && authed) {
+    const r = requests.get(m.id);
+    if (!r) return;
+    requests.delete(m.id);
+    clearTimeout(r.timer);
+    const data = m.data && typeof m.data === 'object' ? m.data : {};
+    if (m.status >= 400 && !data.error) data.error = 'failed';
+    r.resolve(data);
+  } else if (m.t === 'event' && authed) {
+    handleEvent(m.event, m.data);
+  }
+}
+
+function whenReady() {
+  if (authed) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const done = (ok) => {
+      clearTimeout(timer);
+      readyWaiters = readyWaiters.filter((w) => w !== waiter);
+      resolve(ok);
+    };
+    const waiter = () => done(true);
+    const timer = setTimeout(() => done(false), ATTEMPT_TIMEOUT_MS);
+    readyWaiters.push(waiter);
+  });
+}
+
+// Pedido à API do Mac. Sempre devolve um objeto; falha vira { error }.
+async function api(path, body) {
+  if (!(await whenReady())) return { error: 'offline' };
+  const id = ++reqSeq;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      requests.delete(id);
+      resolve({ error: 'failed' });
+    }, REQUEST_TIMEOUT_MS);
+    requests.set(id, { resolve, timer });
+    const ok = framer?.send(JSON.stringify({ t: 'req', id, method: body ? 'POST' : 'GET', path, body: body || null }));
+    if (!ok) {
+      clearTimeout(timer);
+      requests.delete(id);
+      resolve({ error: 'offline' });
+    }
+  });
+}
+
+// Ação com aviso do resultado: erro conhecido vira uma frase.
+async function act(path, body, okText) {
+  const result = await api(path, body);
+  if (result.error) toast(t(`remote.err.${result.error}`), true);
+  else if (okText) toast(okText);
+  return result;
+}
+
+// ---------- Eventos ao vivo ----------
+
+function handleEvent(event, payload) {
   if (event === 'agents') loadState();
   else if (event === 'screen' && route.name === 'agent' && payload?.id === route.id) loadDetail();
   else if (event === 'screen') stateSoon(); // um menu pode ter aberto na tela de alguém
   else if (event === 'boards' && route.name === 'board') loadBoards();
 }
 
+// O iPhone derruba a conexão com a página no fundo: volta na hora ao abrir.
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && token) connect();
+  if (document.visibilityState !== 'visible' || !pair || stopped) return;
+  if (!authed) {
+    sig?.nudge();
+    if (sig?.connected) call();
+  }
 });
 
 // ---------- Dados ----------
@@ -150,12 +303,9 @@ let lastWaiting = new Set();
 let primed = false; // a primeira leitura só registra quem já estava esperando
 
 async function loadState() {
-  try {
-    state = await api('/api/state');
-  } catch (err) {
-    if (err instanceof Unauthorized) return showPairing(true);
-    return;
-  }
+  const next = await api('/api/state');
+  if (next.error) return;
+  state = next;
   // Alguém começou a esperar você: vibra e avisa (com a página aberta).
   const waiting = new Set(state.agents.filter(needsYou).map((a) => a.id));
   const fresh = [...waiting].filter((id) => !lastWaiting.has(id));
@@ -195,12 +345,11 @@ async function loadDetail() {
     const id = route.id;
     const data = await api(`/api/agents/${encodeURIComponent(id)}`);
     if (route.name === 'agent' && route.id === id) {
-      if (data.error) return go({ name: 'agents' });
+      if (data.error === 'notFound') return go({ name: 'agents' });
+      if (data.error) return;
       detail = data;
       renderAgent();
     }
-  } catch (err) {
-    if (err instanceof Unauthorized) showPairing(true);
   } finally {
     detailBusy = false;
     if (detailAgain) {
@@ -211,12 +360,10 @@ async function loadDetail() {
 }
 
 async function loadBoards() {
-  try {
-    boards = await api('/api/boards');
-    if (route.name === 'board') renderBoard();
-  } catch (err) {
-    if (err instanceof Unauthorized) showPairing(true);
-  }
+  const next = await api('/api/boards');
+  if (next.error) return;
+  boards = next;
+  if (route.name === 'board') renderBoard();
 }
 
 function refreshAll() {
@@ -227,6 +374,7 @@ function refreshAll() {
 // ---------- Navegação ----------
 
 function go(next, { push = true } = {}) {
+  stopVoice();
   detail = null;
   agentDom = null;
   route = next;
@@ -372,6 +520,7 @@ const shortenRules = (line) => line.replace(/[─╌━═]{8,}/g, (m) => m.slic
 let agentDom = null; // { id, running, head, prompt, screen, controls, composer }
 
 function buildAgentDom(a) {
+  stopVoice();
   const head = el('div', { class: 'agent-head' });
   const prompt = el('div', { class: 'prompt' });
   const screenWrap = el('div');
@@ -398,6 +547,7 @@ function buildAgentDom(a) {
         el(
           'div',
           { class: 'composer-actions' },
+          micButton(),
           el('button', { type: 'button', onclick: () => typeText(), text: t('remote.typeOnly') }),
           el('button', { type: 'button', class: 'primary', onclick: () => sendMessage(), text: t('remote.send') }),
         ),
@@ -513,6 +663,7 @@ async function sendKey(key) {
 
 // Escreve no campo do terminal sem apertar Enter (para responder um "Other" ou completar algo).
 async function typeText() {
+  stopVoice();
   if (!draft.trim()) return;
   const result = await act(`/api/agents/${route.id}/keys`, { text: draft });
   if (!result.error) clearComposer();
@@ -520,6 +671,7 @@ async function typeText() {
 }
 
 async function sendMessage() {
+  stopVoice();
   const text = draft.trim();
   if (!text) return;
   const result = await act(`/api/agents/${route.id}/message`, { text }, t('remote.sent'));
@@ -538,6 +690,85 @@ async function stopAgent() {
   if (!a || !confirm(t('remote.stopConfirm', { name: a.name }))) return;
   await act(`/api/agents/${route.id}/stop`, {});
   loadDetail();
+}
+
+// ---------- Mensagem por voz ----------
+// O reconhecimento de fala do próprio navegador transforma a fala em texto no campo, ao
+// vivo. Você confere e toca em Enviar (ou toca no microfone de novo para parar).
+
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+let speechLang = 'en';
+let voice = null; // { rec, base, button }
+
+function micButton() {
+  if (!Recognition) return null;
+  return el('button', {
+    type: 'button',
+    class: 'mic',
+    'aria-label': t('remote.voice'),
+    title: t('remote.voice'),
+    onclick: (ev) => (voice ? stopVoice() : startVoice(ev.currentTarget)),
+    text: '🎤',
+  });
+}
+
+function showDraft() {
+  if (agentDom?.composer) agentDom.composer.value = draft;
+}
+
+function startVoice(button) {
+  let rec;
+  try {
+    rec = new Recognition();
+  } catch {
+    return toast(t('remote.voiceFailed'), true);
+  }
+  rec.lang = speechLang;
+  rec.continuous = true;
+  rec.interimResults = true;
+  // O que você já tinha escrito fica; a fala entra depois.
+  const base = draft.trim() ? `${draft.trim()} ` : '';
+  const session = { rec, base, button };
+  voice = session;
+  button.classList.add('on');
+  button.setAttribute('aria-pressed', 'true');
+  rec.onresult = (ev) => {
+    if (voice !== session) return;
+    let said = '';
+    for (const r of ev.results) said += r[0].transcript;
+    draft = base + said.trim();
+    showDraft();
+  };
+  rec.onerror = (ev) => {
+    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') toast(t('remote.voiceDenied'), true);
+    else if (ev.error !== 'no-speech' && ev.error !== 'aborted') toast(t('remote.voiceFailed'), true);
+  };
+  rec.onend = () => {
+    if (voice === session) endVoice();
+  };
+  try {
+    rec.start();
+  } catch {
+    endVoice();
+    toast(t('remote.voiceFailed'), true);
+  }
+}
+
+function endVoice() {
+  const session = voice;
+  voice = null;
+  if (!session) return;
+  session.button.classList.remove('on');
+  session.button.removeAttribute('aria-pressed');
+}
+
+function stopVoice() {
+  const session = voice;
+  if (!session) return;
+  endVoice();
+  try {
+    session.rec.stop();
+  } catch {}
 }
 
 // ---------- Tela: quadro ----------
@@ -596,14 +827,13 @@ function renderBoard() {
 
 // ---------- Pareamento ----------
 
+// O código foi trocado no Mac. O pareamento guardado fica até ler um QR code novo: um
+// "denied" de quem não é o Mac não pode apagar o acesso de ninguém.
 function showPairing(expired = false) {
-  streamCtl?.abort();
-  clearTimeout(retryTimer);
-  if (expired) storage((s) => s.removeItem(TOKEN_KEY));
-  token = null;
   tabsEl.classList.add('hidden');
   backBtn.classList.add('hidden');
   setConn(false);
+  started = false;
   view.replaceChildren(
     el(
       'div',
@@ -612,31 +842,26 @@ function showPairing(expired = false) {
       el('h1', { text: 'Mini Office' }),
       expired ? el('p', { class: 'error', text: t('remote.pairExpired') }) : null,
       el('p', { text: t('remote.pairHow') }),
+      el('a', { href: '../', class: 'learn', text: 'What is Mini Office? →' }),
     ),
   );
 }
 
+function showUnreachable() {
+  view.replaceChildren(el('div', { class: 'empty', text: t('remote.unreachable') }));
+}
+
 // ---------- Início ----------
 
-async function boot() {
-  token = readToken();
-  // Sem token não há textos traduzidos ainda: a frase do pareamento fica em inglês.
-  strings = {
-    'remote.pairHow': 'Open Mini Office on your Mac, go to Settings > Mobile and scan the QR code.',
-    'remote.pairExpired': 'This access code is no longer valid. Scan the QR code again.',
-  };
-  if (!token) return showPairing();
-  let hello;
-  try {
-    hello = await api('/api/hello');
-  } catch (err) {
-    if (err instanceof Unauthorized) return showPairing(true);
-    view.replaceChildren(el('div', { class: 'empty', text: 'Mini Office is not reachable.' }));
-    setTimeout(boot, 4000);
-    return;
-  }
-  strings = hello.i18n.strings;
+// Conectou (ou reconectou) e o Mac provou que é ele.
+async function onReady() {
+  if (started) return refreshAll();
+  const hello = await api('/api/hello');
+  if (hello.error || started) return;
+  started = true;
+  strings = { ...strings, ...hello.i18n.strings };
   document.documentElement.lang = hello.i18n.lang;
+  speechLang = hello.i18n.lang;
   const [agentsTab, boardTab] = tabsEl.querySelectorAll('button');
   agentsTab.textContent = t('remote.agents');
   boardTab.textContent = t('remote.board');
@@ -644,7 +869,27 @@ async function boot() {
   tabsEl.classList.remove('hidden');
   history.replaceState(route, '');
   go(route, { push: false });
-  connect();
+  refreshAll();
+}
+
+function boot() {
+  // Antes do hello não há textos traduzidos: estas frases ficam em inglês.
+  strings = {
+    'remote.pairHow': 'Open Mini Office on your Mac, go to Settings > Mobile and scan the QR code.',
+    'remote.pairExpired': 'This access code is no longer valid. Scan the QR code again.',
+    'remote.connecting': 'Connecting to Mini Office…',
+    'remote.unreachable': 'Mini Office is not reachable. Check that it is open on your Mac with mobile access turned on. Trying again…',
+    'remote.connected': 'Connected',
+    'remote.disconnected': 'Disconnected, trying again',
+  };
+  pair = readPair();
+  if (!pair) return showPairing();
+  if (!window.RTCPeerConnection || !window.crypto?.subtle) {
+    return view.replaceChildren(el('div', { class: 'empty', text: 'This browser cannot connect to Mini Office.' }));
+  }
+  setConn(false);
+  view.replaceChildren(el('div', { class: 'empty', text: t('remote.connecting') }));
+  startTransport();
 }
 
 boot();

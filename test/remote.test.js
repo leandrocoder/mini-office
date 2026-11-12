@@ -1,14 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const { createRemote, newToken } = require('../src/remote');
+const { createRemote, newToken, newId, proof } = require('../src/remote');
+const rtc = require('../src/remote/rtc');
+
+const FPS = { phoneFp: 'sha-256 AA:BB', macFp: 'sha-256 CC:DD' };
 
 function setup() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mo-remote-'));
-  fs.writeFileSync(path.join(dir, 'index.html'), '<h1>hi</h1>');
   const calls = [];
+  const sent = []; // [key, mensagem]
+  const dropped = [];
   const api = {
     hello: () => ({ me: { name: 'Me' } }),
     state: () => ({ agents: [] }),
@@ -21,88 +21,115 @@ function setup() {
     boards: () => ({ offices: [] }),
     startCard: () => ({ ok: true }),
   };
+  const remote = createRemote({ api, send: (key, text) => sent.push([key, JSON.parse(text)]), drop: (key) => dropped.push(key) });
   const token = newToken();
-  const remote = createRemote({ files: { '/index.html': path.join(dir, 'index.html') }, api });
-  return { remote, token, calls };
-}
+  remote.setToken(token);
+  const last = (key) => sent.filter(([k]) => k === key).at(-1)?.[1];
 
-async function withServer(fn) {
-  const ctx = setup();
-  const { port } = await ctx.remote.start({ port: 0, token: ctx.token });
-  const base = `http://127.0.0.1:${port}`;
-  const call = (p, { auth = ctx.token, body } = {}) =>
-    fetch(base + p, {
-      method: body ? 'POST' : 'GET',
-      headers: { ...(auth ? { Authorization: `Bearer ${auth}` } : {}), 'Content-Type': 'application/json' },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-  try {
-    await fn({ ...ctx, base, call });
-  } finally {
-    ctx.remote.stop();
+  // Abre um canal e faz o aperto de mão com o token dado. Devolve o que o Mac respondeu.
+  function pairPhone(key, withToken = token, fps = FPS) {
+    remote.connect(key, FPS);
+    const hi = last(key);
+    const nonce = newId(20);
+    const parts = [hi.nonce, nonce, fps.phoneFp, fps.macFp];
+    remote.message(key, JSON.stringify({ t: 'auth', nonce, proof: proof(withToken, 'phone', ...parts) }));
+    return { reply: last(key), macProof: proof(withToken, 'mac', ...parts) };
   }
+
+  async function request(key, method, path, body) {
+    const id = Math.floor(Math.random() * 1e9);
+    remote.message(key, JSON.stringify({ t: 'req', id, method, path, body }));
+    await new Promise((r) => setImmediate(r));
+    return sent.find(([k, m]) => k === key && m.t === 'res' && m.id === id)?.[1];
+  }
+
+  return { remote, token, calls, sent, dropped, last, pairPhone, request };
 }
 
-test('a página é pública e a API pede o token', async () => {
-  await withServer(async ({ call }) => {
-    const page = await call('/', { auth: null });
-    assert.equal(page.status, 200);
-    assert.match(page.headers.get('content-security-policy'), /default-src 'self'/);
-    assert.equal((await call('/../../etc/passwd', { auth: null })).status, 404);
-    assert.equal((await call('/api/state', { auth: null })).status, 401);
-    assert.equal((await call('/api/state', { auth: 'wrong' })).status, 401);
-    const ok = await call('/api/state');
-    assert.equal(ok.status, 200);
-    assert.deepEqual(await ok.json(), { agents: [] });
-  });
+test('o celular com o token entra e o Mac prova que também sabe o token', () => {
+  const { pairPhone, remote } = setup();
+  const { reply, macProof } = pairPhone('p1');
+  assert.equal(reply.t, 'ok');
+  assert.equal(reply.proof, macProof);
+  assert.equal(remote.clients(), 1);
+});
+
+test('token errado não entra', async () => {
+  const { pairPhone, remote, dropped, request } = setup();
+  const { reply } = pairPhone('p1', newToken());
+  assert.equal(reply.t, 'denied');
+  assert.equal(remote.clients(), 0);
+  assert.equal(await request('p1', 'GET', '/api/state'), undefined);
+  await new Promise((r) => setTimeout(r, 600));
+  assert.deepEqual(dropped, ['p1']);
+});
+
+test('fingerprints diferentes (alguém no meio) não entram', () => {
+  const { pairPhone } = setup();
+  const { reply } = pairPhone('p1', undefined, { phoneFp: 'sha-256 EE:FF', macFp: FPS.macFp });
+  assert.equal(reply.t, 'denied');
+});
+
+test('antes de autenticar, qualquer outra mensagem derruba o canal', () => {
+  const { remote, dropped } = setup();
+  remote.connect('p1', FPS);
+  remote.message('p1', JSON.stringify({ t: 'req', id: 1, method: 'GET', path: '/api/state' }));
+  assert.deepEqual(dropped, ['p1']);
 });
 
 test('rotas chamam a API com os parâmetros certos', async () => {
-  await withServer(async ({ call, calls }) => {
-    assert.equal((await call('/api/agents/a1/choose', { body: { option: 2 } })).status, 200);
-    assert.equal((await call('/api/agents/a1/keys', { body: { key: 'esc' } })).status, 200);
-    assert.deepEqual(calls, [
-      ['choose', 'a1', 2],
-      ['keys', 'a1', { key: 'esc' }],
-    ]);
-    assert.equal((await call('/api/agents/nope')).status, 404);
-    const bad = await call('/api/agents/a1/message', { body: { text: '' } });
-    assert.equal(bad.status, 400);
-    assert.deepEqual(await bad.json(), { error: 'empty' });
-    assert.equal((await call('/api/agents/a1/choose')).status, 405); // GET numa rota de POST
-  });
+  const { pairPhone, request, calls } = setup();
+  pairPhone('p1');
+  const state = await request('p1', 'GET', '/api/state');
+  assert.equal(state.status, 200);
+  assert.deepEqual(state.data, { agents: [] });
+  assert.equal((await request('p1', 'POST', '/api/agents/a1/choose', { option: 2 })).status, 200);
+  assert.equal((await request('p1', 'POST', '/api/agents/a1/keys', { key: 'esc' })).status, 200);
+  assert.deepEqual(calls, [
+    ['choose', 'a1', 2],
+    ['keys', 'a1', { key: 'esc' }],
+  ]);
+  assert.equal((await request('p1', 'GET', '/api/agents/nope')).status, 404);
+  const bad = await request('p1', 'POST', '/api/agents/a1/message', { text: '' });
+  assert.equal(bad.status, 400);
+  assert.deepEqual(bad.data, { error: 'empty' });
+  assert.equal((await request('p1', 'GET', '/api/agents/a1/choose')).status, 405);
 });
 
-test('trocar o token derruba o acesso antigo', async () => {
-  await withServer(async ({ remote, call, token }) => {
-    assert.equal((await call('/api/hello')).status, 200);
-    const next = newToken();
-    remote.setToken(next);
-    assert.equal((await call('/api/hello', { auth: token })).status, 401);
-    assert.equal((await call('/api/hello', { auth: next })).status, 200);
-  });
+test('trocar o token derruba quem estava conectado', () => {
+  const { pairPhone, remote, last, dropped } = setup();
+  pairPhone('p1');
+  remote.setToken(newToken());
+  assert.equal(last('p1').t, 'denied');
+  assert.deepEqual(dropped, ['p1']);
+  assert.equal(remote.clients(), 0);
 });
 
-test('bloqueia depois de muitas tentativas com token errado', async () => {
-  await withServer(async ({ call }) => {
-    for (let i = 0; i < 20; i++) await call('/api/state', { auth: 'wrong' });
-    assert.equal((await call('/api/state')).status, 429);
-  });
+test('eventos chegam só para quem autenticou', () => {
+  const { pairPhone, remote, last } = setup();
+  pairPhone('p1');
+  remote.connect('p2', FPS);
+  remote.broadcast('screen', { id: 'a1' });
+  assert.deepEqual(last('p1'), { t: 'event', event: 'screen', data: { id: 'a1' } });
+  assert.equal(last('p2').t, 'hi');
 });
 
-test('eventos chegam pelo canal ao vivo', async () => {
-  await withServer(async ({ remote, base, token }) => {
-    const ctl = new AbortController();
-    const res = await fetch(`${base}/api/events`, { headers: { Authorization: `Bearer ${token}` }, signal: ctl.signal });
-    assert.equal(res.status, 200);
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let text = '';
-    while (!text.includes('hello')) text += decoder.decode((await reader.read()).value);
-    assert.equal(remote.clients(), 1);
-    remote.broadcast('screen', { id: 'a1' });
-    while (!text.includes('event: screen')) text += decoder.decode((await reader.read()).value);
-    assert.match(text, /event: screen\ndata: {"id":"a1"}\n\n/);
-    ctl.abort();
-  });
+test('o fingerprint sai do SDP', () => {
+  const sdp = 'v=0\r\na=group:BUNDLE 0\r\na=fingerprint:SHA-256 ab:cd:ef\r\nm=application 9\r\n';
+  assert.equal(rtc.fingerprint(sdp), 'sha-256 AB:CD:EF');
+  assert.equal(rtc.fingerprint('v=0'), '');
+});
+
+test('mensagens grandes vão em pedaços e voltam inteiras', () => {
+  const listeners = [];
+  const wire = [];
+  const channel = { readyState: 'open', send: (s) => wire.push(s), addEventListener: (_e, fn) => listeners.push(fn) };
+  const got = [];
+  const f = rtc.framer(channel, (text) => got.push(text));
+  const big = JSON.stringify({ screen: 'x'.repeat(50000) });
+  f.send('{"t":"hi"}');
+  f.send(big);
+  assert.ok(wire.length > 2);
+  for (const data of wire.reverse()) listeners[0]({ data }); // fora de ordem também
+  assert.deepEqual(got.sort(), [big, '{"t":"hi"}'].sort());
 });

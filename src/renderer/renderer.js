@@ -1980,7 +1980,6 @@ const sLanguage = document.getElementById('s-language');
 const sVisibility = document.getElementById('s-visibility');
 const sNotesAccess = document.getElementById('s-notes-access');
 const sKeepAwake = document.getElementById('s-keep-awake');
-const sRemoteNetworks = document.getElementById('s-remote-networks');
 const sWorktreeDefault = document.getElementById('s-worktree-default');
 const sWorktreeDir = document.getElementById('s-worktree-dir');
 const sBranchPrefix = document.getElementById('s-branch-prefix');
@@ -1989,7 +1988,6 @@ const sCheckpoints = document.getElementById('s-checkpoints');
 const sCheckpointsKeep = document.getElementById('s-checkpoints-keep');
 let draftWorktreeDir = ''; // '' = pasta padrão, dentro dos dados do app
 const sRemote = document.getElementById('s-remote');
-const sRemotePort = document.getElementById('s-remote-port');
 const remoteStatusEl = document.getElementById('remote-status');
 let draftCwd = null; // pasta escolhida no formulário (caminho absoluto ou com ~)
 
@@ -2032,7 +2030,6 @@ function fillSettingsForm(s) {
   sNotify.checked = s.notifications;
   sRemote.checked = s.remoteEnabled;
   sKeepAwake.checked = s.keepAwake;
-  sRemoteNetworks.value = s.remoteNetworks;
   sWorktreeDefault.checked = s.worktreeDefault;
   paintWorktreeDir(s.worktreeDir);
   sBranchPrefix.value = s.branchPrefix;
@@ -2040,7 +2037,6 @@ function fillSettingsForm(s) {
   sCheckpoints.checked = s.checkpoints;
   sCheckpointsKeep.value = s.checkpointsKeep;
   sCheckpointsKeep.disabled = !s.checkpoints;
-  sRemotePort.value = s.remotePort;
 }
 
 function showSettingsTab(name) {
@@ -2099,14 +2095,12 @@ settingsForm.addEventListener('submit', async (ev) => {
       notifications: sNotify.checked,
       remoteEnabled: sRemote.checked,
       keepAwake: sKeepAwake.checked,
-      remoteNetworks: sRemoteNetworks.value,
       worktreeDefault: sWorktreeDefault.checked,
       worktreeDir: draftWorktreeDir,
       branchPrefix: sBranchPrefix.value,
       prDraft: sPrDraft.checked,
       checkpoints: sCheckpoints.checked,
       checkpointsKeep: sCheckpointsKeep.value,
-      remotePort: sRemotePort.value,
     }),
   );
   applyTerminalSettings();
@@ -2115,56 +2109,41 @@ settingsForm.addEventListener('submit', async (ev) => {
 
 // ---------- Acesso pelo celular ----------
 
-// Situação do servidor e um QR code por endereço (Wi-Fi e Tailscale).
+// Situação da conexão com o servidor de pareamento e o QR code.
 function renderRemoteStatus(status) {
   const state = document.createElement('div');
   state.className = 'remote-state';
-  if (status.error) {
-    state.classList.add('error');
-    state.textContent = t(`remote.error.${status.error}`, { port: status.port });
-  } else if (status.running) {
+  if (status.signal === 'online') {
     state.classList.add('on');
-    state.textContent = status.clients
-      ? t('remote.onWithClients', { count: status.clients })
-      : t('remote.on');
+    state.textContent = status.clients ? t('remote.onWithClients', { count: status.clients }) : t('remote.on');
+  } else if (status.signal === 'offline' || status.signal === 'idTaken') {
+    state.classList.add('error');
+    state.textContent = t(`remote.signal.${status.signal}`);
   } else {
     state.textContent = status.enabled ? t('remote.starting') : t('remote.off');
   }
   const links = document.createElement('div');
   links.className = 'remote-links';
-  for (const link of status.links || []) {
+  if (status.qr) {
     const box = document.createElement('div');
     box.className = 'remote-link';
-    const kind = document.createElement('span');
-    kind.className = 'kind';
-    kind.textContent = link.kind === 'tailscale' ? t('remote.viaTailscale') : t('remote.viaWifi', { iface: link.iface });
     const img = document.createElement('img');
-    img.src = link.qr;
+    img.src = status.qr;
     img.alt = t('remote.qrAlt');
     const addr = document.createElement('span');
     addr.className = 'addr';
-    addr.textContent = `${link.address}:${status.port}`;
-    box.append(kind, img, addr);
+    addr.textContent = status.page.replace(/^https?:\/\//, '');
+    box.append(img, addr);
     links.append(box);
-  }
-  if (status.running && !status.links?.length) {
-    const none = document.createElement('p');
-    none.className = 'hint';
-    none.textContent = t('remote.noNetwork');
-    links.append(none);
   }
   remoteStatusEl.replaceChildren(state, links);
 }
 
-// Liga, desliga e troca a porta na hora, para o QR code aparecer sem fechar os ajustes.
+// Liga e desliga na hora, para o QR code aparecer sem fechar os ajustes.
 async function saveRemoteSettings() {
-  const port = Number(sRemotePort.value);
-  if (!Number.isInteger(port) || port < 1024 || port > 65535) return;
-  setSettings(await window.api.saveSettings({ remoteEnabled: sRemote.checked, remotePort: port, remoteNetworks: sRemoteNetworks.value }));
+  setSettings(await window.api.saveSettings({ remoteEnabled: sRemote.checked }));
 }
 sRemote.addEventListener('change', saveRemoteSettings);
-sRemotePort.addEventListener('change', saveRemoteSettings);
-sRemoteNetworks.addEventListener('change', saveRemoteSettings);
 
 // ---------- Ajustes: Git ----------
 

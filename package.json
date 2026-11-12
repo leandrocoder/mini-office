@@ -8,9 +8,10 @@
     "prestart": "npm run build:avatar",
     "start": "electron .",
     "postinstall": "node scripts/postinstall.js",
-    "package": "npm run check:i18n && npm run build:avatar && electron-packager . \"Mini Office\" --platform=darwin --arch=arm64 --out=dist --overwrite --icon=build/icon.icns --app-bundle-id=com.leandro.mini-office --asar.unpackDir=node_modules/node-pty --ignore=\"^/dist\" --ignore=\"^/docs\" --ignore=\"^/vendor\" --ignore=\"^/scripts\" --ignore=\"^/test\"",
+    "package": "npm run check:i18n && npm run build:avatar && electron-packager . \"Mini Office\" --platform=darwin --arch=arm64 --out=dist --overwrite --icon=build/icon.icns --app-bundle-id=com.leandro.mini-office --asar.unpackDir=node_modules/node-pty --ignore=\"^/dist\" --ignore=\"^/docs\" --ignore=\"^/vendor\" --ignore=\"^/scripts\" --ignore=\"^/test\" --ignore=\"^/site\"",
     "install:app": "npm run package && osascript -e \"quit app \\\"Mini Office\\\"\" ; rm -rf \"/Applications/Mini Office.app\" && ditto \"dist/Mini Office-darwin-arm64/Mini Office.app\" \"/Applications/Mini Office.app\"",
     "check:i18n": "node scripts/check-i18n.js",
+    "build:site": "npm run build:avatar && node scripts/build-site.js",
     "test": "node --test test/"
   },
   "author": "Leandro",

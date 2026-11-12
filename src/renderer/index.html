@@ -602,19 +602,8 @@
         <section class="settings-pane hidden" data-pane="remote">
           <p class="hint settings-intro" data-i18n="remote.intro"></p>
           <label class="check"><input id="s-remote" type="checkbox" /> <span data-i18n="remote.enable"></span></label>
-          <label for="s-remote-networks" data-i18n="remote.networks"></label>
-          <select id="s-remote-networks">
-            <option value="all" data-i18n="remote.networks.all"></option>
-            <option value="tailscale" data-i18n="remote.networks.tailscale"></option>
-          </select>
-          <div class="level-row">
-            <div class="level-field">
-              <label for="s-remote-port" data-i18n="remote.port"></label>
-              <input id="s-remote-port" type="number" min="1024" max="65535" step="1" required />
-            </div>
-          </div>
           <div id="remote-status" class="remote-status"></div>
-          <p class="hint" data-i18n="remote.tailscaleHint"></p>
+          <p class="hint" data-i18n="remote.howHint"></p>
           <p class="hint" data-i18n="remote.securityHint"></p>
           <button type="button" id="s-remote-rotate" data-i18n="remote.rotate"></button>
         </section>
