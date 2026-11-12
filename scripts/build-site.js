@@ -28,4 +28,21 @@ for (const [name, from] of Object.entries(files)) {
   }
   fs.copyFileSync(src, path.join(app, name));
 }
+
+// O código da página do celular é público no Pages: vai ofuscado.
+const JavaScriptObfuscator = require('javascript-obfuscator');
+for (const name of ['app.js', 'rtc.js']) {
+  const file = path.join(app, name);
+  const code = fs.readFileSync(file, 'utf8');
+  const out = JavaScriptObfuscator.obfuscate(code, {
+    compact: true,
+    target: 'browser',
+    identifierNamesGenerator: 'hexadecimal',
+    renameGlobals: false,
+    stringArray: true,
+    stringArrayEncoding: ['base64'],
+    stringArrayThreshold: 0.75,
+  });
+  fs.writeFileSync(file, out.getObfuscatedCode());
+}
 console.log(`site montado em ${path.relative(root, out)}/`);

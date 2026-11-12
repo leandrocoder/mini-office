@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { t } = require('./i18n');
+const { entryText } = require('./search');
 
 const base = (p) => (p ? path.basename(String(p)) : '');
 
@@ -217,4 +218,53 @@ function recentTasks(file, limit = 6) {
   return tasks.reverse().slice(0, limit);
 }
 
-module.exports = { describeHook, describeTool, describePrompt, recentTasks };
+// ---------- Conversa (para o chat do celular) ----------
+
+const CHAT_READ = 2 * 1024 * 1024;
+const CHAT_TEXT_MAX = 6000;
+
+// Últimas mensagens da sessão: seus pedidos e o texto das respostas, sem ferramentas.
+// Respostas seguidas do agente viram uma mensagem só. [{ role, text, at }]
+function recentChat(file, limit = 60) {
+  if (!file) return [];
+  let raw;
+  try {
+    const { size } = fs.statSync(file);
+    const start = Math.max(0, size - CHAT_READ);
+    const fd = fs.openSync(file, 'r');
+    try {
+      const buf = Buffer.alloc(size - start);
+      fs.readSync(fd, buf, 0, buf.length, start);
+      raw = buf.toString('utf8');
+      if (start > 0) raw = raw.slice(raw.indexOf('\n') + 1);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const line of raw.split('\n')) {
+    if (!line) continue;
+    let o;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const got = entryText(o);
+    if (!got) continue;
+    const text = got.text.trim();
+    if (got.role === 'user' && text.startsWith('[Request interrupted')) continue;
+    const last = out[out.length - 1];
+    if (got.role === 'assistant' && last?.role === 'assistant') {
+      last.text = `${last.text}\n\n${text}`;
+      last.at = o.timestamp || last.at;
+    } else {
+      out.push({ role: got.role, text, at: o.timestamp || null });
+    }
+  }
+  return out.slice(-limit).map((m) => (m.text.length > CHAT_TEXT_MAX ? { ...m, text: `…${m.text.slice(-CHAT_TEXT_MAX)}` } : m));
+}
+
+module.exports = { describeHook, describeTool, describePrompt, recentTasks, recentChat };

@@ -2,11 +2,16 @@ const { app, BrowserWindow, ipcMain, dialog, shell, Notification, powerSaveBlock
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+
+// Teste de abertura do build (scripts/package.js): roda num perfil temporário, abre a janela
+// e a janela invisível do celular, confere se carregaram sem erro e sai.
+const SMOKE = process.env.MINI_OFFICE_SMOKE || '';
+if (SMOKE) app.setPath('userData', SMOKE);
 const crypto = require('crypto');
 const http = require('http');
 const pty = require('node-pty');
 const { execFile, execFileSync } = require('child_process');
-const { describeHook, describePrompt, recentTasks } = require('./activity');
+const { describeHook, describePrompt, recentTasks, recentChat } = require('./activity');
 const background = require('./background');
 const mcp = require('./mcp');
 const { openStore } = require('./store');
@@ -2798,6 +2803,26 @@ function remoteAgent(a) {
   };
 }
 
+// O celular pede a tela do agente várias vezes por segundo: só relê a conversa quando o
+// arquivo da sessão muda.
+const chatCache = new Map(); // agentId -> { key, messages }
+function agentChat(agent) {
+  const file = sessionFileOf(agent);
+  if (!file) return [];
+  let key;
+  try {
+    const st = fs.statSync(file);
+    key = `${file}|${st.size}|${st.mtimeMs}`;
+  } catch {
+    return [];
+  }
+  const hit = chatCache.get(agent.id);
+  if (hit?.key === key) return hit.messages;
+  const messages = recentChat(file);
+  chatCache.set(agent.id, { key, messages });
+  return messages;
+}
+
 function remoteApi() {
   const runningAgent = (id) => (running.has(id) ? findAgent(id) : null);
   return {
@@ -2823,6 +2848,7 @@ function remoteApi() {
         menu,
         tool: on && (menu || waitingForUser.has(id) || attention.get(id) === 'approval') ? lastTool.get(id) || null : null,
         tasks,
+        chat: agentChat(agent),
         usage: agentUsage(agent),
         canResume: !on && !!sessionFileOf(agent),
       };
@@ -2940,6 +2966,36 @@ ipcMain.handle('remote:rotate', async () => {
 
 // ---------- Ciclo de vida ----------
 
+function runSmoke() {
+  const errors = [];
+  const watch = (wc, label) =>
+    wc.on('console-message', (e) => {
+      if (e.level === 'error') errors.push(`${label}: ${e.message}`);
+    });
+  const finish = (result) => {
+    process.stdout.write(`SMOKE ${result}\n`);
+    app.exit(result === 'OK' ? 0 : 1);
+  };
+  setTimeout(() => finish('FAIL timeout'), 40000);
+  watch(win.webContents, 'renderer');
+  win.webContents.once('did-finish-load', () => {
+    setTimeout(async () => {
+      try {
+        const ok = await win.webContents.executeJavaScript(`!!window.api && document.querySelectorAll('[data-i18n]').length > 0 && document.body.innerText.trim().length > 0`);
+        if (!ok) return finish('FAIL renderer did not render');
+        openRemoteWindow();
+        watch(remoteWin.webContents, 'remote');
+        await new Promise((r) => setTimeout(r, 2000));
+        const hostOk = await remoteWin.webContents.executeJavaScript(`typeof MoRtc === 'object' && typeof window.remoteHost === 'object'`);
+        if (!hostOk) return finish('FAIL remote window did not load');
+        finish(errors.length ? `FAIL ${errors.join(' | ')}` : 'OK');
+      } catch (err) {
+        finish(`FAIL ${err.message}`);
+      }
+    }, 2500);
+  });
+}
+
 const APP_ICON = path.join(__dirname, '..', 'build', 'icon.png');
 const USAGE_REFRESH_MS = 15 * 60 * 1000;
 
@@ -2963,6 +3019,7 @@ app.whenReady().then(async () => {
   setTimeout(pollTriggers, 20000);
   setInterval(pollTriggers, TRIGGER_POLL_MS);
   updateKeepAwake();
+  if (SMOKE) runSmoke();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

@@ -377,6 +377,9 @@ function go(next, { push = true } = {}) {
   stopVoice();
   detail = null;
   agentDom = null;
+  pendingSent = [];
+  view.classList.remove('chat-view');
+  document.body.classList.remove('with-composer');
   route = next;
   if (push) history.pushState(next, '');
   backBtn.classList.toggle('hidden', next.name !== 'agent');
@@ -510,122 +513,144 @@ function renderAgents() {
 }
 
 // ---------- Tela: um agente ----------
+// Um chat, como no WhatsApp: seus pedidos à direita, as respostas à esquerda. O
+// trabalho do agente (ferramentas, terminal) fica escondido; o terminal abre num botão
+// para quando precisar de uma tecla solta.
 
 // Linhas só de traço (separadores do Claude Code) quebrariam em várias no celular.
 const shortenRules = (line) => line.replace(/[─╌━═]{8,}/g, (m) => m.slice(0, 8));
 
-// A tela do agente tem partes que mudam a cada atualização (cabeçalho, pedido de
-// aprovação, terminal) e os controles, criados uma vez: recriar o campo de texto
-// fecharia o teclado do celular no meio da digitação.
-let agentDom = null; // { id, running, head, prompt, screen, controls, composer }
+const TERMINAL_KEY = 'mini-office-terminal';
+let showTerminal = storage((s) => s.getItem(TERMINAL_KEY)) === '1';
+let pendingSent = []; // mensagens enviadas daqui que ainda não apareceram na sessão
+
+// Atividades que não são "trabalhando".
+const RESTING = new Set(['idle', 'arrived', 'waiting', 'calling', 'approval']);
+const isWorking = (a) => a.running && !needsYou(a) && !!a.activity && !RESTING.has(a.activity.key);
+
+// A tela do agente tem partes que mudam a cada atualização e o campo de texto, criado
+// uma vez: recriar o campo fecharia o teclado do celular no meio da digitação.
+let agentDom = null; // { id, running, head, chat, prompt, terminal, composer }
 
 function buildAgentDom(a) {
   stopVoice();
   const head = el('div', { class: 'agent-head' });
+  const chat = el('div', { class: 'chat' });
   const prompt = el('div', { class: 'prompt' });
-  const screenWrap = el('div');
-  const parts = [head, prompt, screenWrap];
+  const terminal = el('div', { class: 'terminal' });
+  const parts = [head, chat, prompt, terminal];
   let composer = null;
   if (a.running) {
-    const keys = [
-      ['up', '↑'],
-      ['down', '↓'],
-      ['enter', '⏎'],
-      ['esc', 'Esc'],
-      ['tab', 'Tab'],
-      ['shiftTab', '⇧Tab'],
-      ['ctrlC', '^C'],
-    ];
-    composer = el('textarea', { id: 'composer', rows: 2, oninput: (ev) => (draft = ev.target.value) });
+    composer = el('textarea', {
+      id: 'composer',
+      rows: 1,
+      oninput: (ev) => {
+        draft = ev.target.value;
+        growComposer();
+      },
+    });
     composer.value = draft;
     parts.push(
-      el('div', { class: 'keys' }, keys.map(([k, label]) => el('button', { type: 'button', onclick: () => sendKey(k), text: label }))),
       el(
         'div',
-        { class: 'composer' },
+        { class: 'composer-bar' },
+        micButton(),
         composer,
-        el(
-          'div',
-          { class: 'composer-actions' },
-          micButton(),
-          el('button', { type: 'button', onclick: () => typeText(), text: t('remote.typeOnly') }),
-          el('button', { type: 'button', class: 'primary', onclick: () => sendMessage(), text: t('remote.send') }),
-        ),
+        el('button', { type: 'button', class: 'send', 'aria-label': t('remote.send'), onclick: () => sendMessage(), text: '➤' }),
       ),
-      el('button', { type: 'button', class: 'link danger stop', onclick: stopAgent, text: t('remote.stop') }),
     );
   }
+  view.classList.add('chat-view');
+  document.body.classList.toggle('with-composer', !!composer);
   view.replaceChildren(...parts);
-  agentDom = { id: a.id, running: a.running, head, prompt, screenWrap, composer };
+  agentDom = { id: a.id, running: a.running, head, chat, prompt, terminal, composer };
+  growComposer();
 }
 
-function renderAgent() {
-  if (route.name !== 'agent' || !detail) return;
-  const a = detail.agent;
-  titleEl.textContent = a.name;
-  if (!agentDom || agentDom.id !== a.id || agentDom.running !== a.running || !view.contains(agentDom.head)) buildAgentDom(a);
-  const { head, prompt, screenWrap, composer } = agentDom;
+function growComposer() {
+  const c = agentDom?.composer;
+  if (!c) return;
+  c.style.height = 'auto';
+  c.style.height = `${Math.min(c.scrollHeight, 140)}px`;
+}
 
-  head.replaceChildren(
-    avatar(a.appearance, 'avatar big'),
-    el(
-      'div',
-      { class: 'agent-text' },
-      el('div', { class: 'agent-name', text: a.profession || a.office }),
-      el('div', { class: 'agent-status', text: statusLine(a) }),
-      detail.usage?.all.tokens
-        ? el('div', { class: 'agent-task', text: t('remote.usage', { today: shortTokens(detail.usage.today.tokens), week: shortTokens(detail.usage.week.tokens) }) })
-        : null,
-    ),
+const nearBottom = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 80;
+
+function timeOf(at) {
+  if (!at) return '';
+  const d = new Date(at);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+// Markdown leve: blocos ``` viram código, `trecho` vira código e **negrito**.
+function richText(text) {
+  const out = [];
+  const parts = text.split(/```[^\n]*\n?/);
+  parts.forEach((part, i) => {
+    if (i % 2 === 1) {
+      out.push(el('pre', { class: 'code', text: part.replace(/\n$/, '') }));
+      return;
+    }
+    for (const bit of part.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/)) {
+      if (!bit) continue;
+      if (bit.startsWith('`') && bit.endsWith('`') && bit.length > 2) out.push(el('code', { text: bit.slice(1, -1) }));
+      else if (bit.startsWith('**') && bit.endsWith('**') && bit.length > 4) out.push(el('strong', { text: bit.slice(2, -2) }));
+      else out.push(document.createTextNode(bit));
+    }
+  });
+  return out;
+}
+
+function bubble(m) {
+  const mine = m.role === 'user';
+  return el(
+    'div',
+    { class: `msg ${mine ? 'mine' : 'theirs'}${m.pending ? ' pending' : ''}` },
+    el('div', { class: 'msg-text' }, richText(m.text)),
+    el('div', { class: 'msg-time', text: m.pending ? '🕓' : timeOf(m.at) }),
   );
+}
 
-  if (!a.running) {
-    prompt.replaceChildren(
+function renderChat(a) {
+  const { chat } = agentDom;
+  const messages = detail.chat || [];
+  // Some o "enviando" quando a mensagem aparece na sessão.
+  const said = new Set(messages.filter((m) => m.role === 'user').map((m) => m.text.trim()));
+  pendingSent = pendingSent.filter((p) => !said.has(p.text));
+  const all = [...messages, ...pendingSent.map((p) => ({ role: 'user', text: p.text, pending: true }))];
+  const items = all.map(bubble);
+  if (isWorking(a)) {
+    items.push(
       el(
         'div',
-        { class: 'away-box' },
-        el('p', { text: t('remote.awayLong', { name: a.name }) }),
-        el('button', { class: 'primary', type: 'button', onclick: () => startAgent(false), text: t('remote.startWork') }),
-        detail.canResume ? el('button', { type: 'button', onclick: () => startAgent(true), text: t('remote.resume') }) : null,
+        { class: 'msg theirs typing' },
+        el('span', { class: 'dots' }, el('i'), el('i'), el('i')),
+        el('span', { class: 'typing-text', text: `${a.activity.emoji || ''} ${a.activity.text || ''}`.trim() }),
       ),
-      detail.tasks?.length
-        ? el('section', { class: 'group' }, el('h2', { text: t('remote.recentTasks') }), el('ul', { class: 'tasks' }, detail.tasks.map((x) => el('li', { text: x.text }))))
-        : null,
     );
-    screenWrap.replaceChildren();
-    return;
   }
+  if (!items.length) items.push(el('div', { class: 'empty', text: t('remote.chatEmpty', { name: a.name }) }));
+  chat.replaceChildren(...items);
+}
 
-  composer.placeholder = a.waiting ? t('remote.typeAnswer') : t('remote.typeTask', { name: a.name });
-
-  const tool =
-    detail.tool && (detail.menu || a.waiting)
-      ? el('div', { class: 'tool-box' }, el('div', { class: 'tool-name', text: detail.tool.tool }), detail.tool.detail ? el('code', { text: detail.tool.detail }) : null)
-      : null;
-  const menu = detail.menu
-    ? el(
-        'div',
-        { class: 'menu-box' },
-        detail.menu.question ? el('div', { class: 'menu-q', text: detail.menu.question }) : null,
-        detail.menu.options.map((o) =>
-          el('button', {
-            type: 'button',
-            class: `option${o.n === detail.menu.selected ? ' selected' : ''}${/^no\b/i.test(o.label) ? ' no' : ''}`,
-            onclick: (ev) => choose(o.n, ev.currentTarget),
-            text: `${o.n}. ${o.label}`,
-          }),
-        ),
-        el('button', { type: 'button', class: 'option cancel', onclick: () => sendKey('esc'), text: t('remote.cancelEsc') }),
-      )
-    : null;
-  prompt.replaceChildren(...[tool, menu].filter(Boolean));
-
-  const old = screenWrap.querySelector('pre.screen');
+function renderTerminal(a) {
+  const { terminal } = agentDom;
+  if (!showTerminal || !a.running) return terminal.replaceChildren();
+  const old = terminal.querySelector('pre.screen');
   const atBottom = !old || old.scrollHeight - old.scrollTop - old.clientHeight < 40;
   const scrollTop = old?.scrollTop || 0;
   const pre = el('pre', { class: `screen${wrapLines ? ' wrap' : ''}` });
   pre.textContent = (detail.screen?.lines || []).map(shortenRules).join('\n') || ' ';
-  screenWrap.replaceChildren(
+  const keys = [
+    ['up', '↑'],
+    ['down', '↓'],
+    ['enter', '⏎'],
+    ['esc', 'Esc'],
+    ['tab', 'Tab'],
+    ['shiftTab', '⇧Tab'],
+    ['ctrlC', '^C'],
+  ];
+  terminal.replaceChildren(
     el(
       'div',
       { class: 'screen-bar' },
@@ -641,8 +666,92 @@ function renderAgent() {
       }),
     ),
     pre,
+    el('div', { class: 'keys' }, keys.map(([k, label]) => el('button', { type: 'button', onclick: () => sendKey(k), text: label }))),
+    el(
+      'div',
+      { class: 'terminal-actions' },
+      el('button', { type: 'button', onclick: () => typeText(), text: t('remote.typeOnly') }),
+      el('button', { type: 'button', class: 'link danger', onclick: stopAgent, text: t('remote.stop') }),
+    ),
   );
   pre.scrollTop = atBottom ? pre.scrollHeight : scrollTop;
+}
+
+function toggleTerminal() {
+  showTerminal = !showTerminal;
+  storage((s) => s.setItem(TERMINAL_KEY, showTerminal ? '1' : '0'));
+  renderAgent();
+  if (showTerminal) agentDom?.terminal.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function renderAgent() {
+  if (route.name !== 'agent' || !detail) return;
+  const a = detail.agent;
+  titleEl.textContent = a.name;
+  const fresh = !agentDom || agentDom.id !== a.id || agentDom.running !== a.running || !view.contains(agentDom.head);
+  if (fresh) buildAgentDom(a);
+  const stick = fresh || nearBottom();
+  const { head, prompt, composer } = agentDom;
+
+  head.replaceChildren(
+    avatar(a.appearance, 'avatar'),
+    el(
+      'div',
+      { class: 'agent-text' },
+      el('div', { class: 'agent-name', text: a.profession || a.office }),
+      el('div', { class: 'agent-status', text: statusLine(a) }),
+      detail.usage?.all.tokens
+        ? el('div', { class: 'agent-task', text: t('remote.usage', { today: shortTokens(detail.usage.today.tokens), week: shortTokens(detail.usage.week.tokens) }) })
+        : null,
+    ),
+    a.running
+      ? el('button', { type: 'button', class: `small term-toggle${showTerminal ? ' on' : ''}`, onclick: toggleTerminal, text: showTerminal ? t('remote.hideTerminal') : t('remote.terminal') })
+      : null,
+  );
+
+  renderChat(a);
+
+  if (!a.running) {
+    prompt.replaceChildren(
+      el(
+        'div',
+        { class: 'away-box' },
+        el('p', { text: t('remote.awayLong', { name: a.name }) }),
+        el('button', { class: 'primary', type: 'button', onclick: () => startAgent(false), text: t('remote.startWork') }),
+        detail.canResume ? el('button', { type: 'button', onclick: () => startAgent(true), text: t('remote.resume') }) : null,
+      ),
+      !detail.chat?.length && detail.tasks?.length
+        ? el('section', { class: 'group' }, el('h2', { text: t('remote.recentTasks') }), el('ul', { class: 'tasks' }, detail.tasks.map((x) => el('li', { text: x.text }))))
+        : null,
+    );
+    renderTerminal(a);
+  } else {
+    composer.placeholder = a.waiting ? t('remote.typeAnswer') : t('remote.typeTask', { name: a.name });
+    const tool =
+      detail.tool && (detail.menu || a.waiting)
+        ? el('div', { class: 'tool-box' }, el('div', { class: 'tool-name', text: detail.tool.tool }), detail.tool.detail ? el('code', { text: detail.tool.detail }) : null)
+        : null;
+    const menu = detail.menu
+      ? el(
+          'div',
+          { class: 'menu-box' },
+          detail.menu.question ? el('div', { class: 'menu-q', text: detail.menu.question }) : null,
+          detail.menu.options.map((o) =>
+            el('button', {
+              type: 'button',
+              class: `option${o.n === detail.menu.selected ? ' selected' : ''}${/^no\b/i.test(o.label) ? ' no' : ''}`,
+              onclick: (ev) => choose(o.n, ev.currentTarget),
+              text: `${o.n}. ${o.label}`,
+            }),
+          ),
+          el('button', { type: 'button', class: 'option cancel', onclick: () => sendKey('esc'), text: t('remote.cancelEsc') }),
+        )
+      : null;
+    prompt.replaceChildren(...[tool, menu].filter(Boolean));
+    renderTerminal(a);
+  }
+
+  if (stick && !showTerminal) window.scrollTo(0, document.documentElement.scrollHeight);
 }
 
 async function choose(n, button) {
@@ -654,6 +763,7 @@ async function choose(n, button) {
 function clearComposer() {
   draft = '';
   if (agentDom?.composer) agentDom.composer.value = '';
+  growComposer();
 }
 
 async function sendKey(key) {
@@ -674,8 +784,22 @@ async function sendMessage() {
   stopVoice();
   const text = draft.trim();
   if (!text) return;
-  const result = await act(`/api/agents/${route.id}/message`, { text }, t('remote.sent'));
-  if (!result.error) clearComposer();
+  // Aparece na hora, com o relógio, até chegar na sessão.
+  const item = { text };
+  pendingSent.push(item);
+  clearComposer();
+  if (detail) renderAgent();
+  window.scrollTo(0, document.documentElement.scrollHeight);
+  const result = await act(`/api/agents/${route.id}/message`, { text });
+  if (result.error) {
+    pendingSent = pendingSent.filter((p) => p !== item);
+    if (!draft) {
+      draft = text;
+      showDraft();
+      growComposer();
+    }
+    if (detail) renderAgent();
+  }
   loadDetail();
 }
 
@@ -714,6 +838,7 @@ function micButton() {
 
 function showDraft() {
   if (agentDom?.composer) agentDom.composer.value = draft;
+  growComposer();
 }
 
 function startVoice(button) {

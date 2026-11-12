@@ -597,5 +597,7 @@
   "remote.err.offline": "Sem conexão com o Mac agora. Tentando de novo…",
   "remote.voice": "Falar uma mensagem",
   "remote.voiceDenied": "O navegador não liberou o microfone. Libere nos ajustes do celular.",
-  "remote.voiceFailed": "A fala não funcionou aqui. Tente o microfone do teclado."
+  "remote.voiceFailed": "A fala não funcionou aqui. Tente o microfone do teclado.",
+  "remote.chatEmpty": "Nenhuma mensagem ainda. Mande uma tarefa para {name}.",
+  "remote.hideTerminal": "Esconder terminal"
 }
