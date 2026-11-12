@@ -152,9 +152,9 @@ function describeHook(event) {
         ? { emoji: '✋', key: 'approval', text: t('activity.approval') }
         : { emoji: '🔔', key: 'calling', text: t('activity.calling') };
     case 'Stop':
-      return { emoji: '☕', text: t('activity.idle') };
+      return { emoji: '☕', key: 'idle', text: t('activity.idle') };
     case 'SessionStart':
-      return { emoji: '👋', text: t('activity.arrived') };
+      return { emoji: '👋', key: 'arrived', text: t('activity.arrived') };
     default:
       return undefined;
   }

@@ -272,6 +272,7 @@ button {
 }
 
 .office-head {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 4px;
@@ -408,12 +409,23 @@ button {
   border-radius: 4px;
   font-size: 13px;
   line-height: 1;
-  visibility: hidden;
   flex-shrink: 0;
 }
 
-.office-head:hover button {
-  visibility: visible;
+/* Botões ficam por cima do cabeçalho, fora do fluxo: o nome usa a linha toda
+   e o tamanho do cabeçalho não muda no hover. */
+.office-actions {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  display: none;
+  gap: 0;
+  background: var(--hover);
+  border-radius: 5px;
+}
+
+.office-head:hover .office-actions {
+  display: flex;
 }
 
 .office-head button:hover {
@@ -501,23 +513,30 @@ button {
   image-rendering: pixelated;
 }
 
-.agent .badge {
-  --lvl: var(--muted);
+/* No escritório e sem tarefa: xícara em pixel art no canto de baixo à esquerda,
+   um pouco para fora do avatar para não cobrir o rosto. */
+.agent .coffee {
   position: absolute;
-  right: 0;
-  bottom: 0;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 2px;
-  box-sizing: border-box;
-  border-radius: 4px 0 6px 0;
-  background: var(--lvl);
-  color: #16171b;
-  font-size: 9px;
-  font-weight: 800;
-  line-height: 15px;
-  text-align: center;
-  letter-spacing: -0.02em;
+  left: -7px;
+  bottom: -5px;
+  width: 24px;
+  height: 24px;
+  display: none;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.6));
+}
+
+.agent.idle .coffee {
+  display: block;
+}
+
+.agent .coffee svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.agent .coffee .steam {
+  opacity: 0.75;
 }
 
 /* Esperando você: balão de fala pulando no canto do avatar (ele tem algo para falar). */
@@ -616,6 +635,15 @@ button {
   font-size: 12px;
   color: var(--accent);
   margin-top: 1px;
+}
+
+.agent .profession .level {
+  font-size: 11px;
+}
+
+.agent .profession .role:not(:empty)::before {
+  content: ' · ';
+  color: var(--muted);
 }
 
 .agent .activity {
@@ -1226,7 +1254,8 @@ button.sb-item[aria-expanded='true'] {
 /* Modal */
 .modal {
   position: fixed;
-  inset: 0;
+  /* Fica entre a barra de cima (40px + borda) e a de status (24px + borda). */
+  inset: 41px 0 25px;
   background: rgba(0, 0, 0, 0.55);
   display: flex;
   align-items: center;
@@ -1253,7 +1282,8 @@ button.sb-item[aria-expanded='true'] {
 }
 
 .dialog {
-  max-height: calc(100vh - 48px);
+  max-height: calc(100% - 32px);
+  box-sizing: border-box;
   overflow-y: auto;
   background: var(--sidebar-bg);
   border: 1px solid var(--border);
@@ -1710,23 +1740,18 @@ button.sb-item[aria-expanded='true'] {
   white-space: nowrap;
 }
 
-.badge[data-level='junior'],
 .level[data-level='junior'] {
   --lvl: #6cc38a;
 }
-.badge[data-level='mid'],
 .level[data-level='mid'] {
   --lvl: #6aa7ef;
 }
-.badge[data-level='senior'],
 .level[data-level='senior'] {
   --lvl: #c49cf0;
 }
-.badge[data-level='staff'],
 .level[data-level='staff'] {
   --lvl: #f0a35e;
 }
-.badge[data-level='principal'],
 .level[data-level='principal'] {
   --lvl: #f2cf5b;
 }
@@ -1853,6 +1878,16 @@ button.sb-item[aria-expanded='true'] {
 
 #settings-form {
   width: min(560px, calc(100vw - 32px));
+  /* Título, abas e botões ficam fixos; só a aba aberta rola. */
+  overflow: hidden;
+  /* Altura mínima para o diálogo não pular de tamanho ao trocar de aba. */
+  min-height: min(420px, calc(100% - 32px));
+}
+
+#settings-form > h2,
+#settings-form > .settings-tabs,
+#settings-form > .form-actions {
+  flex-shrink: 0;
 }
 
 .settings-tabs {
@@ -1883,7 +1918,14 @@ button.sb-item[aria-expanded='true'] {
 .settings-pane {
   display: flex;
   flex-direction: column;
-  min-height: 250px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.settings-pane > * {
+  flex-shrink: 0;
 }
 
 .settings-pane.hidden {
@@ -1954,7 +1996,8 @@ button.sb-item[aria-expanded='true'] {
   text-decoration: underline;
 }
 
-#settings-form #s-command {
+#settings-form #s-command,
+#settings-form #s-codex-command {
   flex: none;
   min-height: 0;
   resize: vertical;
@@ -1973,7 +2016,7 @@ button.sb-item[aria-expanded='true'] {
 }
 
 .office.board-open .o-board {
-  visibility: visible;
+  display: block;
   color: var(--accent);
 }
 
@@ -2444,7 +2487,7 @@ button.sb-item[aria-expanded='true'] {
 }
 
 .office.notes-open .o-notes {
-  visibility: visible;
+  display: block;
   color: var(--accent);
 }
 
@@ -2620,4 +2663,360 @@ button.sb-item[aria-expanded='true'] {
 
 #notes-text::placeholder {
   color: var(--muted);
+}
+
+/* Memória do Claude Code (por escritório, só leitura) */
+.o-memory svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+  margin: auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.office.memory-open .o-memory {
+  display: block;
+  color: var(--accent);
+}
+
+#memory {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+#memory.hidden,
+#memory-empty[hidden],
+#memory-body[hidden] {
+  display: none;
+}
+
+#memory-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#memory-sub {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#memory-reload,
+#memory-close {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+}
+
+#memory-reload {
+  font-size: 16px;
+}
+
+#memory-reload:hover,
+#memory-close:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+#memory-empty {
+  margin: 0 16px;
+  padding: 16px;
+  background: var(--sidebar-bg);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+
+#memory-empty p {
+  margin: 0 0 8px;
+}
+
+#memory-empty code {
+  display: block;
+  color: var(--muted);
+  font: 12px/1.6 'SF Mono', Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+
+#memory-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 12px;
+  padding: 0 16px 16px;
+}
+
+#memory-list {
+  width: 280px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.memory-profile {
+  margin: 10px 8px 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.memory-profile:first-child {
+  margin-top: 0;
+}
+
+.memory-item {
+  display: block;
+  width: 100%;
+  padding: 7px 9px;
+  text-align: left;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+}
+
+.memory-item:hover {
+  background: var(--hover);
+}
+
+.memory-item.selected {
+  background: var(--active);
+  border-color: var(--border);
+}
+
+.memory-item.missing {
+  opacity: 0.55;
+}
+
+.memory-item-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.memory-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.memory-type {
+  --type: var(--muted);
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 9px;
+  color: var(--type);
+  border: 1px solid color-mix(in srgb, var(--type) 45%, transparent);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.memory-type[data-type='user'] {
+  --type: #6aa7ef;
+}
+.memory-type[data-type='feedback'] {
+  --type: #f0a35e;
+}
+.memory-type[data-type='project'] {
+  --type: #6cc38a;
+}
+.memory-type[data-type='reference'] {
+  --type: #c49cf0;
+}
+
+.memory-desc {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+#memory-view {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: #1e1f23;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  overflow: hidden;
+}
+
+#memory-file {
+  flex-shrink: 0;
+  padding: 7px 12px;
+  color: var(--muted);
+  font: 12px 'SF Mono', Menlo, monospace;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#memory-file:empty {
+  display: none;
+}
+
+/* Fonte de Markdown com cores, como no editor do VS Code (não é preview). */
+.md-editor {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 0 24px;
+  font: 13px/1.55 'SF Mono', Menlo, monospace;
+  color: #d4d4d4;
+  user-select: text;
+  cursor: text;
+}
+
+.md-line {
+  display: flex;
+}
+
+.md-ln {
+  flex-shrink: 0;
+  width: 46px;
+  padding-right: 14px;
+  text-align: right;
+  color: #5a5e68;
+  user-select: none;
+}
+
+.md-text {
+  flex: 1;
+  min-width: 0;
+  padding-right: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.md-cut {
+  padding: 8px 0 0 60px;
+  color: var(--muted);
+  font-style: italic;
+}
+
+.md-punct {
+  color: #808080;
+}
+.md-heading,
+.md-heading .md-punct {
+  color: #569cd6;
+  font-weight: 700;
+}
+.md-bold {
+  color: #569cd6;
+  font-weight: 700;
+}
+.md-italic {
+  font-style: italic;
+}
+.md-code,
+.md-lang {
+  color: #ce9178;
+}
+.md-link {
+  color: #4ec9b0;
+}
+.md-url {
+  color: #3794ff;
+  text-decoration: underline;
+  text-decoration-color: #3794ff66;
+}
+.md-list {
+  color: #6796e6;
+}
+.md-quote {
+  color: #6a9955;
+}
+.md-key {
+  color: #9cdcfe;
+}
+.md-string {
+  color: #ce9178;
+}
+
+/* ---------- Ajustes: acesso pelo celular ---------- */
+
+.remote-status {
+  margin-top: 12px;
+}
+
+.remote-state {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.remote-state.on {
+  color: var(--ok);
+}
+
+.remote-state.error {
+  color: var(--accent);
+}
+
+.remote-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 10px;
+}
+
+.remote-link {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 190px;
+}
+
+.remote-link img {
+  width: 170px;
+  height: 170px;
+  border-radius: 6px;
+  background: #fff;
+  image-rendering: pixelated;
+}
+
+.remote-link .kind {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.remote-link .addr {
+  font-family: Menlo, monospace;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+#s-remote-rotate {
+  margin-top: 10px;
 }

@@ -14,9 +14,14 @@ const providers = require('./providers');
 const { MODELS, EFFORTS, PROVIDERS, providerOf } = providers;
 const recurrence = require('./recurrence');
 const workdir = require('./workdir');
+const memory = require('./memory');
 const usage = require('./usage');
 const usageProbe = require('./usage-probe');
 const i18n = require('./i18n');
+const screens = require('./screens');
+const { keysTo } = require('./menu');
+const remote = require('./remote');
+const QRCode = require('qrcode');
 const { t } = i18n;
 
 let settings = null; // carregado no app.whenReady (precisa do userData)
@@ -66,6 +71,8 @@ const SETTINGS_DEFAULTS = {
   notifications: true,
   dockBounce: true,
   dockBadge: true,
+  remoteEnabled: false, // acesso pelo celular
+  remotePort: 4517,
 };
 
 const VISIBILITIES = ['all', 'office'];
@@ -99,6 +106,8 @@ function cleanSettings(raw, base) {
   bool('notifications');
   bool('dockBounce');
   bool('dockBadge');
+  bool('remoteEnabled');
+  num('remotePort', 1024, 65535);
   return out;
 }
 
@@ -293,6 +302,7 @@ const TEAM_TOOLS = [
   'delete_task',
   'read_notes',
   'edit_notes',
+  'set_current_task',
 ];
 
 const mcpUrl = (agent) => `http://127.0.0.1:${hookPort}/mcp/${hookToken}/${agent.id}`;
@@ -537,8 +547,10 @@ function startAgent(agent, cols, rows, { resume = false } = {}) {
     env,
   });
 
+  screens.open(agent.id, cols || 100, rows || 30);
   let startup = codex ? '' : null; // saída do Codex até ele avisar que está pronto
   proc.onData((data) => {
+    if (running.get(agent.id) === proc) screens.write(agent.id, data);
     send('pty:data', agent.id, data);
     if (startup === null) return;
     // A sequência pode vir partida entre dois pedaços da saída.
@@ -562,6 +574,7 @@ function startAgent(agent, cols, rows, { resume = false } = {}) {
   running.set(agent.id, proc);
   background.baseline(agent.id, codex ? null : sessionFileOf(agent));
   sendBackground(agent.id);
+  remoteAgentsChanged();
   return true;
 }
 
@@ -574,6 +587,7 @@ function stopAgent(id) {
   setActivity(id, null);
   if (background.reset(id)) sendBackground(id);
   proc.kill();
+  remoteAgentsChanged();
 }
 
 // ---------- Tarefas em background ----------
@@ -773,6 +787,15 @@ const waitingForUser = new Set(); // parado numa aprovação ou pergunta: um Ent
 const delegatedNow = new Set(); // o último pedido veio de outro agente
 const openTurns = new Map(); // agentId -> hora do último hook, enquanto ele trabalha num pedido
 const draftUntil = new Map(); // agentId -> até quando considerar que há texto seu no campo
+const lastTool = new Map(); // agentId -> { tool, detail }: a última ferramenta que ele chamou
+
+// O que a ferramenta vai fazer, em uma linha: o comando, o arquivo, o endereço.
+function toolSummary(tool, input = {}) {
+  const pickText = (...keys) => keys.map((k) => input?.[k]).find((v) => typeof v === 'string' && v.trim()) || '';
+  let detail = pickText('command', 'file_path', 'notebook_path', 'url', 'pattern', 'query', 'description', 'prompt');
+  if (!detail && input && typeof input === 'object') detail = JSON.stringify(input);
+  return { tool: String(tool || ''), detail: String(detail).slice(0, 2000) };
+}
 
 const READY_TIMEOUT_MS = 45000;
 const AFTER_READY_MS = 1500; // o SessionStart chega um pouco antes de o campo aceitar texto
@@ -788,6 +811,7 @@ function agentGone(id) {
   delegatedNow.delete(id);
   openTurns.delete(id);
   draftUntil.delete(id);
+  lastTool.delete(id);
   for (const resolve of readyWaiters.get(id) || []) resolve(false);
   readyWaiters.delete(id);
 }
@@ -819,6 +843,8 @@ function trackTeamState(id, event) {
       break;
     case 'PreToolUse':
       if (event.agent_id) break; // subagente: não diz nada sobre o campo principal
+      // Se pedir aprovação, é desta ferramenta: o celular mostra o que vai rodar.
+      lastTool.set(id, toolSummary(event.tool_name, event.tool_input));
       if (ASKS_USER.has(event.tool_name)) waitingForUser.add(id);
       else waitingForUser.delete(id);
       break;
@@ -867,6 +893,7 @@ function teamMember(a) {
     effort: a.effort || 'default',
     status: on ? 'in_the_office' : 'out_of_office',
     doingNow: on ? activity.get(a.id)?.text || '' : '',
+    currentTask: a.task || null,
     instructions: (a.instructions || '').slice(0, 300),
     recentTasks: (a.tasks || []).filter((x) => !String(x.text).startsWith('<')).slice(0, 3).map((x) => x.text),
   };
@@ -1017,7 +1044,35 @@ function teamTools(me) {
       inputSchema: notesSchema(true),
       run: (args) => editNotes(me, args),
     },
+    {
+      name: 'set_current_task',
+      description:
+        "Set the current task tag of an agent: the short label (and optional link) shown under the agent's name in Mini Office, telling the user what it is working on. With no agent_id it sets your own. Pass text and/or url; both empty clears the tag. This only changes the label, it does not send or start anything. Only set another agent's tag when the user asked for it.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          agent_id: { type: 'string', description: 'Optional. The agent id, from list_agents. Leave it out to set your own.' },
+          text: { type: 'string', description: 'Short label, up to 60 characters (e.g. a ticket key and title).' },
+          url: { type: 'string', description: 'Optional. Link for the task (ticket, PR). Must be http(s) or a domain.' },
+        },
+        additionalProperties: false,
+      },
+      run: (args) => setCurrentTask(me, args),
+    },
   ];
+}
+
+function setCurrentTask(caller, { agent_id, text, url }) {
+  const id = String(agent_id || '').trim();
+  const target = !id || id === caller.id ? caller : visibleTo(caller).find((a) => a.id === id);
+  if (!target) throw new Error(`No agent with id "${id}" is visible to you. Use list_agents to get the ids.`);
+  const rawUrl = String(url || '').trim();
+  if (rawUrl && !normalizeUrl(rawUrl)) throw new Error(`"${rawUrl}" is not a valid link. Use an http(s) URL.`);
+  const task = setAgentTask(target, { text, url });
+  send('agent:task', target.id, task);
+  const who = target === caller ? 'your' : `${target.name}'s`;
+  if (!task) return `Cleared ${who} current task.`;
+  return `Set ${who} current task to "${task.text}"${task.url ? ` (${task.url})` : ''}.`;
 }
 
 // ---------- Notas pelo MCP ----------
@@ -1327,6 +1382,7 @@ function createWindow() {
 
 function send(channel, ...args) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
+  remoteNotify(channel, args);
 }
 
 // ---------- IPC ----------
@@ -1339,6 +1395,7 @@ ipcMain.handle('settings:set', (_e, patch) => {
   saveSettings();
   updateBadge();
   if (settings.language !== before) changeLanguage();
+  applyRemote();
   return publicSettings();
 });
 
@@ -1426,6 +1483,7 @@ ipcMain.handle('settings:reset', () => {
     fs.rmSync(settingsFile, { force: true });
   } catch {}
   updateBadge();
+  applyRemote();
   return publicSettings();
 });
 
@@ -1568,6 +1626,63 @@ ipcMain.handle('agents:update', (_e, id, patch) => {
   return { agent: publicAgent(agent), needsRestart };
 });
 
+// ---------- Memória do Claude Code (só leitura) ----------
+
+// Perfis do Claude que são pastas (o ~/.claude.json também começa com ".claude").
+function claudeProfileDirs() {
+  return [...claudeConfigDirs()].filter((dir) => {
+    try {
+      return fs.statSync(dir).isDirectory();
+    } catch {
+      return false;
+    }
+  });
+}
+
+let memoryWatch = { cwd: null, watchers: [], timer: null };
+
+function stopMemoryWatch() {
+  clearTimeout(memoryWatch.timer);
+  for (const w of memoryWatch.watchers) w.close();
+  memoryWatch = { cwd: null, watchers: [], timer: null };
+}
+
+// Vigia a pasta de memória de cada perfil; se ela ainda não existe, a do projeto,
+// para perceber quando for criada. Avisa a tela uma vez por rajada de mudanças.
+function watchMemory(cwd) {
+  stopMemoryWatch();
+  if (!cwd) return;
+  memoryWatch.cwd = cwd;
+  const changed = () => {
+    clearTimeout(memoryWatch.timer);
+    memoryWatch.timer = setTimeout(() => send('memory:changed', cwd), 300);
+  };
+  for (const configDir of claudeProfileDirs()) {
+    const dir = memory.memoryDir(configDir, cwd);
+    for (const target of [dir, path.dirname(dir)]) {
+      try {
+        const w = fs.watch(target, changed);
+        w.on('error', () => w.close());
+        memoryWatch.watchers.push(w);
+        break;
+      } catch {
+        // não existe: tenta a pasta de cima
+      }
+    }
+  }
+}
+
+ipcMain.handle('memory:list', (_e, cwd) => {
+  const result = memory.listMemory(String(cwd), claudeProfileDirs());
+  const home = os.homedir();
+  const short = (p) => (p.startsWith(home + path.sep) ? `~${p.slice(home.length)}` : p);
+  for (const prof of result.profiles) prof.shortDir = short(prof.dir);
+  result.dirs = result.dirs.map(short);
+  return result;
+});
+
+ipcMain.handle('memory:watch', (_e, cwd) => watchMemory(cwd ? String(cwd) : null));
+
 // ---------- Notas (texto livre, por projeto e por agente) ----------
 
 ipcMain.handle('notes:setProject', (_e, cwd, text) => {
@@ -1688,7 +1803,10 @@ async function deliverCard(card, target) {
   }
 }
 
-ipcMain.handle('boards:start', async (_e, cwd, id) => {
+ipcMain.handle('boards:start', (_e, cwd, id) => startBoardCard(cwd, id));
+
+// Entrega o card ao agente da coluna dele (Iniciar tarefa, na janela ou no celular).
+async function startBoardCard(cwd, id) {
   const card = (boards[cwd] || []).find((c) => c.id === id);
   const target = card && columnAgent(cwd, card);
   if (!target || (card.startedAt && !card.recurrence) || startingCards.has(id)) return { cards: boards[cwd] || [] };
@@ -1705,7 +1823,7 @@ ipcMain.handle('boards:start', async (_e, cwd, id) => {
     saveAgents();
   }
   return { cards: boards[cwd] || [], error };
-});
+}
 
 // ---------- Tarefas recorrentes: o app entrega o card ao agente da coluna a cada x tempo ----------
 // Só roda com o app aberto e com o card na coluna de um agente. O que venceu com o app fechado
@@ -1788,13 +1906,18 @@ function normalizeUrl(raw) {
   return '';
 }
 
-ipcMain.handle('agents:setTask', (_e, id, task) => {
-  const agent = findAgent(id);
-  if (!agent) return null;
+function setAgentTask(agent, task) {
   const text = String(task?.text || '').trim().slice(0, 60);
   const url = normalizeUrl(task?.url);
   agent.task = text || url ? { text: text || url, url } : null;
   saveAgents();
+  return agent.task;
+}
+
+ipcMain.handle('agents:setTask', (_e, id, task) => {
+  const agent = findAgent(id);
+  if (!agent) return null;
+  setAgentTask(agent, task);
   return publicAgent(agent);
 });
 
@@ -1808,7 +1931,9 @@ ipcMain.handle('agents:delete', (_e, id) => {
     delete card.startedAt;
   }
   agents = agents.filter((a) => a.id !== id);
+  screens.close(id);
   saveAgents();
+  remoteAgentsChanged();
 });
 
 // Últimas tarefas: as registradas pelos hooks; para agentes antigos, as do histórico da sessão.
@@ -1863,11 +1988,293 @@ ipcMain.on('pty:write', (_e, id, data) => {
 });
 
 ipcMain.on('pty:resize', (_e, id, cols, rows) => {
-  if (cols > 0 && rows > 0) running.get(id)?.resize(cols, rows);
+  if (!(cols > 0 && rows > 0) || !running.has(id)) return;
+  running.get(id).resize(cols, rows);
+  screens.resize(id, cols, rows);
 });
 
 ipcMain.on('open:external', (_e, url) => {
   if (/^https?:\/\//.test(url)) shell.openExternal(url);
+});
+
+// ---------- Acesso pelo celular ----------
+// Página servida na rede (Wi-Fi ou Tailscale), pareada por QR code com um token. Ela lê
+// os agentes e a tela do terminal de cada um e responde menus de aprovação e perguntas
+// andando com as setas até a opção escolhida: o Enter puro escolheria a opção marcada,
+// que nem sempre é "Yes" (no "confiar nesta pasta?" é "No, exit").
+
+const REMOTE_DIR = path.join(__dirname, 'remote');
+const remoteServer = remote.createRemote({
+  files: {
+    '/index.html': path.join(REMOTE_DIR, 'index.html'),
+    '/app.js': path.join(REMOTE_DIR, 'app.js'),
+    '/styles.css': path.join(REMOTE_DIR, 'styles.css'),
+    '/manifest.webmanifest': path.join(REMOTE_DIR, 'manifest.webmanifest'),
+    '/icon.png': path.join(__dirname, '..', 'build', 'icon.png'),
+    '/avatar.js': path.join(__dirname, 'renderer', 'vendor', 'habblaud-avatar.js'),
+  },
+  api: remoteApi(),
+});
+let remoteToken = null;
+let remoteError = null; // 'portInUse' | 'failed' quando o servidor não subiu
+let remoteFile = null;
+
+const KEYS = {
+  enter: '\r',
+  esc: '\x1b',
+  up: '\x1b[A',
+  down: '\x1b[B',
+  left: '\x1b[D',
+  right: '\x1b[C',
+  tab: '\t',
+  shiftTab: '\x1b[Z',
+  ctrlC: '\x03',
+  backspace: '\x7f',
+};
+const MENU_STEP_MS = 120; // tempo para a tela mostrar o cursor na opção nova
+
+function loadRemoteToken() {
+  remoteFile = path.join(app.getPath('userData'), 'remote.json');
+  try {
+    remoteToken = JSON.parse(fs.readFileSync(remoteFile, 'utf8')).token || null;
+  } catch {}
+  if (!remoteToken) rotateRemoteToken();
+}
+
+function rotateRemoteToken() {
+  remoteToken = remote.newToken();
+  fs.mkdirSync(path.dirname(remoteFile), { recursive: true });
+  fs.writeFileSync(remoteFile, JSON.stringify({ token: remoteToken }, null, 2), { mode: 0o600 });
+  remoteServer.setToken(remoteToken);
+}
+
+async function applyRemote() {
+  const want = settings.remoteEnabled;
+  if (!want) {
+    remoteServer.stop();
+    remoteError = null;
+  } else if (!remoteServer.running() || remoteServer.port() !== settings.remotePort) {
+    const result = await remoteServer.start({ port: settings.remotePort, token: remoteToken });
+    remoteError = result.error || null;
+  }
+  send('remote:status', await remoteStatus());
+}
+
+async function remoteStatus() {
+  const port = remoteServer.port();
+  const links = port
+    ? await Promise.all(
+        remote.addresses().map(async ({ address, kind, iface }) => {
+          const url = `http://${address}:${port}/#k=${remoteToken}`;
+          return { kind, iface, address, url, qr: await QRCode.toDataURL(url, { margin: 1, width: 240 }) };
+        }),
+      )
+    : [];
+  return {
+    enabled: settings.remoteEnabled,
+    running: remoteServer.running(),
+    port: settings.remotePort,
+    error: remoteError,
+    clients: remoteServer.clients(),
+    links,
+  };
+}
+
+// Avisa o celular do que mudou; ele busca o resto. A tela de um agente muda muito:
+// no máximo um aviso a cada 250 ms por agente.
+let remoteAgentsTimer = null;
+function remoteAgentsChanged() {
+  if (remoteAgentsTimer) return;
+  remoteAgentsTimer = setTimeout(() => {
+    remoteAgentsTimer = null;
+    remoteServer.broadcast('agents');
+  }, 150);
+}
+
+const screenTimers = new Map();
+function remoteScreenChanged(id) {
+  if (screenTimers.has(id)) return;
+  screenTimers.set(
+    id,
+    setTimeout(() => {
+      screenTimers.delete(id);
+      remoteServer.broadcast('screen', { id });
+    }, 250),
+  );
+}
+
+function remoteNotify(channel, args) {
+  if (!remoteServer.clients()) return;
+  switch (channel) {
+    case 'pty:data':
+      return remoteScreenChanged(args[0]);
+    case 'agent:activity':
+    case 'agent:attention':
+    case 'agent:task':
+    case 'agent:background':
+    case 'pty:exit':
+      return remoteAgentsChanged();
+    case 'boards:updated':
+    case 'boards:pending':
+      return remoteServer.broadcast('boards');
+  }
+}
+
+function remoteAgent(a) {
+  const on = running.has(a.id);
+  return {
+    id: a.id,
+    name: a.name,
+    profession: a.profession || '',
+    cwd: a.cwd,
+    office: officeName(a.cwd),
+    provider: providerOf(a),
+    appearance: a.appearance || null,
+    running: on,
+    activity: on ? activity.get(a.id) || null : null,
+    attention: attention.get(a.id) || null,
+    waiting: on && waitingForUser.has(a.id),
+    // Menu aberto na tela: o hook de aviso chega uns segundos depois dele.
+    menu: on && !!screens.menu(a.id),
+    task: a.task || null,
+    background: on ? background.list(a.id).length : 0,
+  };
+}
+
+function remoteApi() {
+  const runningAgent = (id) => (running.has(id) ? findAgent(id) : null);
+  return {
+    hello: () => ({ me: { name: me.name, appearance: me.appearance || null }, i18n: i18n.bundle() }),
+
+    state: () => ({
+      me: { name: me.name, appearance: me.appearance || null },
+      offices: officeOrder,
+      officeNames: Object.fromEntries([...new Set(agents.map((a) => a.cwd))].map((cwd) => [cwd, officeName(cwd)])),
+      agents: agents.map(remoteAgent),
+    }),
+
+    async agent(id) {
+      const agent = findAgent(id);
+      if (!agent) return null;
+      const on = running.has(id);
+      if (on) await screens.settled(id);
+      const menu = on ? screens.menu(id) : null;
+      const tasks = (agent.tasks || []).filter((x) => !String(x.text).startsWith('<')).slice(0, 5);
+      return {
+        agent: remoteAgent(agent),
+        screen: screens.text(id),
+        menu,
+        tool: on && (menu || waitingForUser.has(id) || attention.get(id) === 'approval') ? lastTool.get(id) || null : null,
+        tasks,
+        canResume: !on && !!sessionFileOf(agent),
+      };
+    },
+
+    // Escolhe a opção n do menu aberto: setas até ela, confere na tela e só então Enter.
+    async choose(id, n) {
+      const proc = running.get(id);
+      if (!proc) return { error: 'notRunning' };
+      await screens.settled(id);
+      const menu = screens.menu(id);
+      if (!menu) return { error: 'noMenu' };
+      if (!menu.options.some((o) => o.n === n)) return { error: 'noOption' };
+      const keys = keysTo(menu, n);
+      if (keys) {
+        proc.write(keys);
+        await sleep(MENU_STEP_MS + 40 * Math.abs(n - menu.selected));
+        await screens.settled(id);
+        if (screens.menu(id)?.selected !== n || running.get(id) !== proc) return { error: 'menuMoved' };
+      }
+      proc.write('\r');
+      markSeen(id);
+      return { ok: true };
+    },
+
+    // Teclas soltas (setas, Esc, Enter...) e texto digitado, sem Enter no fim.
+    keys(id, { key, text }) {
+      const proc = running.get(id);
+      if (!proc) return { error: 'notRunning' };
+      let data = '';
+      if (typeof key === 'string' && KEYS[key]) data = KEYS[key];
+      else if (typeof text === 'string') data = text.replace(/[\x00-\x1f\x7f-\x9f]/g, '');
+      if (!data) return { error: 'empty' };
+      noteTyping(id, data);
+      proc.write(data);
+      if (key === 'enter' || key === 'esc') markSeen(id);
+      return { ok: true };
+    },
+
+    // Um pedido novo, como se fosse digitado e enviado na janela. Inicia o agente se ele estiver fora.
+    async message(id, rawText) {
+      const agent = findAgent(id);
+      if (!agent) return null;
+      const text = cleanTask(rawText);
+      if (!text) return { error: 'empty' };
+      if (!running.has(id) && !win) return { error: 'noWindow' };
+      if (deliveringTo.has(id)) return { error: 'busy' };
+      deliveringTo.add(id);
+      try {
+        const { error } = await deliverToAgent(agent, text);
+        if (error) return { error };
+      } finally {
+        deliveringTo.delete(id);
+      }
+      markSeen(id);
+      return { ok: true };
+    },
+
+    async start(id, resume) {
+      const agent = findAgent(id);
+      if (!agent) return null;
+      if (running.has(id)) return { ok: true };
+      if (folderMissing(agent.cwd)) return { error: 'folderMissing' };
+      if (!win) return { error: 'noWindow' };
+      // Não espera o agente ficar pronto: uma pergunta na abertura (confiar na pasta)
+      // segura o início, e o celular precisa ver a tela para responder.
+      send('agent:autostart', id, { resume });
+      for (let i = 0; i < 30 && !running.has(id); i++) await sleep(100);
+      return running.has(id) ? { ok: true } : { error: 'notReady' };
+    },
+
+    stop(id) {
+      if (!runningAgent(id)) return { ok: true };
+      stopAgent(id);
+      send('pty:exit', id, 0);
+      return { ok: true };
+    },
+
+    boards: () => ({
+      offices: Object.keys(boards).map((cwd) => {
+        const columns = boardColumns(cwd);
+        const known = new Set(columns.map((c) => c.id));
+        const cards = boards[cwd].map((c) => ({
+          id: c.id,
+          title: c.title,
+          column: known.has(c.column) ? c.column : 'todo',
+          startedAt: c.startedAt || null,
+          recurring: !!c.recurrence,
+          hasDetails: !!c.hasDetails,
+          starting: startingCards.has(c.id),
+        }));
+        return { cwd, name: officeName(cwd), columns, cards };
+      }),
+    }),
+
+    async startCard(cwd, id) {
+      if (!boards[cwd]?.some((c) => c.id === id)) return null;
+      const promise = startBoardCard(cwd, id);
+      pushBoard(cwd);
+      const { error } = await promise;
+      pushBoard(cwd);
+      return error ? { error } : { ok: true };
+    },
+  };
+}
+
+ipcMain.handle('remote:status', () => remoteStatus());
+ipcMain.handle('remote:rotate', async () => {
+  rotateRemoteToken();
+  return remoteStatus();
 });
 
 // ---------- Ciclo de vida ----------
@@ -1882,7 +2289,9 @@ app.whenReady().then(async () => {
   loadUsage();
   await startHookServer();
   loadAgents();
+  loadRemoteToken();
   createWindow();
+  applyRemote();
   reportStoreProblems();
   refreshUsage();
   // Sem agente respondendo (o Codex nunca responde aqui), os números ficariam parados.
@@ -1899,4 +2308,7 @@ app.on('window-all-closed', () => {
   app.quit();
 });
 
-app.on('before-quit', killAll);
+app.on('before-quit', () => {
+  killAll();
+  remoteServer.stop();
+});

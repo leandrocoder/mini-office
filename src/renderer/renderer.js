@@ -112,20 +112,41 @@ function paintTask(el, task) {
   el.title = task.url ? `${task.text}\n${task.url}` : task.text;
 }
 
-// Quadradinho no canto do avatar com a inicial da senioridade.
-function paintBadge(el, def) {
-  const lvl = seniority(def);
-  el.textContent = lvl.short;
-  el.dataset.level = lvl.key;
-  el.title = `${lvl.label} · ${levelDetails(def)}`;
-}
-
 function paintLevel(el, def) {
   const lvl = seniority(def);
   el.textContent = lvl.label;
   el.dataset.level = lvl.key;
   el.title = levelDetails(def);
 }
+
+// ---------- Xícara de café (no escritório, sem tarefa) ----------
+
+const IDLE_KEYS = new Set(['idle', 'waiting', 'arrived']);
+
+// Xícara em pixel art, 12x12, com a fumaça. o = contorno, c = café, w = louça, g = sombra, s = fumaça.
+const COFFEE_PIXELS = [
+  '.....s......',
+  '....s..s....',
+  '.....s..s...',
+  '....s..s....',
+  '.oooooooo...',
+  '.occcccco...',
+  '.owwwwwgwww.',
+  '.owwwwwgo.w.',
+  '.owwwwwgo.w.',
+  '.owwwwwgwww.',
+  '..owwwgo....',
+  '...oooo.....',
+];
+const COFFEE_COLORS = { o: '#1b1c20', c: '#7a4a2a', w: '#f2efe8', g: '#c9c3b8', s: '#d8dae0' };
+const COFFEE_SVG = (() => {
+  const rects = COFFEE_PIXELS.flatMap((row, y) =>
+    [...row].map((ch, x) =>
+      COFFEE_COLORS[ch] ? `<rect x="${x}" y="${y}" width="1" height="1" fill="${COFFEE_COLORS[ch]}"${ch === 's' ? ' class="steam"' : ''}/>` : '',
+    ),
+  );
+  return `<svg viewBox="0 0 12 12" shape-rendering="crispEdges" aria-hidden="true">${rects.join('')}</svg>`;
+})();
 
 // ---------- Lista lateral ----------
 
@@ -134,10 +155,10 @@ function renderItem(agent) {
     const item = document.createElement('li');
     item.className = 'agent';
     item.innerHTML = `
-      <span class="avatar"><img alt="" draggable="false" /><span class="badge"></span></span>
+      <span class="avatar"><img alt="" draggable="false" /><span class="coffee" data-i18n-title="agent.idle">${COFFEE_SVG}</span></span>
       <div class="info">
         <div class="name-row"><span class="name"></span><span class="provider-tag" hidden>Codex</span><span class="bg-tasks" hidden></span></div>
-        <div class="profession"></div>
+        <div class="profession"><span class="level"></span><span class="role"></span></div>
         <div class="activity"></div>
         <a class="task-tag" hidden></a>
       </div>
@@ -169,12 +190,15 @@ function renderItem(agent) {
   const { item, def } = agent;
   item.querySelector('.name').textContent = def.name;
   item.querySelector('.provider-tag').hidden = def.provider !== 'codex';
-  paintBadge(item.querySelector('.badge'), def);
-  const prof = item.querySelector('.profession');
-  prof.textContent = def.profession || '';
-  prof.hidden = !def.profession;
+  // "Senior · Software Engineer"; sem cargo, só o nível.
+  paintLevel(item.querySelector('.profession .level'), def);
+  item.querySelector('.profession .role').textContent = def.profession || '';
+  // No escritório e sem tarefa: xícara no avatar. "Aguardando você" (terminou) não é algo
+  // que ele esteja fazendo, então a linha some e só a xícara fica.
+  const idle = agent.running && IDLE_KEYS.has(agent.activity?.key) && !agent.background?.length;
+  item.classList.toggle('idle', idle);
   const act = item.querySelector('.activity');
-  const doing = agent.running && agent.activity;
+  const doing = agent.running && agent.activity && !(idle && agent.activity.key === 'idle');
   act.textContent = doing ? `${agent.activity.emoji} ${agent.activity.text}` : '';
   act.title = act.textContent;
   act.hidden = !doing;
@@ -318,10 +342,13 @@ function layoutSidebar() {
             <div class="office-name"><span class="o-warn" hidden>⚠️</span><span class="o-live" aria-hidden="true" hidden>💻</span><span class="o-title"></span><span class="office-count"></span></div>
             <div class="office-desc"></div>
           </div>
+          <div class="office-actions">
           <button class="o-board" data-i18n-title="office.board"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3h3v10h-3zM6.5 3h3v6h-3zM10.5 3h3v8h-3z" /></svg></button>
+          <button class="o-memory" data-i18n-title="office.memory"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.5h6M5 13.5h6M3.5 4.5h9v7h-9zM6 4.5v7M10 4.5v7" /></svg></button>
           <button class="o-notes" data-i18n-title="office.notes"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h9v11h-9zM5.75 5.5h4.5M5.75 8h4.5M5.75 10.5h2.5" /></svg></button>
           <button class="o-add" data-i18n-title="office.addAgent">+</button>
           <button class="o-edit" data-i18n-title="office.edit">✎</button>
+          </div>
         </div>
         <ul></ul>`;
       applyI18n(section);
@@ -332,6 +359,10 @@ function layoutSidebar() {
       section.querySelector('.o-notes').addEventListener('click', (ev) => {
         ev.stopPropagation();
         toggleProjectNotes(cwd);
+      });
+      section.querySelector('.o-memory').addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        toggleMemory(cwd);
       });
       section.querySelector('.o-board').addEventListener('click', (ev) => {
         ev.stopPropagation();
@@ -759,7 +790,7 @@ async function startWork(id, resume = false) {
 
 // Outro agente passou uma tarefa para este, que estava fora: inicia sem tirar você de
 // onde está. O terminal escondido fica do tamanho do que está aberto.
-window.api.onAutoStart(async (id) => {
+window.api.onAutoStart(async (id, { resume = false } = {}) => {
   const agent = agents.get(id);
   if (!agent || agent.running) return;
   ensureTerminal(agent);
@@ -774,7 +805,7 @@ window.api.onAutoStart(async (id) => {
     const open = agents.get(activeId)?.term;
     if (open) agent.term.resize(open.cols, open.rows);
   }
-  if (!(await window.api.startAgent(id, agent.term.cols, agent.term.rows, false))) await startRefused(agent);
+  if (!(await window.api.startAgent(id, agent.term.cols, agent.term.rows, resume))) await startRefused(agent);
 });
 
 awayStart.addEventListener('click', () => startWork(activeId));
@@ -1367,6 +1398,9 @@ const sNotify = document.getElementById('s-notify');
 const sLanguage = document.getElementById('s-language');
 const sVisibility = document.getElementById('s-visibility');
 const sNotesAccess = document.getElementById('s-notes-access');
+const sRemote = document.getElementById('s-remote');
+const sRemotePort = document.getElementById('s-remote-port');
+const remoteStatusEl = document.getElementById('remote-status');
 let draftCwd = null; // pasta escolhida no formulário (caminho absoluto ou com ~)
 
 function setSettings(next) {
@@ -1405,6 +1439,8 @@ function fillSettingsForm(s) {
   sBadge.checked = s.dockBadge;
   sBounce.checked = s.dockBounce;
   sNotify.checked = s.notifications;
+  sRemote.checked = s.remoteEnabled;
+  sRemotePort.value = s.remotePort;
 }
 
 function showSettingsTab(name) {
@@ -1416,6 +1452,7 @@ function openSettings() {
   closeMenu();
   fillSettingsForm(settings);
   showSettingsTab('general');
+  window.api.remoteStatus().then(renderRemoteStatus);
   settingsModal.classList.remove('hidden');
   sLanguage.focus();
 }
@@ -1458,10 +1495,73 @@ settingsForm.addEventListener('submit', async (ev) => {
       dockBadge: sBadge.checked,
       dockBounce: sBounce.checked,
       notifications: sNotify.checked,
+      remoteEnabled: sRemote.checked,
+      remotePort: sRemotePort.value,
     }),
   );
   applyTerminalSettings();
   closeSettings();
+});
+
+// ---------- Acesso pelo celular ----------
+
+// Situação do servidor e um QR code por endereço (Wi-Fi e Tailscale).
+function renderRemoteStatus(status) {
+  const state = document.createElement('div');
+  state.className = 'remote-state';
+  if (status.error) {
+    state.classList.add('error');
+    state.textContent = t(`remote.error.${status.error}`, { port: status.port });
+  } else if (status.running) {
+    state.classList.add('on');
+    state.textContent = status.clients
+      ? t('remote.onWithClients', { count: status.clients })
+      : t('remote.on');
+  } else {
+    state.textContent = status.enabled ? t('remote.starting') : t('remote.off');
+  }
+  const links = document.createElement('div');
+  links.className = 'remote-links';
+  for (const link of status.links || []) {
+    const box = document.createElement('div');
+    box.className = 'remote-link';
+    const kind = document.createElement('span');
+    kind.className = 'kind';
+    kind.textContent = link.kind === 'tailscale' ? t('remote.viaTailscale') : t('remote.viaWifi', { iface: link.iface });
+    const img = document.createElement('img');
+    img.src = link.qr;
+    img.alt = t('remote.qrAlt');
+    const addr = document.createElement('span');
+    addr.className = 'addr';
+    addr.textContent = `${link.address}:${status.port}`;
+    box.append(kind, img, addr);
+    links.append(box);
+  }
+  if (status.running && !status.links?.length) {
+    const none = document.createElement('p');
+    none.className = 'hint';
+    none.textContent = t('remote.noNetwork');
+    links.append(none);
+  }
+  remoteStatusEl.replaceChildren(state, links);
+}
+
+// Liga, desliga e troca a porta na hora, para o QR code aparecer sem fechar os ajustes.
+async function saveRemoteSettings() {
+  const port = Number(sRemotePort.value);
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) return;
+  setSettings(await window.api.saveSettings({ remoteEnabled: sRemote.checked, remotePort: port }));
+}
+sRemote.addEventListener('change', saveRemoteSettings);
+sRemotePort.addEventListener('change', saveRemoteSettings);
+
+window.api.onRemoteStatus((status) => {
+  if (!settingsModal.classList.contains('hidden')) renderRemoteStatus(status);
+});
+
+document.getElementById('s-remote-rotate').addEventListener('click', async () => {
+  if (!confirm(t('remote.rotateConfirm'))) return;
+  renderRemoteStatus(await window.api.rotateRemoteToken());
 });
 
 // Só preenche o formulário com os padrões; vale quando você salvar.
@@ -1720,6 +1820,7 @@ function paintBoardButtons() {
 async function openBoard(cwd) {
   closeMenu();
   closeNotes();
+  closeMemory();
   boardCwd = cwd;
   boardCards = [];
   boardAdd.value = '';
@@ -2301,6 +2402,7 @@ function flushNotes() {
 function openNotes(view) {
   closeMenu();
   closeBoard();
+  closeMemory();
   flushNotes();
   notesView = view;
   setBackgroundInert(true);
@@ -2381,6 +2483,15 @@ notesText.addEventListener('input', () => {
   notesTimer = setTimeout(flushNotes, NOTES_SAVE_DELAY_MS);
 });
 
+// Um agente trocou a tarefa atual (a dele ou de outro) pelo MCP.
+window.api.onTaskChanged((id, task) => {
+  const agent = agents.get(id);
+  if (!agent) return;
+  agent.def = { ...agent.def, task };
+  renderItem(agent);
+  if (id === activeId) updateAway();
+});
+
 // Um agente editou notas pelo MCP. Se elas estão abertas, o texto da tela é trocado.
 window.api.onNotesChanged((target, text) => {
   if (target.cwd) {
@@ -2444,6 +2555,7 @@ document.addEventListener('keydown', (ev) => {
   }
   if (boardCwd && ev.key === 'Escape') return closeBoard();
   if (notesView && ev.key === 'Escape') return closeNotes();
+  if (memoryCwd && ev.key === 'Escape') return closeMemory();
   if ((ev.metaKey || ev.ctrlKey) && ev.key === 'k') {
     ev.preventDefault();
     closeMenu();
@@ -2861,6 +2973,236 @@ window.addEventListener('focus', renderStatusProject);
 
 // Trocou o idioma nos ajustes: refaz todos os textos sem recarregar a janela
 // (recarregar encerraria as sessões dos agentes).
+// ---------- Memória do Claude Code (só leitura) ----------
+
+const memoryEl = document.getElementById('memory');
+const memoryList = document.getElementById('memory-list');
+const memoryCode = document.getElementById('memory-code');
+
+let memoryCwd = null; // escritório com a memória aberta
+let memoryData = null; // { profiles: [{ profile, dir, shortDir, entries }], dirs }
+let memorySelected = null; // entry.path
+
+const MEMORY_TYPES = () => ({
+  index: t('memory.typeIndex'),
+  user: t('memory.typeUser'),
+  feedback: t('memory.typeFeedback'),
+  project: t('memory.typeProject'),
+  reference: t('memory.typeReference'),
+});
+
+function paintMemoryButtons() {
+  for (const [cwd, section] of officeEls) section.classList.toggle('memory-open', cwd === memoryCwd);
+}
+
+async function loadMemory() {
+  const cwd = memoryCwd;
+  const data = await window.api.listMemory(cwd);
+  if (memoryCwd !== cwd) return;
+  memoryData = data;
+  const all = data.profiles.flatMap((p) => p.entries);
+  if (!all.some((e) => e.path === memorySelected)) {
+    // Abre a primeira memória de verdade; o índice só se não tiver outra.
+    memorySelected = (all.find((e) => e.type !== 'index' && !e.missing) || all[0])?.path || null;
+  }
+  renderMemory();
+}
+
+function openMemory(cwd) {
+  closeMenu();
+  closeBoard();
+  closeNotes();
+  memoryCwd = cwd;
+  memoryData = null;
+  memorySelected = null;
+  setBackgroundInert(true);
+  memoryEl.classList.remove('hidden');
+  paintMemoryButtons();
+  renderMemory();
+  window.api.watchMemory(cwd);
+  loadMemory();
+}
+
+function closeMemory() {
+  if (!memoryCwd) return;
+  memoryCwd = null;
+  memoryData = null;
+  window.api.watchMemory(null);
+  memoryEl.classList.add('hidden');
+  setBackgroundInert(false);
+  paintMemoryButtons();
+  const agent = agents.get(activeId);
+  if (agent?.running) agent.term?.focus();
+}
+
+function toggleMemory(cwd) {
+  if (memoryCwd === cwd) closeMemory();
+  else openMemory(cwd);
+}
+
+function renderMemory() {
+  if (!memoryCwd) return;
+  document.getElementById('memory-title').textContent = officeOf(memoryCwd).name;
+  const profiles = memoryData?.profiles || [];
+  const count = profiles.reduce((n, p) => n + p.entries.filter((e) => e.type !== 'index').length, 0);
+  const one = count === 1;
+  document.getElementById('memory-sub').textContent = memoryData
+    ? `${t('office.memory')} · ${t(one ? 'memory.countOne' : 'memory.count', { n: count })}`
+    : t('office.memory');
+
+  const empty = document.getElementById('memory-empty');
+  const body = document.getElementById('memory-body');
+  const none = !!memoryData && !profiles.length;
+  empty.hidden = !none;
+  body.hidden = none;
+  if (none) {
+    empty.replaceChildren(
+      Object.assign(document.createElement('p'), { textContent: t('memory.empty') }),
+      ...memoryData.dirs.map((d) => Object.assign(document.createElement('code'), { textContent: d })),
+    );
+    return;
+  }
+
+  const types = MEMORY_TYPES();
+  const many = profiles.length > 1;
+  const items = [];
+  for (const prof of profiles) {
+    if (many) {
+      const head = document.createElement('div');
+      head.className = 'memory-profile';
+      head.textContent = prof.profile;
+      head.title = prof.shortDir;
+      items.push(head);
+    }
+    for (const entry of prof.entries) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'memory-item';
+      row.classList.toggle('selected', entry.path === memorySelected);
+      row.classList.toggle('missing', !!entry.missing);
+      const top = document.createElement('div');
+      top.className = 'memory-item-top';
+      const name = document.createElement('span');
+      name.className = 'memory-name';
+      name.textContent = entry.name;
+      top.append(name);
+      if (entry.type) {
+        const tag = document.createElement('span');
+        tag.className = 'memory-type';
+        tag.dataset.type = entry.type;
+        tag.textContent = types[entry.type] || entry.type;
+        top.append(tag);
+      }
+      row.append(top);
+      const desc = entry.missing ? t('memory.missing') : entry.unlisted ? t('memory.unlisted') : entry.description;
+      if (desc) {
+        const d = document.createElement('div');
+        d.className = 'memory-desc';
+        d.textContent = desc;
+        row.append(d);
+      }
+      row.title = entry.description || entry.name;
+      row.addEventListener('click', () => {
+        memorySelected = entry.path;
+        renderMemory();
+      });
+      items.push(row);
+    }
+  }
+  memoryList.replaceChildren(...items);
+
+  const entry = profiles.flatMap((p) => p.entries).find((e) => e.path === memorySelected);
+  const file = document.getElementById('memory-file');
+  file.textContent = entry ? entry.path.replace(/^\/Users\/[^/]+/, '~') : '';
+  file.title = entry?.path || '';
+  const key = entry ? `${entry.path}\n${entry.content}` : '';
+  if (memoryCode.dataset.key !== key) {
+    const { scrollTop } = memoryCode;
+    const same = memoryCode.dataset.path === (entry?.path || '');
+    memoryCode.dataset.key = key;
+    memoryCode.dataset.path = entry?.path || '';
+    memoryCode.innerHTML = entry ? highlightMarkdown(entry.content) + (entry.truncated ? `<div class="md-line md-cut">${escapeHtml(t('memory.truncated'))}</div>` : '') : '';
+    memoryCode.scrollTop = same ? scrollTop : 0;
+  }
+}
+
+// ---------- Markdown como num editor (cores no fonte, sem preview) ----------
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+}
+
+const span = (cls, text) => `<span class="md-${cls}">${escapeHtml(text)}</span>`;
+
+// Trechos dentro da linha: `código`, **negrito**, *itálico*, [[link]], [texto](url), URLs.
+const MD_INLINE =
+  /(`+)([^`]+?)\1|(\*\*|__)(?=\S)(.+?)\3|(\[\[)([^\]]+)(\]\])|(\[)([^\]]*)(\]\()([^)\s]*)(\))|(?<![\w*])([*_])(?=[^\s*_])(.+?)\13(?![\w*])|(https?:\/\/[^\s)>\]]+)/g;
+
+function mdInline(text) {
+  let out = '';
+  let last = 0;
+  for (const m of text.matchAll(MD_INLINE)) {
+    out += escapeHtml(text.slice(last, m.index));
+    last = m.index + m[0].length;
+    if (m[1]) out += span('punct', m[1]) + span('code', m[2]) + span('punct', m[1]);
+    else if (m[3]) out += `<span class="md-bold">${span('punct', m[3])}${mdInline(m[4])}${span('punct', m[3])}</span>`;
+    else if (m[5]) out += span('punct', m[5]) + span('link', m[6]) + span('punct', m[7]);
+    else if (m[8]) out += span('punct', m[8]) + span('link', m[9]) + span('punct', m[10]) + span('url', m[11]) + span('punct', m[12]);
+    else if (m[13]) out += `<span class="md-italic">${span('punct', m[13])}${mdInline(m[14])}${span('punct', m[13])}</span>`;
+    else out += span('url', m[15]);
+  }
+  return out + escapeHtml(text.slice(last));
+}
+
+function mdLine(line, state) {
+  if (state.front) {
+    if (/^---\s*$/.test(line)) {
+      state.front = false;
+      return span('punct', line);
+    }
+    const kv = line.match(/^(\s*)([\w.-]+)(:)(.*)$/);
+    if (kv) return escapeHtml(kv[1]) + span('key', kv[2]) + span('punct', kv[3]) + span('string', kv[4]);
+    return span('string', line);
+  }
+  const fence = line.match(/^(\s*)(```+|~~~+)(.*)$/);
+  if (state.fence) {
+    if (fence && fence[2][0] === state.fence[0] && fence[2].length >= state.fence.length && !fence[3].trim()) {
+      state.fence = null;
+      return escapeHtml(fence[1]) + span('punct', fence[2]);
+    }
+    return span('code', line);
+  }
+  if (fence) {
+    state.fence = fence[2];
+    return escapeHtml(fence[1]) + span('punct', fence[2]) + span('lang', fence[3]);
+  }
+  const head = line.match(/^(#{1,6})(\s.*|)$/);
+  if (head) return `<span class="md-heading">${span('punct', head[1])}${mdInline(head[2])}</span>`;
+  if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) return span('punct', line);
+  const quote = line.match(/^(\s*>+)(.*)$/);
+  if (quote) return span('punct', quote[1]) + `<span class="md-quote">${mdInline(quote[2])}</span>`;
+  const item = line.match(/^(\s*)([-*+]|\d+[.)])(\s+)(\[[ xX]\]\s)?(.*)$/);
+  if (item) return escapeHtml(item[1]) + span('list', item[2]) + item[3] + (item[4] ? span('list', item[4]) : '') + mdInline(item[5]);
+  return mdInline(line);
+}
+
+function highlightMarkdown(text) {
+  const lines = text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n');
+  const state = { front: /^---\s*$/.test(lines[0] || ''), fence: null };
+  return lines
+    .map((line, i) => {
+      const html = i === 0 && state.front ? span('punct', line) : mdLine(line, state);
+      return `<div class="md-line"><span class="md-ln">${i + 1}</span><span class="md-text">${html || ' '}</span></div>`;
+    })
+    .join('');
+}
+
+document.getElementById('memory-close').addEventListener('click', closeMemory);
+document.getElementById('memory-reload').addEventListener('click', () => memoryCwd && loadMemory());
+window.api.onMemoryChanged((cwd) => {
+  if (cwd === memoryCwd) loadMemory();
+});
+
 function relocalize(bundle) {
   i18n = bundle;
   applyI18n();
@@ -2876,6 +3218,10 @@ function relocalize(bundle) {
   updateAway();
   renderSearch();
   renderMe();
+  if (memoryCwd) {
+    delete memoryCode.dataset.key; // o aviso de arquivo cortado muda de idioma
+    renderMemory();
+  }
   if (!modal.classList.contains('hidden')) {
     const id = editingId;
     fTitle.textContent = t(editingMe ? 'me.editTitle' : id ? 'form.editTitle' : 'form.newTitle');

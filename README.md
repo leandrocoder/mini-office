@@ -23,9 +23,9 @@ o agente inicia, retoma, compacta ou faz `/clear` (que cria uma sessão nova), o
 também continua a conversa.
 
 Modelo e effort são escolhidos por agente (`--model` / `--effort`; "Padrão do
-Claude" não passa nada). A combinação vira um selo de senioridade na lista e na
-tela de ausência. A pontuação é a do modelo (haiku 0, sonnet 2, opus 3, fable 4)
-mais a do effort (low 0 até max 4), e o padrão conta como opus/high. Os selos ficam assim: 7 ou
+Claude" não passa nada). A combinação vira um nível de senioridade, mostrado antes do
+cargo na lista ("Senior · Software Engineer", ou só "Senior" sem cargo) e na tela de ausência. A pontuação é a do modelo (haiku 0, sonnet 2, opus 3, fable 4)
+mais a do effort (low 0 até max 4), e o padrão conta como opus/high. Os níveis ficam assim: 7 ou
 mais é **Principal**, 6 é **Staff**, 5 é **Senior**, 3 ou 4 é **Mid-level** e abaixo disso é **Junior**.
 
 Cada agente também tem um visual em pixel art (pele, cabelo, barba, olhos,
@@ -56,7 +56,7 @@ No Codex, as mesmas coisas funcionam por outros caminhos (`src/providers.js`):
 - **Sessão**: o Codex escolhe o id, que chega nos hooks depois do primeiro pedido. Sem pedido não
   há sessão para continuar. Os arquivos ficam em `~/.codex*/sessions/`.
 - **Modelos**: a lista vem de `models_cache.json`, o cache do próprio Codex, lida ao abrir o app.
-  Eles contam como opus no selo de senioridade.
+  Eles contam como opus na senioridade.
 - **Tarefas em background**: o anel com o número de tarefas só existe para o Claude.
 
 ## Atividade e últimas tarefas
@@ -154,6 +154,47 @@ notificações de apps assim (`UNErrorDomain error 1`). Quando isso acontece, o
 app manda a notificação pelo `osascript`: ela aparece normalmente, mas em nome
 do Editor de Scripts, e clicar nela não abre o agente. Se não aparecer nada,
 libere o Editor de Scripts em Ajustes do Sistema → Notificações.
+
+## Celular
+
+Em **Ajustes → Celular** você liga o acesso pelo celular. O app passa a servir uma página na
+sua rede (porta 4517 por padrão) e mostra um QR code para cada endereço do Mac: um do Wi-Fi e,
+se o Tailscale estiver ligado, um do Tailscale. Leia o QR code com a câmera e a página abre já
+pareada. No iPhone, **Compartilhar → Adicionar à Tela de Início** abre ela como um app.
+
+Na página:
+
+- **Agentes**: a lista por escritório, com o que cada um está fazendo. Quem está esperando você
+  (aprovação, pergunta ou menu aberto na tela) sobe para **Esperando você**, e a página vibra e avisa
+  quando alguém novo entra ali.
+- **Um agente**: a ferramenta que ele quer usar (o comando, o arquivo), as opções do menu aberto
+  como botões, a tela do terminal, teclas (`↑` `↓` `⏎` `Esc` `Tab` `⇧Tab` `^C`) e um campo de texto.
+  **Enviar** manda o texto como um pedido seu (cola e aperta Enter, como uma tarefa do quadro);
+  **Só digitar** escreve no terminal sem Enter, para responder um "Other" de uma pergunta. Fora do
+  escritório, dá para iniciar o trabalho ou continuar a última sessão.
+- **Quadro**: os cards pendentes de cada escritório, com **Iniciar tarefa** nos que estão na coluna
+  de um agente.
+
+Como uma opção é escolhida: o app lê a tela do terminal (uma cópia invisível dele no processo
+principal, `src/screens.js`, com `@xterm/headless`) e acha o menu aberto (`src/menu.js`). Ao tocar
+numa opção, ele anda com as setas até ela, confere na tela que o cursor chegou lá e só então manda o
+Enter. Um Enter direto escolheria a opção marcada, que nem sempre é a de cima: no "confiar nesta
+pasta?" do Claude Code a marcada é **No, exit**. Se a tela mudar no meio, a escolha é cancelada e a
+página avisa. Funciona com os menus do Claude Code (aprovação, perguntas, menus sem número) e do Codex.
+
+Segurança:
+
+- Toda chamada da página leva o token do QR code. Sem ele o servidor responde 401, e depois de 20
+  tentativas erradas em 10 minutos o endereço fica bloqueado. O token fica em
+  `~/Library/Application Support/mini-office/remote.json`, e **Gerar código novo** troca o token e
+  derruba na hora quem estava conectado.
+- A página fala só com o Mac, por HTTP na rede local. Nada passa por servidor de terceiros. Fora de
+  casa, use o Tailscale (ele cifra a conexão entre os aparelhos). Não abra a porta no roteador.
+- Na primeira vez o macOS pode perguntar se o Mini Office aceita conexões de entrada. Sem permitir,
+  o celular não conecta.
+
+Limites: a página só recebe avisos enquanto está aberta (sem notificação push com o celular
+bloqueado) e precisa da janela do Mini Office aberta no Mac para iniciar um agente que está fora.
 
 ## Tarefa atual
 
@@ -262,6 +303,16 @@ As notas do projeto ficam no `office.json` e as do agente no arquivo dele. As do
 do agente são apagadas se ele for demitido, com um aviso na confirmação. Os agentes não leem
 as notas.
 
+## Memória do Claude
+
+O ícone de arquivo no cabeçalho do escritório abre a memória que o Claude Code guardou
+para a pasta dele (`<perfil>/projects/<pasta>/memory`), em todos os perfis (`~/.claude`,
+`~/.claude-personal`...). À esquerda fica a lista na ordem do `MEMORY.md`, com nome,
+descrição e tipo; memórias citadas no índice sem arquivo aparecem apagadas, e as que
+não estão no índice vão para o fim. À direita, o arquivo inteiro como no editor do VS Code,
+com cores no Markdown e números de linha (não é preview). Só leitura. A tela atualiza
+sozinha quando os arquivos mudam, e o ↻ recarrega.
+
 ## Barra de cima
 
 A barra de cima segura a janela para arrastar. À esquerda ficam **voltar** e
@@ -288,6 +339,9 @@ Cada agente recebe estas ferramentas do Mini Office (MCP, sem pedir aprovação)
 - `read_notes` / `edit_notes`: leem e editam notas (as do próprio agente, as do
   projeto, as de outro agente pelo id ou as de outro projeto pela pasta). A edição
   troca o texto todo ou acrescenta no fim, e a tela de notas atualiza na hora.
+- `set_current_task`: define a tarefa atual (texto curto + link opcional) que aparece
+  embaixo do nome de um agente. Sem `agent_id` é a do próprio agente; com o id, a de
+  um colega. Texto e link vazios limpam.
 
 Em **Ajustes → Agentes** você escolhe se cada agente enxerga todos os agentes ou só
 os da mesma pasta, e quais notas ele pode ler e editar: só as próprias; as próprias e
@@ -383,6 +437,8 @@ Valores iniciais dos ajustes (vale o que não foi mudado na tela de ajustes):
 - `src/i18n.js` e `src/locales/*.json`: idiomas do app
 - `scripts/check-i18n.js`: confere se todos os idiomas têm as mesmas chaves
 - `src/mcp.js`: servidor MCP mínimo das ferramentas da equipe
+- `src/remote.js` e `src/remote/`: servidor e página do acesso pelo celular
+- `src/screens.js` e `src/menu.js`: cópia da tela de cada terminal e leitura do menu de opções aberto
 - `src/background.js`: tarefas em background de cada agente (lidas do histórico da sessão)
 - `src/preload.js`: ponte segura entre a interface e o processo principal
 - `src/renderer/`: interface (lista lateral + xterm.js)

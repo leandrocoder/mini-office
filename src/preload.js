@@ -35,6 +35,10 @@ contextBridge.exposeInMainWorld('api', {
   deleteAgent: (id) => ipcRenderer.invoke('agents:delete', id),
   setProjectNotes: (cwd, text) => ipcRenderer.invoke('notes:setProject', cwd, text),
   setAgentNotes: (id, text) => ipcRenderer.invoke('notes:setAgent', id, text),
+  onTaskChanged: (cb) => ipcRenderer.on('agent:task', (_e, id, task) => cb(id, task)),
+  listMemory: (cwd) => ipcRenderer.invoke('memory:list', cwd),
+  watchMemory: (cwd) => ipcRenderer.invoke('memory:watch', cwd),
+  onMemoryChanged: (cb) => ipcRenderer.on('memory:changed', (_e, cwd) => cb(cwd)),
   onNotesChanged: (cb) => ipcRenderer.on('notes:changed', (_e, target, text) => cb(target, text)),
   onPendingOffices: (cb) => ipcRenderer.on('boards:pending', (_e, cwds) => cb(cwds)),
   listCards: (cwd) => ipcRenderer.invoke('boards:list', cwd),
@@ -53,7 +57,7 @@ contextBridge.exposeInMainWorld('api', {
   onActivity: (cb) => ipcRenderer.on('agent:activity', (_e, id, act) => cb(id, act)),
   onAttention: (cb) => ipcRenderer.on('agent:attention', (_e, id, kind) => cb(id, kind)),
   onBackground: (cb) => ipcRenderer.on('agent:background', (_e, id, tasks) => cb(id, tasks)),
-  onAutoStart: (cb) => ipcRenderer.on('agent:autostart', (_e, id) => cb(id)),
+  onAutoStart: (cb) => ipcRenderer.on('agent:autostart', (_e, id, opts) => cb(id, opts || {})),
   onFocusAgent: (cb) => ipcRenderer.on('agent:focus', (_e, id) => cb(id)),
   setViewing: (id) => ipcRenderer.send('agents:viewing', id),
   restartAgent: (id, cols, rows) => ipcRenderer.invoke('agents:restart', id, cols, rows),
@@ -64,6 +68,10 @@ contextBridge.exposeInMainWorld('api', {
   onExit: (cb) => ipcRenderer.on('pty:exit', (_e, id, code) => cb(id, code)),
 
   openExternal: (url) => ipcRenderer.send('open:external', url),
+
+  remoteStatus: () => ipcRenderer.invoke('remote:status'),
+  rotateRemoteToken: () => ipcRenderer.invoke('remote:rotate'),
+  onRemoteStatus: (cb) => ipcRenderer.on('remote:status', (_e, status) => cb(status)),
 
   // Caminho real de um arquivo solto na janela (drag & drop).
   pathForFile: (file) => webUtils.getPathForFile(file),

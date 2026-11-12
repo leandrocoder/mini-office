@@ -96,6 +96,25 @@
           </section>
           <textarea id="notes-text" spellcheck="false" data-i18n-placeholder="notes.placeholder"></textarea>
         </div>
+        <div id="memory" class="hidden">
+          <div class="notes-head">
+            <div class="notes-heading">
+              <h2 id="memory-title"></h2>
+              <span id="memory-sub"></span>
+            </div>
+            <span class="spacer"></span>
+            <button id="memory-reload" type="button" data-i18n-title="memory.reload" data-i18n-aria-label="memory.reload">↻</button>
+            <button id="memory-close" type="button" data-i18n-title="memory.close" data-i18n-aria-label="memory.close">×</button>
+          </div>
+          <div id="memory-empty" class="hint" hidden></div>
+          <div id="memory-body">
+            <nav id="memory-list"></nav>
+            <section id="memory-view">
+              <div id="memory-file"></div>
+              <div id="memory-code" class="md-editor"></div>
+            </section>
+          </div>
+        </div>
         <div id="empty">
           <p data-i18n="empty.none"></p>
           <button id="empty-new" data-i18n="empty.create"></button>
@@ -318,6 +337,7 @@
           <button type="button" role="tab" data-tab="agents" data-i18n="settings.tab.agents"></button>
           <button type="button" role="tab" data-tab="terminal" data-i18n="settings.tab.terminal"></button>
           <button type="button" role="tab" data-tab="alerts" data-i18n="settings.tab.alerts"></button>
+          <button type="button" role="tab" data-tab="remote" data-i18n="settings.tab.remote"></button>
           <button type="button" role="tab" data-tab="about" data-i18n="settings.tab.about"></button>
         </nav>
 
@@ -413,6 +433,21 @@
           <label class="check"><input id="s-bounce" type="checkbox" /> <span data-i18n="settings.dockBounce"></span></label>
           <label class="check"><input id="s-notify" type="checkbox" /> <span data-i18n="settings.notifications"></span></label>
           <p class="hint" data-i18n="settings.alertsHint"></p>
+        </section>
+
+        <section class="settings-pane hidden" data-pane="remote">
+          <p class="hint settings-intro" data-i18n="remote.intro"></p>
+          <label class="check"><input id="s-remote" type="checkbox" /> <span data-i18n="remote.enable"></span></label>
+          <div class="level-row">
+            <div class="level-field">
+              <label for="s-remote-port" data-i18n="remote.port"></label>
+              <input id="s-remote-port" type="number" min="1024" max="65535" step="1" required />
+            </div>
+          </div>
+          <div id="remote-status" class="remote-status"></div>
+          <p class="hint" data-i18n="remote.tailscaleHint"></p>
+          <p class="hint" data-i18n="remote.securityHint"></p>
+          <button type="button" id="s-remote-rotate" data-i18n="remote.rotate"></button>
         </section>
 
         <section class="settings-pane hidden" data-pane="about">
