@@ -23,6 +23,7 @@ const worktrees = require('./worktrees');
 const tokens = require('./tokens');
 const checkpoints = require('./checkpoints');
 const triggers = require('./triggers');
+const search = require('./search');
 const { createRuns, lastAssistantText, clip } = require('./runs');
 const { keysTo } = require('./menu');
 const remote = require('./remote');
@@ -2443,6 +2444,17 @@ ipcMain.handle('agents:tasks', (_e, id) => {
 });
 
 // resume = true: "Continuar a última sessão"; senão começa uma conversa nova.
+// Busca no histórico das conversas de todos os agentes e nos cards dos quadros.
+ipcMain.handle('search:history', (_e, rawQuery) => {
+  const query = String(rawQuery || '').trim().slice(0, 200);
+  if (query.length < 3) return [];
+  const sources = agents.flatMap((a) => agentSessionFiles(a).map((file) => ({ file, agentId: a.id })));
+  const cards = Object.entries(boards).flatMap(([cwd, list]) =>
+    list.map((card) => ({ cwd, card, details: card.hasDetails ? store.readDetails(card.id) : '' })),
+  );
+  return [...search.searchCards(cards, query, 10), ...search.searchSessions(sources, query, 40)];
+});
+
 ipcMain.handle('agents:usage', (_e, id) => {
   const agent = findAgent(id);
   return agent ? agentUsage(agent) : null;

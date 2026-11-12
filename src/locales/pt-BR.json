@@ -535,5 +535,10 @@
   "board.triggerError.notReady": "{name} não ficou pronto",
   "board.triggerError.left": "{name} saiu do escritório",
   "settings.keepAwake": "Manter o Mac acordado enquanto houver tarefas recorrentes ou com gatilho",
-  "settings.keepAwakeHint": "As tarefas só rodam com o app aberto e o Mac acordado. Isto impede o Mac de dormir por inatividade enquanto houver um card recorrente ou com gatilho na coluna de um agente. Fechar a tampa ainda faz dormir."
+  "settings.keepAwakeHint": "As tarefas só rodam com o app aberto e o Mac acordado. Isto impede o Mac de dormir por inatividade enquanto houver um card recorrente ou com gatilho na coluna de um agente. Fechar a tampa ainda faz dormir.",
+  "search.history": "Nas conversas e tarefas",
+  "search.searching": "Buscando…",
+  "search.historyNone": "Nada nas conversas nem nas tarefas.",
+  "search.card": "Tarefa no quadro de {office}",
+  "search.youTo": "Você para {name}"
 }

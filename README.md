@@ -59,6 +59,18 @@ No Codex, as mesmas coisas funcionam por outros caminhos (`src/providers.js`):
   Eles contam como opus na senioridade.
 - **Tarefas em background**: o anel com o número de tarefas só existe para o Claude.
 
+## Outra CLI
+
+Além de Claude e Codex, um agente pode usar **Outra CLI** (Gemini CLI, Aider, Amp, Cursor...). O
+comando fica no agente (ou o padrão, em Ajustes). `{model}` vira o modelo digitado no formulário (a
+opção some se ele estiver vazio) e `{persona_file}` um arquivo com nome, profissão e instruções. Ex.:
+`gemini -m {model}`, `aider --model {model} --read {persona_file}`, `amp`, `cursor-agent`.
+
+Essas CLIs não mandam hooks, então o app lê o estado pelo terminal: pronto quando a saída para
+depois de abrir, trabalhando depois de um Enter, terminou depois de alguns segundos sem saída. Com
+isso funcionam a atividade, os avisos, o celular, o quadro e a entrega de tarefas. Não há "continuar
+a última sessão" nem as ferramentas da equipe (MCP).
+
 ## Atividade e últimas tarefas
 
 Cada sessão recebe hooks do Claude Code via `--settings` (SessionStart,
@@ -179,6 +191,44 @@ do branch. Num agente sem worktree, só o que ainda não tem commit na pasta. Os
   principal. Recusa se a pasta principal não está no branch base ou tem mudança sem commit, ou se o
   agente tem trabalho sem commit. Com conflito, desfaz o merge e avisa.
 
+## Checkpoints
+
+A cada pedido que o agente recebe, o app tira uma foto da pasta de trabalho dele: os arquivos com
+e sem commit (os ignorados pelo `.gitignore` ficam de fora). A foto é um commit solto em
+`refs/mini-office/checkpoints/<agente>/`, então não mexe no branch, no index nem no stash. Se nada
+mudou desde a última, não cria outra. Ficam as 40 mais novas por agente.
+
+Em **Mudanças…**, a lista **Checkpoints** mostra uma por pedido, com o texto dele. O ↺ deixa os
+arquivos e o branch como estavam naquela hora (commits do agente depois disso saem do branch).
+Antes de voltar, o app tira uma foto do estado atual, então dá para desfazer voltando para ela. Se
+outros agentes trabalham na mesma pasta (sem worktree), as mudanças deles voltam também.
+
+## Scripts do escritório
+
+Nos dados do escritório (✎):
+
+- **Script de setup**: roda uma vez em cada worktree novo de agente, no terminal dele, antes de ele
+  começar. Ex.: `npm install` e `cp "$MINI_OFFICE_ROOT/.env" .`.
+- **Script para rodar o app**: `⋯` → **Rodar app** abre ele numa janela do Terminal, na pasta do agente.
+
+Cada agente tem uma porta própria. O agente, o setup e o script de rodar recebem
+`MINI_OFFICE_PORT`, `MINI_OFFICE_ROOT` (a pasta principal do repositório) e `MINI_OFFICE_AGENT`;
+o de rodar recebe também `PORT`.
+
+## Consumo de tokens
+
+A tela de fora do escritório e o celular mostram quanto o agente gastou hoje, nos últimos 7 dias e
+no total, somando todas as sessões dele (o app guarda a lista). Cada card que termina mostra os tokens
+da execução dele. A conta é entrada nova + saída + escrita no cache, lida do histórico das sessões
+(`message.usage` no Claude, `token_count` no Codex). A leitura do cache fica de fora, porque é grande
+e barata. Não há valor em dólar.
+
+## Busca no histórico
+
+A busca do topo (`⌘K`), a partir de 3 letras, procura também nos pedidos e respostas de todas as
+sessões de todos os agentes e nos cards (título e detalhes), sem diferença de acento ou maiúscula.
+Clicar num resultado abre o agente ou o quadro.
+
 ## Celular
 
 Em **Ajustes → Celular** você liga o acesso pelo celular. O app passa a servir uma página na
@@ -277,6 +327,15 @@ pedido), **Em andamento**, **Esperando você** (aprovação ou pergunta), **Term
 **Parou** (a sessão acabou antes). O pedido é reconhecido pelo texto quando chega ao agente, então
 um card entregue no meio de outro pedido só começa quando o Claude pega ele da fila. Mover para
 **Concluído** continua manual; mover para outra coluna limpa o estado.
+
+### Gatilhos do GitHub
+
+No card, **Rodar quando…** faz a tarefa rodar sozinha quando algo acontece no GitHub, no repositório
+do escritório: **a CI falhar num PR meu** (de novo a cada commit novo do PR), **um PR pedir minha
+revisão** ou **uma issue for atribuída a mim**. O app consulta o `gh` a cada 5 minutos. A primeira
+consulta só registra o que já existe; o que aparecer depois vai para o agente da coluna, junto com o
+título e o link do evento, quando ele estiver livre (como nas recorrentes). O card mostra se está
+vigiando, quantos eventos estão na fila ou o erro (ex.: `gh` não logado).
 
 ### Tarefas recorrentes
 
@@ -454,6 +513,8 @@ O ⚙︎ no topo da lista (ou `⌘,`) abre os ajustes do app:
   agentes e o modelo/effort que já vêm escolhidos no formulário de novo agente.
 - **Terminal**: fonte, tamanho, linhas de histórico e cursor piscando. Muda na
   hora em todos os terminais abertos.
+- **Geral**: idioma e **Manter o Mac acordado** enquanto houver tarefas recorrentes ou com gatilho
+  na coluna de um agente (impede só o sono por inatividade; fechar a tampa ainda faz dormir).
 - **Avisos**: liga ou desliga o número no Dock, o ícone pulando e a notificação
   do sistema. O balão 💬 no avatar e o ícone no card aparecem sempre.
 
@@ -476,6 +537,7 @@ Valores iniciais dos ajustes (vale o que não foi mudado na tela de ajustes):
 - `scripts/check-i18n.js`: confere se todos os idiomas têm as mesmas chaves
 - `src/mcp.js`: servidor MCP mínimo das ferramentas da equipe
 - `src/remote.js` e `src/remote/`: servidor e página do acesso pelo celular
+- `src/tokens.js`, `src/checkpoints.js`, `src/triggers.js`, `src/search.js`: consumo, checkpoints, gatilhos do GitHub e busca no histórico
 - `src/runs.js`: execuções acompanhadas (estado dos cards e resposta do `send_task`)
 - `src/worktrees.js`: worktree por agente, diff, commit, push, PR e merge
 - `src/screens.js` e `src/menu.js`: cópia da tela de cada terminal e leitura do menu de opções aberto

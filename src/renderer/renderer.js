@@ -2051,15 +2051,90 @@ function renderSearch() {
     rows.push({ el: row, id: def.id });
     return row;
   });
-  if (!items.length) {
+  const deep = query.length >= 3;
+  if (!items.length && !deep) {
     const none = document.createElement('div');
     none.className = 'sr-empty';
     none.textContent = t('search.none');
     items.push(none);
   }
+  if (deep) {
+    const head = document.createElement('div');
+    head.className = 'sr-section';
+    head.textContent = t('search.history');
+    historyBox.replaceChildren(searchNote(t('search.searching')));
+    items.push(head, historyBox);
+    searchHistorySoon(query);
+  }
   searchPanel.replaceChildren(...items);
   searchPanel.classList.remove('hidden');
   selectRow(0);
+}
+
+// ---------- Busca no histórico (conversas e cards) ----------
+
+const historyBox = document.createElement('div');
+let historyTimer = null;
+let historyAsk = 0;
+
+const searchNote = (text) => {
+  const el = document.createElement('div');
+  el.className = 'sr-empty';
+  el.textContent = text;
+  return el;
+};
+
+function searchHistorySoon(query) {
+  clearTimeout(historyTimer);
+  const ask = ++historyAsk;
+  historyTimer = setTimeout(async () => {
+    const hits = await window.api.searchHistory(query);
+    if (ask !== historyAsk || searchInput.value.trim() !== query) return;
+    renderHistoryHits(query, hits);
+  }, 300);
+}
+
+function renderHistoryHits(query, hits) {
+  const agentRows = rows.length;
+  rows = rows.slice(0, agentRows);
+  if (!hits.length) return historyBox.replaceChildren(searchNote(t('search.historyNone')));
+  historyBox.replaceChildren(
+    ...hits.map((hit, k) => {
+      const index = agentRows + k;
+      const agent = hit.agentId ? agents.get(hit.agentId) : null;
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'sr-row sr-hit';
+      const icon = document.createElement('span');
+      icon.className = 'sr-icon';
+      icon.textContent = hit.kind === 'card' ? '🗂' : hit.role === 'user' ? '💬' : '🤖';
+      const main = document.createElement('div');
+      main.className = 'sr-main';
+      const text = document.createElement('div');
+      text.className = 'sr-name';
+      paintName(text, hit.kind === 'card' ? hit.title : hit.snippet, query);
+      const meta = document.createElement('div');
+      meta.className = 'sr-meta';
+      if (hit.kind === 'card') {
+        meta.textContent = [t('search.card', { office: officeOf(hit.cwd).name }), hit.snippet].filter(Boolean).join(' · ');
+      } else {
+        const who = hit.role === 'user' ? t('search.youTo', { name: agent?.def.name || '?' }) : agent?.def.name || '?';
+        meta.textContent = [who, whenLabel(hit.at)].filter(Boolean).join(' · ');
+      }
+      main.append(text, meta);
+      row.append(icon, main);
+      const open = () => {
+        closeSearch({ clear: true });
+        searchInput.blur();
+        if (hit.kind === 'card') openBoard(hit.cwd);
+        else if (agent) activate(hit.agentId);
+      };
+      row.addEventListener('mousemove', () => selected !== index && selectRow(index));
+      row.addEventListener('click', open);
+      rows.push({ el: row, open });
+      return row;
+    }),
+  );
 }
 
 searchInput.addEventListener('input', renderSearch);
@@ -2075,7 +2150,9 @@ searchInput.addEventListener('keydown', (ev) => {
     selectRow(selected + (ev.key === 'ArrowDown' ? 1 : -1));
   } else if (ev.key === 'Enter') {
     ev.preventDefault();
-    if (rows[selected]) openFromSearch(rows[selected].id);
+    const row = rows[selected];
+    if (row?.open) row.open();
+    else if (row) openFromSearch(row.id);
   } else if (ev.key === 'Escape') {
     ev.preventDefault();
     ev.stopPropagation();

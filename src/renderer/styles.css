@@ -3236,3 +3236,28 @@ button.sb-item[aria-expanded='true'] {
   direction: ltr;
   min-width: 0;
 }
+
+/* ---------- Busca no histórico ---------- */
+
+.sr-section {
+  padding: 8px 12px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+}
+
+.sr-hit .sr-icon {
+  flex: none;
+  width: 28px;
+  text-align: center;
+  font-size: 15px;
+}
+
+.sr-hit .sr-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+}

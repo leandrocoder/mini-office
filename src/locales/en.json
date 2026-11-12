@@ -535,5 +535,10 @@
   "board.triggerError.notReady": "{name} did not get ready",
   "board.triggerError.left": "{name} left the office",
   "settings.keepAwake": "Keep the Mac awake while there are recurring or triggered tasks",
-  "settings.keepAwakeHint": "Tasks only run with the app open and the Mac awake. This stops idle sleep while a recurring or triggered card is in an agent's column. Closing the lid still sleeps."
+  "settings.keepAwakeHint": "Tasks only run with the app open and the Mac awake. This stops idle sleep while a recurring or triggered card is in an agent's column. Closing the lid still sleeps.",
+  "search.history": "In conversations and tasks",
+  "search.searching": "Searching…",
+  "search.historyNone": "Nothing found in conversations or tasks.",
+  "search.card": "Task on the {office} board",
+  "search.youTo": "You to {name}"
 }

@@ -535,5 +535,10 @@
   "board.triggerError.notReady": "{name} no estuvo listo",
   "board.triggerError.left": "{name} salió de la oficina",
   "settings.keepAwake": "Mantener el Mac despierto mientras haya tareas recurrentes o con disparador",
-  "settings.keepAwakeHint": "Las tareas solo se ejecutan con la app abierta y el Mac despierto. Esto evita que el Mac duerma por inactividad mientras haya una tarjeta recurrente o con disparador en la columna de un agente. Cerrar la tapa igual lo duerme."
+  "settings.keepAwakeHint": "Las tareas solo se ejecutan con la app abierta y el Mac despierto. Esto evita que el Mac duerma por inactividad mientras haya una tarjeta recurrente o con disparador en la columna de un agente. Cerrar la tapa igual lo duerme.",
+  "search.history": "En conversaciones y tareas",
+  "search.searching": "Buscando…",
+  "search.historyNone": "Nada en las conversaciones ni en las tareas.",
+  "search.card": "Tarea en el tablero de {office}",
+  "search.youTo": "Tú a {name}"
 }
