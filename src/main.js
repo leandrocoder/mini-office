@@ -62,6 +62,7 @@ const SETTINGS_DEFAULTS = {
   language: i18n.FALLBACK,
   agentCommand: 'claude {args}',
   codexCommand: 'codex {args}',
+  customCommand: 'gemini -m {model}', // comando padrão de "Outra CLI"; cada agente pode ter o seu
   agentVisibility: 'all', // 'all' = todos os agentes do app; 'office' = só os da mesma pasta
   notesAccess: 'project', // notas que um agente pode ler e editar pelo MCP, ver NOTES_ACCESS
   defaultProvider: 'claude',
@@ -97,6 +98,7 @@ function cleanSettings(raw, base) {
   if (typeof raw.language === 'string' && i18n.has(raw.language)) out.language = raw.language;
   str('agentCommand');
   str('codexCommand');
+  str('customCommand');
   str('defaultCwd');
   str('fontFamily');
   if (VISIBILITIES.includes(raw.agentVisibility)) out.agentVisibility = raw.agentVisibility;
@@ -194,6 +196,7 @@ function publicAgent(a) {
     provider: providerOf(a),
     model: a.model || '',
     effort: a.effort || '',
+    command: a.command || '',
     // Modelo e effort que ele tinha na outra ferramenta, para o formulário oferecer de volta.
     parked: Object.fromEntries(
       Object.entries(a.parked || {}).map(([provider, p]) => [provider, { model: p.model || '', effort: p.effort || '' }]),
@@ -306,7 +309,7 @@ function buildPersona(agent) {
   const instructions = (agent.instructions || '').trim();
   const lines = [t('persona.intro', { name: agent.name })];
   if (profession) lines.push(t('persona.profession', { profession }));
-  if (hookPort) lines.push(t('persona.team'));
+  if (hookPort && providerOf(agent) !== 'custom') lines.push(t('persona.team')); // a outra CLI não tem as ferramentas
   if (instructions) {
     lines.push(
       '',
@@ -482,11 +485,35 @@ function codexAgentArgs(agent, resume) {
   return args.map(shellQuote).join(' ');
 }
 
+// Persona da "Outra CLI": vai num arquivo, que o comando pode ler com {persona_file}.
+function personaFile(agent) {
+  const file = path.join(app.getPath('userData'), 'personas', `${agent.id}.md`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, buildPersona(agent));
+  return file;
+}
+
 function agentScript(agent, resume) {
+  if (providerOf(agent) === 'custom') {
+    agent.sessionId = null; // sem sessão para continuar
+    return withSetupPrefix(
+      agent,
+      providers.customCommand(agent.command || settings.customCommand, {
+        model: agent.model,
+        effort: agent.effort,
+        personaFile: personaFile(agent),
+        quote: shellQuote,
+      }),
+    );
+  }
   const codex = providerOf(agent) === 'codex';
   const args = codex ? codexAgentArgs(agent, resume) : claudeArgs(agent, resume);
   const command = codex ? settings.codexCommand : settings.agentCommand;
-  let cmd = command.includes('{args}') ? command.replaceAll('{args}', args) : `${command} ${args}`;
+  const cmd = command.includes('{args}') ? command.replaceAll('{args}', args) : `${command} ${args}`;
+  return withSetupPrefix(agent, cmd);
+}
+
+function withSetupPrefix(agent, cmd) {
   // Setup do escritório num worktree novo: roda uma vez, na frente de você, antes do agente.
   const setup = agent.isolated && agent.worktree?.setupPending ? offices[agent.cwd]?.setupScript : '';
   if (setup) {
@@ -591,8 +618,11 @@ function startAgent(agent, cols, rows, { resume = false } = {}) {
 
   screens.open(agent.id, cols || 100, rows || 30);
   let startup = codex ? '' : null; // saída do Codex até ele avisar que está pronto
+  const custom = providerOf(agent) === 'custom';
+  if (custom) customState.set(agent.id, { lastOutput: 0, turnAt: 0 });
   proc.onData((data) => {
     if (running.get(agent.id) === proc) screens.write(agent.id, data);
+    if (custom) customState.get(agent.id) && (customState.get(agent.id).lastOutput = Date.now());
     send('pty:data', agent.id, data);
     if (startup === null) return;
     // A sequência pode vir partida entre dois pedaços da saída.
@@ -640,7 +670,7 @@ function sendBackground(id) {
 
 // O histórico lido aqui é o formato do Claude Code; o Codex fica sem a lista de tarefas em background.
 function checkBackground(agent) {
-  if (!running.has(agent.id) || providerOf(agent) === 'codex') return;
+  if (!running.has(agent.id) || providerOf(agent) !== 'claude') return;
   try {
     if (background.scan(agent.id, sessionFileOf(agent))) sendBackground(agent.id);
   } catch (err) {
@@ -1117,8 +1147,41 @@ async function deliverToAgent(target, message) {
   await sleep(pasteWait(message));
   if (running.get(target.id) !== proc) return { error: 'left' };
   proc.write('\r');
+  customTurnStarted(target.id, message);
   return { wasRunning };
 }
+
+// ---------- Outra CLI: estado deduzido pela saída do terminal ----------
+// Sem hooks, o app imita os eventos: pronto quando a saída para depois de abrir, um
+// pedido a cada Enter e terminou quando a saída fica quieta por um tempo.
+
+const customState = new Map(); // agentId -> { lastOutput, turnAt }
+const CUSTOM_READY_QUIET_MS = 2000;
+const CUSTOM_DONE_QUIET_MS = 6000;
+
+function customTurnStarted(id, prompt) {
+  const st = customState.get(id);
+  if (!st || !running.has(id)) return;
+  st.turnAt = Date.now();
+  onHook(id, { hook_event_name: 'UserPromptSubmit', prompt: String(prompt || '') });
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, st] of customState) {
+    if (!running.has(id)) {
+      customState.delete(id);
+      continue;
+    }
+    const quiet = st.lastOutput && now - st.lastOutput;
+    if (!readyAgents.has(id)) {
+      if (quiet > CUSTOM_READY_QUIET_MS) onHook(id, { hook_event_name: 'SessionStart' });
+    } else if (st.turnAt && quiet > CUSTOM_DONE_QUIET_MS && now - st.turnAt > CUSTOM_DONE_QUIET_MS) {
+      st.turnAt = 0;
+      onHook(id, { hook_event_name: 'Stop' });
+    }
+  }
+}, 1000).unref?.();
 
 function teamTools(me) {
   return [
@@ -1760,7 +1823,7 @@ ipcMain.handle('agents:reorder', (_e, ids) => {
 
 ipcMain.handle('agents:codexModels', () => providers.codexModels(codexHomes()));
 
-ipcMain.handle('agents:create', async (_e, { name, cwd, profession, instructions, appearance, provider, model, effort, isolated }) => {
+ipcMain.handle('agents:create', async (_e, { name, cwd, profession, instructions, appearance, provider, model, effort, isolated, command }) => {
   const chosen = pick(provider, PROVIDERS) || 'claude';
   const agent = {
     id: crypto.randomUUID(),
@@ -1773,6 +1836,7 @@ ipcMain.handle('agents:create', async (_e, { name, cwd, profession, instructions
     provider: chosen,
     model: providers.cleanModel(chosen, model),
     effort: pick(effort, EFFORTS),
+    command: String(command || '').trim().slice(0, 1000),
     createdAt: new Date().toISOString(),
   };
   const worktreeError = isolated ? await setIsolation(agent, true) : null;
@@ -1800,10 +1864,12 @@ ipcMain.handle('agents:update', async (_e, id, patch) => {
   const worktreeError = isolating ? await setIsolation(agent, patch.isolated) : null;
   const moved = isolating && !worktreeError;
   if (moved) agent.sessionId = null;
+  const command = patch.command !== undefined ? String(patch.command).trim().slice(0, 1000) : agent.command || '';
   const needsRestart =
     running.has(id) &&
     (switching ||
       moved ||
+      (agent.command || '') !== command ||
       agent.name !== name ||
       agent.instructions !== instructions ||
       (agent.profession || '') !== profession ||
@@ -1815,6 +1881,7 @@ ipcMain.handle('agents:update', async (_e, id, patch) => {
   agent.effort = effort;
   agent.profession = profession;
   agent.instructions = instructions;
+  agent.command = command;
   if (patch.appearance) agent.appearance = patch.appearance;
   saveAgents();
   return { agent: publicAgent(agent), needsRestart, worktreeError };
@@ -2333,6 +2400,7 @@ ipcMain.on('agents:viewing', (_e, id) => {
 ipcMain.on('pty:write', (_e, id, data) => {
   noteTyping(id, data);
   running.get(id)?.write(data);
+  if (/\r$/.test(data) && data[0] !== '\x1b') customTurnStarted(id, '');
 });
 
 ipcMain.on('pty:resize', (_e, id, cols, rows) => {

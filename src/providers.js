@@ -3,16 +3,18 @@
 const fs = require('fs');
 const path = require('path');
 
-const PROVIDERS = ['claude', 'codex'];
+// 'custom': qualquer outra CLI de agente (Gemini, Aider, Amp, Cursor...), com o comando
+// escrito no agente. Sem hooks: o app deduz o estado pela saída do terminal.
+const PROVIDERS = ['claude', 'codex', 'custom'];
 const MODELS = ['haiku', 'sonnet', 'opus', 'fable'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 // Agentes criados antes de existir a escolha são do Claude.
-const providerOf = (agent) => (agent.provider === 'codex' ? 'codex' : 'claude');
+const providerOf = (agent) => (PROVIDERS.includes(agent.provider) ? agent.provider : 'claude');
 
 // A lista de modelos do Codex muda com a conta e a versão, então só confere o formato.
 function cleanModel(provider, model) {
-  if (provider === 'codex') return typeof model === 'string' && /^[\w.:-]{1,80}$/.test(model) ? model : '';
+  if (provider !== 'claude') return typeof model === 'string' && /^[\w.:\/-]{1,80}$/.test(model) ? model : '';
   return MODELS.includes(model) ? model : '';
 }
 
@@ -79,6 +81,22 @@ function codexArgs({ model, effort, persona, resumeId, mcpUrl }) {
     for (const [event, withMatcher] of CODEX_HOOKS) config(codexHookConfig(event, withMatcher));
   }
   return args;
+}
+
+// ---------- Outra CLI ----------
+
+// Monta o comando de uma CLI qualquer: {model} e {effort} viram os escolhidos no agente
+// (ou somem com a opção que vem antes, se vazios) e {persona_file} o arquivo com a persona.
+function customCommand(template, { model, effort, personaFile, quote }) {
+  let cmd = String(template || '').trim();
+  const fill = (key, value) => {
+    if (value) cmd = cmd.replaceAll(`{${key}}`, quote(value));
+    else cmd = cmd.replace(new RegExp(`\\s*--?[\\w-]+[ =]\\{${key}\\}`, 'g'), '').replaceAll(`{${key}}`, '');
+  };
+  fill('model', model);
+  fill('effort', effort);
+  fill('persona_file', personaFile);
+  return cmd.trim();
 }
 
 // Traduz os eventos do Codex para os nomes que o resto do app já entende.
@@ -162,6 +180,7 @@ module.exports = {
   switchProvider,
   codexArgs,
   normalizeCodexEvent,
+  customCommand,
   codexHomes,
   findCodexSession,
   codexModels,

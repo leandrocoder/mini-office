@@ -512,5 +512,11 @@
   "setup.running": "▶ Rodando o script de setup do escritório…",
   "run.error.noScript": "Este escritório não tem script para rodar o app. Adicione nos dados do escritório (✎).",
   "run.error.folderMissing": "A pasta do agente não existe mais.",
-  "run.error.failed": "Não deu para abrir o Terminal."
+  "run.error.failed": "Não deu para abrir o Terminal.",
+  "provider.custom": "Outra CLI (Gemini, Aider, Amp, Cursor…)",
+  "provider.customShort": "CLI",
+  "form.command": "Comando",
+  "settings.customCommand": "Comando padrão da Outra CLI",
+  "form.commandHint": "Roda na pasta do agente. {model} é o modelo digitado no formulário (some se vazio) e {persona_file} um arquivo com nome, profissão e instruções do agente. Exemplos: gemini -m {model} · aider --model {model} --read {persona_file} · amp · cursor-agent. Sem hooks, o Mini Office lê o estado pelo terminal: pronto quando a saída para depois de abrir, trabalhando depois do Enter, terminou depois de alguns segundos sem saída. As ferramentas da equipe (MCP) não ficam disponíveis.",
+  "form.modelTextPlaceholder": "modelo, ex.: gemini-3-pro"
 }

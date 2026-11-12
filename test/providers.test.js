@@ -106,3 +106,15 @@ test('finds codex installs, sessions and models', () => {
   assert.strictEqual(findCodexSession(homes, 'missing'), null);
   assert.deepStrictEqual(codexModels(homes), ['gpt-a']);
 });
+
+test('outra CLI: preenche o comando e tira opções vazias', () => {
+  const { customCommand } = require('../src/providers');
+  const quote = (v) => `'${v}'`;
+  assert.equal(customCommand('gemini -m {model}', { model: 'gemini-3-pro', quote }), "gemini -m 'gemini-3-pro'");
+  assert.equal(customCommand('gemini -m {model}', { model: '', quote }), 'gemini');
+  assert.equal(
+    customCommand('aider --model={model} --read {persona_file}', { model: '', personaFile: '/p/x.md', quote }),
+    "aider --read '/p/x.md'",
+  );
+  assert.equal(customCommand('amp', { quote }), 'amp');
+});

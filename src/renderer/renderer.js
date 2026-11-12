@@ -89,7 +89,7 @@ const EFFORT_POINTS = { low: 0, medium: 1, high: 2, xhigh: 3, max: 4, '': 2 };
 const MODEL_NAMES = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' };
 const modelLabel = (m) => MODEL_NAMES[m] || m || t('level.defaultModel');
 const effortLabel = (e) => (e === 'xhigh' ? t('effort.xhigh') : e || t('level.defaultEffort'));
-const providerLabel = (p) => (p === 'codex' ? 'Codex' : 'Claude');
+const providerLabel = (p) => (p === 'codex' ? 'Codex' : p === 'custom' ? t('provider.customShort') : 'Claude');
 const levelDetails = (def) => `${providerLabel(def.provider)} · ${modelLabel(def.model)} · ${effortLabel(def.effort)}`;
 
 function seniority(def) {
@@ -189,7 +189,9 @@ function renderItem(agent) {
   }
   const { item, def } = agent;
   item.querySelector('.name').textContent = def.name;
-  item.querySelector('.provider-tag').hidden = def.provider !== 'codex';
+  const tag = item.querySelector('.provider-tag');
+  tag.hidden = def.provider === 'claude';
+  tag.textContent = providerLabel(def.provider);
   // "Senior · Software Engineer"; sem cargo, só o nível.
   paintLevel(item.querySelector('.profession .level'), def);
   item.querySelector('.profession .role').textContent = def.profession || '';
@@ -1002,6 +1004,9 @@ const fEffort = document.getElementById('f-effort');
 const fLevel = document.getElementById('f-level');
 const fProvider = document.getElementById('f-provider');
 const fIsolated = document.getElementById('f-isolated');
+const fCommand = document.getElementById('f-command');
+const fCommandBox = document.getElementById('f-command-box');
+const fModelText = document.getElementById('f-model-text');
 const fIsolatedHint = document.getElementById('f-isolated-hint');
 const paintFormLevel = () => paintLevel(fLevel, { provider: fProvider.value, model: fModel.value, effort: fEffort.value });
 fModel.addEventListener('change', paintFormLevel);
@@ -1013,7 +1018,7 @@ const providerDefaultText = (provider) => t(provider === 'codex' ? 'form.codexDe
 
 // Os modelos dependem da ferramenta. Um modelo salvo que saiu da lista continua como opção.
 function fillModelOptions(provider, selected) {
-  const models = provider === 'codex' ? codexModels : Object.keys(MODEL_NAMES);
+  const models = provider === 'codex' ? codexModels : provider === 'custom' ? [] : Object.keys(MODEL_NAMES);
   const names = selected && !models.includes(selected) ? [...models, selected] : models;
   fModel.replaceChildren(
     new Option(providerDefaultText(provider), ''),
@@ -1033,6 +1038,11 @@ function formLevelFor(def, provider) {
 function showFormProvider(provider) {
   const { model, effort } = formLevelFor(editingId ? agents.get(editingId).def : null, provider);
   fProvider.value = provider;
+  fCommandBox.hidden = provider !== 'custom';
+  fModel.hidden = provider === 'custom';
+  fModelText.hidden = provider !== 'custom';
+  fModelText.value = provider === 'custom' ? model || '' : '';
+  fCommand.placeholder = settings.customCommand || '';
   fillModelOptions(provider, model);
   fEffort.value = effort;
   paintFormLevel();
@@ -1160,6 +1170,7 @@ function openForm(id = null, presetCwd = null) {
   fSave.textContent = t(def ? 'form.save' : 'form.create');
   fName.value = def?.name || suggestName();
   fInstr.value = def?.instructions || '';
+  fCommand.value = def?.command || '';
   fProfession.value = def?.profession || '';
   showFormProvider(def ? def.provider : settings.defaultProvider);
   formCwd = def?.cwd || presetCwd || lastCwd || defaultCwd;
@@ -1256,7 +1267,7 @@ form.addEventListener('submit', async (ev) => {
   const instructions = fInstr.value;
   const profession = fProfession.value.trim();
   const provider = fProvider.value;
-  const model = fModel.value;
+  const model = provider === 'custom' ? fModelText.value.trim() : fModel.value;
   const effort = fEffort.value;
   if (!name) return;
 
@@ -1277,6 +1288,7 @@ form.addEventListener('submit', async (ev) => {
       effort,
       appearance: draftLook,
       isolated: fIsolated.checked,
+      command: fCommand.value,
     });
     const agent = agents.get(id);
     def.appearance = Avatar.normalizeAppearance(def.appearance);
@@ -1301,6 +1313,7 @@ form.addEventListener('submit', async (ev) => {
       effort,
       appearance: draftLook,
       isolated: fIsolated.checked,
+      command: fCommand.value,
     });
     if (def.worktreeError) alert(t(`form.worktreeError.${def.worktreeError}`));
     addAgent(def);
@@ -1664,6 +1677,7 @@ const settingsModal = document.getElementById('settings-modal');
 const settingsForm = document.getElementById('settings-form');
 const sCommand = document.getElementById('s-command');
 const sCodexCommand = document.getElementById('s-codex-command');
+const sCustomCommand = document.getElementById('s-custom-command');
 const sProvider = document.getElementById('s-provider');
 const sCwd = document.getElementById('s-cwd');
 const sModel = document.getElementById('s-model');
@@ -1704,6 +1718,7 @@ function fillSettingsForm(s) {
   sLanguage.value = s.language;
   sCommand.value = s.agentCommand;
   sCodexCommand.value = s.codexCommand;
+  sCustomCommand.value = s.customCommand;
   sProvider.value = s.defaultProvider;
   sVisibility.value = s.agentVisibility;
   sNotesAccess.value = s.notesAccess;
@@ -1762,6 +1777,7 @@ settingsForm.addEventListener('submit', async (ev) => {
       language: sLanguage.value,
       agentCommand: sCommand.value,
       codexCommand: sCodexCommand.value,
+      customCommand: sCustomCommand.value,
       defaultProvider: sProvider.value,
       agentVisibility: sVisibility.value,
       notesAccess: sNotesAccess.value,

@@ -512,5 +512,11 @@
   "setup.running": "▶ Running the office setup script…",
   "run.error.noScript": "This office has no run script. Add one in the office settings (✎).",
   "run.error.folderMissing": "The agent's folder no longer exists.",
-  "run.error.failed": "Could not open Terminal."
+  "run.error.failed": "Could not open Terminal.",
+  "provider.custom": "Other CLI (Gemini, Aider, Amp, Cursor…)",
+  "provider.customShort": "CLI",
+  "form.command": "Command",
+  "settings.customCommand": "Default command for Other CLI",
+  "form.commandHint": "Runs in the agent's folder. {model} is the model typed in the form (left out if empty) and {persona_file} a file with the agent's name, profession and instructions. Examples: gemini -m {model} · aider --model {model} --read {persona_file} · amp · cursor-agent. Without hooks, Mini Office reads the state from the terminal: ready when the output stops after opening, working after Enter, finished after a few quiet seconds. Team tools (MCP) are not available.",
+  "form.modelTextPlaceholder": "model, e.g. gemini-3-pro"
 }

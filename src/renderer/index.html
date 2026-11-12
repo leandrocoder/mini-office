@@ -185,13 +185,20 @@
             <select id="f-provider" class="agent-only">
               <option value="claude">Claude</option>
               <option value="codex">Codex</option>
+              <option value="custom" data-i18n="provider.custom"></option>
             </select>
             <p class="hint agent-only" data-i18n="form.providerHint"></p>
+            <div id="f-command-box" class="agent-only" hidden>
+              <label for="f-command" data-i18n="form.command"></label>
+              <input id="f-command" type="text" spellcheck="false" class="mono" />
+              <p class="hint" data-i18n="form.commandHint"></p>
+            </div>
 
             <div class="level-row agent-only">
               <div class="level-field">
                 <label for="f-model" data-i18n="form.model"></label>
                 <select id="f-model"></select>
+                <input id="f-model-text" type="text" spellcheck="false" class="mono" data-i18n-placeholder="form.modelTextPlaceholder" hidden />
               </div>
               <div class="level-field">
                 <label for="f-effort" data-i18n="form.effort"></label>
@@ -391,12 +398,16 @@
           <textarea id="s-command" rows="3" spellcheck="false" class="mono" required></textarea>
           <label for="s-codex-command" data-i18n="settings.codexCommand"></label>
           <textarea id="s-codex-command" rows="2" spellcheck="false" class="mono" required></textarea>
+          <label for="s-custom-command" data-i18n="settings.customCommand"></label>
+          <input id="s-custom-command" type="text" spellcheck="false" class="mono" />
+          <p class="hint" data-i18n="form.commandHint"></p>
           <p class="hint" data-i18n-html="settings.commandHint"></p>
 
           <label for="s-provider" data-i18n="settings.defaultProvider"></label>
           <select id="s-provider">
             <option value="claude">Claude</option>
             <option value="codex">Codex</option>
+            <option value="custom" data-i18n="provider.custom"></option>
           </select>
 
           <label for="s-visibility" data-i18n="settings.visibility"></label>
