@@ -599,5 +599,13 @@
   "remote.voiceDenied": "The browser did not allow the microphone. Allow it in the phone settings.",
   "remote.voiceFailed": "Voice input did not work here. Try the microphone on the keyboard.",
   "remote.chatEmpty": "No messages yet. Send {name} a task.",
-  "remote.hideTerminal": "Hide terminal"
+  "remote.hideTerminal": "Hide terminal",
+  "remote.attach": "Attach a file",
+  "remote.removeAttachment": "Remove",
+  "remote.uploadFailed": "Upload failed",
+  "remote.attachFailedHint": "A file didnt upload. Remove it and try again.",
+  "remote.uploading": "Uploading the files…",
+  "remote.attachedFiles": "See the attached files.",
+  "remote.err.tooBig": "The file is too big (20 MB max).",
+  "remote.err.uploadFailed": "The file didnt reach the Mac. Try again."
 }

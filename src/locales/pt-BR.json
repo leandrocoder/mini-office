@@ -599,5 +599,13 @@
   "remote.voiceDenied": "O navegador não liberou o microfone. Libere nos ajustes do celular.",
   "remote.voiceFailed": "A fala não funcionou aqui. Tente o microfone do teclado.",
   "remote.chatEmpty": "Nenhuma mensagem ainda. Mande uma tarefa para {name}.",
-  "remote.hideTerminal": "Esconder terminal"
+  "remote.hideTerminal": "Esconder terminal",
+  "remote.attach": "Anexar um arquivo",
+  "remote.removeAttachment": "Remover",
+  "remote.uploadFailed": "Falhou",
+  "remote.attachFailedHint": "Um arquivo não subiu. Tire ele e tente de novo.",
+  "remote.uploading": "Enviando os arquivos…",
+  "remote.attachedFiles": "Veja os arquivos anexados.",
+  "remote.err.tooBig": "O arquivo é grande demais (máximo de 20 MB).",
+  "remote.err.uploadFailed": "O arquivo não chegou no Mac. Tente de novo."
 }

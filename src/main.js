@@ -34,6 +34,7 @@ const toolRules = require('./tool-rules');
 const { createRuns, lastAssistantText, clip } = require('./runs');
 const { keysTo } = require('./menu');
 const remote = require('./remote');
+const { createUploads } = require('./uploads');
 const QRCode = require('qrcode');
 const { t } = i18n;
 
@@ -391,7 +392,12 @@ function hookSettings(agent) {
   const deny = [...new Set([...mcpDeny, ...ruleDeny])];
   return JSON.stringify({
     // As ferramentas da equipe não pedem aprovação: delegar é o trabalho delas.
-    permissions: { allow: TEAM_TOOLS.map((name) => `mcp__mini-office__${name}`), ...(deny.length ? { deny } : {}) },
+    permissions: {
+      allow: TEAM_TOOLS.map((name) => `mcp__mini-office__${name}`),
+      ...(deny.length ? { deny } : {}),
+      // Arquivos que você mandou pelo celular: o agente lê sem pedir licença.
+      additionalDirectories: [uploads().ensureDir(agent.id)],
+    },
     ...(disabledMcpjsonServers ? { disabledMcpjsonServers } : {}),
     hooks: {
       SessionStart: hook,
@@ -2823,6 +2829,10 @@ function agentChat(agent) {
   return messages;
 }
 
+// Arquivos mandados pelo celular, uma pasta por agente (fora do projeto).
+let uploadsHub = null;
+const uploads = () => (uploadsHub ||= createUploads(path.join(app.getPath('userData'), 'uploads')));
+
 function remoteApi() {
   const runningAgent = (id) => (running.has(id) ? findAgent(id) : null);
   return {
@@ -2905,6 +2915,12 @@ function remoteApi() {
       }
       markSeen(id);
       return { ok: true };
+    },
+
+    // Um pedaço de um arquivo mandado pelo celular. No último, devolve o caminho no Mac.
+    upload(id, body) {
+      if (!findAgent(id)) return null;
+      return uploads().chunk(id, body);
     },
 
     async start(id, resume) {

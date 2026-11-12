@@ -378,6 +378,7 @@ function go(next, { push = true } = {}) {
   detail = null;
   agentDom = null;
   pendingSent = [];
+  clearAttachments();
   view.classList.remove('chat-view');
   document.body.classList.remove('with-composer');
   route = next;
@@ -540,6 +541,7 @@ function buildAgentDom(a) {
   const terminal = el('div', { class: 'terminal' });
   const parts = [head, chat, prompt, terminal];
   let composer = null;
+  tray = null;
   if (a.running) {
     composer = el('textarea', {
       id: 'composer',
@@ -550,10 +552,15 @@ function buildAgentDom(a) {
       },
     });
     composer.value = draft;
+    const picker = el('input', { type: 'file', multiple: true, class: 'hidden', onchange: (ev) => pickFiles(ev.target) });
+    tray = el('div', { class: 'attach-tray' });
     parts.push(
       el(
         'div',
         { class: 'composer-bar' },
+        tray,
+        picker,
+        el('button', { type: 'button', class: 'attach', 'aria-label': t('remote.attach'), title: t('remote.attach'), onclick: () => picker.click(), text: '📎' }),
         micButton(),
         composer,
         el('button', { type: 'button', class: 'send', 'aria-label': t('remote.send'), onclick: () => sendMessage(), text: '➤' }),
@@ -565,6 +572,7 @@ function buildAgentDom(a) {
   view.replaceChildren(...parts);
   agentDom = { id: a.id, running: a.running, head, chat, prompt, terminal, composer };
   growComposer();
+  renderTray();
 }
 
 function growComposer() {
@@ -603,10 +611,12 @@ function richText(text) {
 
 function bubble(m) {
   const mine = m.role === 'user';
+  const { text, files } = mine ? splitAttachments(m.text) : { text: m.text, files: [] };
   return el(
     'div',
     { class: `msg ${mine ? 'mine' : 'theirs'}${m.pending ? ' pending' : ''}` },
-    el('div', { class: 'msg-text' }, richText(m.text)),
+    files.length ? el('div', { class: 'msg-files' }, files.map(fileChip)) : null,
+    text ? el('div', { class: 'msg-text' }, richText(text)) : null,
     el('div', { class: 'msg-time', text: m.pending ? '🕓' : timeOf(m.at) }),
   );
 }
@@ -780,10 +790,132 @@ async function typeText() {
   loadDetail();
 }
 
+// ---------- Anexos ----------
+// O arquivo sobe para o Mac em pedaços assim que você escolhe, e a mensagem leva o
+// caminho dele lá (uma linha "📎 /caminho" por arquivo). O agente lê pelo caminho.
+
+const ATTACH_MARK = '📎 ';
+const MAX_UPLOAD = 20 * 1024 * 1024;
+const UPLOAD_CHUNK = 144 * 1024; // bytes por pedido (vira ~192 KB em base64)
+let attachments = []; // { file, name, size, thumb, sent, path, error, promise }
+let tray = null;
+let waitingUploads = false; // tocou em Enviar e os arquivos ainda estão subindo
+const thumbs = new Map(); // caminho no Mac -> miniatura (só as que você mandou daqui)
+
+const baseName = (p) => String(p).split('/').pop().replace(/^\d{8}-\d{6}-(\d+-)?/, '');
+
+function splitAttachments(text) {
+  const files = [];
+  const rest = [];
+  for (const line of String(text).split('\n')) {
+    if (line.startsWith(ATTACH_MARK) && line.slice(ATTACH_MARK.length).startsWith('/')) files.push(line.slice(ATTACH_MARK.length).trim());
+    else rest.push(line);
+  }
+  return { text: rest.join('\n').trim(), files };
+}
+
+function fileChip(p) {
+  const thumb = thumbs.get(p);
+  if (thumb) return el('img', { class: 'msg-thumb', src: thumb, alt: baseName(p) });
+  return el('div', { class: 'file-chip', text: `📄 ${baseName(p)}` });
+}
+
+function sizeText(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function toBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+function pickFiles(input) {
+  const files = [...(input.files || [])];
+  input.value = '';
+  for (const file of files) {
+    if (file.size > MAX_UPLOAD) {
+      toast(t('remote.err.tooBig'), true);
+      continue;
+    }
+    const item = { file, name: file.name || 'file', size: file.size, thumb: file.type.startsWith('image/') ? URL.createObjectURL(file) : null, sent: 0, path: null, error: false };
+    item.promise = uploadFile(item);
+    attachments.push(item);
+  }
+  renderTray();
+}
+
+async function uploadFile(item) {
+  const agentId = route.id;
+  const uploadId = MoRtc.randomId(16);
+  const total = Math.max(1, Math.ceil(item.size / UPLOAD_CHUNK));
+  for (let index = 0; index < total; index++) {
+    if (!attachments.includes(item)) return null; // você tirou o anexo
+    const data = toBase64(await item.file.slice(index * UPLOAD_CHUNK, (index + 1) * UPLOAD_CHUNK).arrayBuffer());
+    const result = await api(`/api/agents/${agentId}/upload`, { uploadId, index, total, name: item.name, data });
+    if (result.error) {
+      item.error = true;
+      toast(t(`remote.err.${result.error}`), true);
+      renderTray();
+      return null;
+    }
+    item.sent = Math.min(item.size, (index + 1) * UPLOAD_CHUNK);
+    if (result.done) item.path = result.path;
+    renderTray();
+  }
+  if (item.path && item.thumb) thumbs.set(item.path, item.thumb);
+  return item.path;
+}
+
+function removeAttachment(item) {
+  attachments = attachments.filter((x) => x !== item);
+  if (item.thumb && !thumbs.has(item.path)) URL.revokeObjectURL(item.thumb);
+  renderTray();
+}
+
+function clearAttachments() {
+  for (const item of attachments) if (item.thumb && !thumbs.has(item.path)) URL.revokeObjectURL(item.thumb);
+  attachments = [];
+  renderTray();
+}
+
+function renderTray() {
+  if (!tray) return;
+  tray.replaceChildren(
+    ...attachments.map((item) => {
+      const pct = item.size ? Math.round((item.sent / item.size) * 100) : 100;
+      const status = item.error ? t('remote.uploadFailed') : item.path ? sizeText(item.size) : `${pct}%`;
+      return el(
+        'div',
+        { class: `attach-item${item.error ? ' failed' : ''}${item.path ? ' ready' : ''}` },
+        item.thumb ? el('img', { src: item.thumb, alt: '' }) : el('span', { class: 'attach-icon', text: '📄' }),
+        el('div', { class: 'attach-info' }, el('div', { class: 'attach-name', text: item.name }), el('div', { class: 'attach-status', text: status })),
+        el('button', { type: 'button', class: 'link', 'aria-label': t('remote.removeAttachment'), onclick: () => removeAttachment(item), text: '✕' }),
+      );
+    }),
+  );
+}
+
 async function sendMessage() {
   stopVoice();
-  const text = draft.trim();
-  if (!text) return;
+  const typed = draft.trim();
+  const sending = attachments;
+  if (!typed && !sending.length) return;
+  if (sending.length) {
+    if (sending.some((x) => x.error)) return toast(t('remote.attachFailedHint'), true);
+    if (waitingUploads) return;
+    if (sending.some((x) => !x.path)) toast(t('remote.uploading'));
+    waitingUploads = true;
+    const paths = await Promise.all(sending.map((x) => x.promise)).finally(() => (waitingUploads = false));
+    if (paths.some((p) => !p) || attachments !== sending) return renderTray();
+    attachments = [];
+    renderTray();
+  }
+  const files = sending.map((x) => `${ATTACH_MARK}${x.path}`).join('\n');
+  const text = [typed || (sending.length ? t('remote.attachedFiles') : ''), files].filter(Boolean).join('\n\n');
   // Aparece na hora, com o relógio, até chegar na sessão.
   const item = { text };
   pendingSent.push(item);
@@ -794,9 +926,13 @@ async function sendMessage() {
   if (result.error) {
     pendingSent = pendingSent.filter((p) => p !== item);
     if (!draft) {
-      draft = text;
+      draft = typed;
       showDraft();
       growComposer();
+    }
+    if (sending.length && !attachments.length) {
+      attachments = sending;
+      renderTray();
     }
     if (detail) renderAgent();
   }

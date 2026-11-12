@@ -52,6 +52,7 @@ function createRemote({ api, send, drop }) {
     ['POST', /^\/api\/agents\/([\w-]+)\/choose$/, (m, b) => api.choose(m[1], Number(b.option))],
     ['POST', /^\/api\/agents\/([\w-]+)\/keys$/, (m, b) => api.keys(m[1], b)],
     ['POST', /^\/api\/agents\/([\w-]+)\/message$/, (m, b) => api.message(m[1], String(b.text || ''))],
+    ['POST', /^\/api\/agents\/([\w-]+)\/upload$/, (m, b) => api.upload(m[1], b)],
     ['POST', /^\/api\/agents\/([\w-]+)\/start$/, (m, b) => api.start(m[1], !!b.resume)],
     ['POST', /^\/api\/agents\/([\w-]+)\/stop$/, (m) => api.stop(m[1])],
     ['GET', /^\/api\/boards$/, () => api.boards()],
