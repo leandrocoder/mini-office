@@ -18,6 +18,26 @@ EOF
 fi
 
 cd "$DIR" || exit 1
+
+# Closes Mini Office first, so the build doesnt compete with the running app.
+# Waits up to 30s for a normal quit (it saves its state), then forces it.
+APP_BIN="/Applications/Mini Office.app/Contents/MacOS/Mini Office"
+app_running() { ps -axo comm= | grep -qxF "$APP_BIN"; }
+
+if app_running; then
+  echo "Closing Mini Office..."
+  osascript -e 'quit app "Mini Office"' >/dev/null 2>&1
+  for _ in $(seq 30); do
+    app_running || break
+    sleep 1
+  done
+  if app_running; then
+    echo "Mini Office did not quit, forcing it."
+    pkill -f "^$APP_BIN"
+    sleep 1
+  fi
+fi
+
 npm run install:app || { echo "Build failed."; exit 1; }
 open "/Applications/Mini Office.app"
 echo "Mini Office installed and reopened."

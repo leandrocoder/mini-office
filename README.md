@@ -227,19 +227,22 @@ Para quem não tem acesso, a sessão recebe pelo `--settings` uma regra `deny` d
 conecta). Os arquivos da pasta e do Claude não mudam. Quem já está no escritório precisa reiniciar
 para valer, e o app oferece reiniciar na hora (a conversa continua). Vale para agentes do Claude.
 
-## Bloqueios de ferramentas por agente
+## Bloqueios de ferramentas
 
-Nos dados do escritório (✎), **Bloqueios de ferramentas** guarda regras de deny do Claude Code, uma
-por linha (`WebFetch`, `Bash`, `Write`, `Read(~/.ssh/**)`...), que valem para **todos os agentes** ou
-**só para os marcados**. Com "só os marcados", agentes novos não ficam bloqueados. As regras vão para a
-sessão de cada agente pelo `--settings`.
+Regras de deny do Claude Code, uma por linha (`WebFetch`, `Bash`, `Write`, `Read(~/.ssh/**)`...), em
+dois níveis:
+
+- nos dados do escritório (✎), **Bloqueios de ferramentas** vale para **todos os agentes da pasta**;
+- nos ajustes de cada agente, o campo de mesmo nome vale **só para ele** e soma com o do escritório.
+
+As regras vão para a sessão de cada agente pelo `--settings`.
 
 Um `.claude/settings.json` na pasta vale para qualquer sessão aberta ali, e no Claude Code um deny
-vence qualquer permissão, então ele não deixa liberar um agente só. **Trazer N regras do
-.claude/settings.json da pasta** copia as regras de deny de lá para cá; ao salvar, elas saem do
-arquivo (o resto dele fica igual) e passam a valer só pelo escritório. Ex.: na pasta da Nena, que lê o
-WhatsApp, os bloqueios de internet e terminal ficam só para ela, e os outros agentes da pasta usam a
-internet. Quem está no escritório precisa reiniciar para valer, e o app oferece reiniciar na hora.
+vence qualquer permissão, então ele não deixa liberar um agente só. Os dois campos têm o botão
+**Trazer N regras do .claude/settings.json da pasta**, que copia as regras de deny de lá; ao salvar,
+elas saem do arquivo (o resto dele fica igual) e passam a valer só pelo app. Ex.: na pasta da Nena, que
+lê o WhatsApp, os bloqueios de internet e terminal ficam nos ajustes dela, e os outros agentes da pasta
+usam a internet. Quem está trabalhando precisa reiniciar para valer, e o app oferece reiniciar na hora.
 
 ## Consumo de tokens
 

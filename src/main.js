@@ -175,6 +175,7 @@ function loadAgents() {
   store = openStore(app.getPath('userData'));
   ({ agents, offices, officeOrder, boards, me, notes: projectNotes } = store.data);
   if (!me.name || PLACEHOLDER_ME_NAMES.includes(me.name)) me.name = systemFirstName();
+  if (toolRules.migrate(offices, agents)) saveAgents();
 }
 
 // O formulário de perfil já gravou o texto padrão (me.defaultName) como se fosse o nome.
@@ -220,6 +221,7 @@ function publicAgent(a) {
     model: a.model || '',
     effort: a.effort || '',
     command: a.command || '',
+    toolRules: a.toolRules || [],
     // Modelo e effort que ele tinha na outra ferramenta, para o formulário oferecer de volta.
     parked: Object.fromEntries(
       Object.entries(a.parked || {}).map(([provider, p]) => [provider, { model: p.model || '', effort: p.effort || '' }]),
@@ -383,8 +385,8 @@ function hookSettings(agent) {
   const toolHook = [{ matcher: '*', hooks: [{ type: 'command', command }] }];
   // Servidores MCP da pasta que este agente não pode usar (dados do escritório).
   const { deny: mcpDeny = [], disabledMcpjsonServers } = mcpAccess.blockSettings(mcpAccess.deniedFor(offices[agent.cwd]?.mcpAccess, agent.id));
-  // Bloqueios de ferramentas do escritório que valem para este agente.
-  const ruleDeny = toolRules.rulesFor(offices[agent.cwd]?.toolRules, agent.id);
+  // Bloqueios de ferramentas: os do escritório mais os do agente.
+  const ruleDeny = toolRules.rulesFor(offices[agent.cwd], agent);
   const deny = [...new Set([...mcpDeny, ...ruleDeny])];
   return JSON.stringify({
     // As ferramentas da equipe não pedem aprovação: delegar é o trabalho delas.
@@ -1796,22 +1798,16 @@ ipcMain.handle('offices:update', (_e, cwd, patch) => {
   if (patch.description !== undefined) office.description = patch.description.trim();
   if (patch.collapsed !== undefined) office.collapsed = !!patch.collapsed;
   const here = agents.filter((a) => a.cwd === cwd);
-  const blocked = (a) => [mcpAccess.deniedFor(office.mcpAccess, a.id).join(), toolRules.rulesFor(office.toolRules, a.id).join()].join('|');
+  const blocked = (a) => [mcpAccess.deniedFor(office.mcpAccess, a.id).join(), toolRules.rulesFor(office, a).join()].join('|');
   const before = new Map(here.map((a) => [a.id, blocked(a)]));
   if (patch.mcpAccess !== undefined) office.mcpAccess = mcpAccess.cleanAccess(patch.mcpAccess, here.map((a) => a.id));
   if (patch.toolRules !== undefined) {
-    const cleaned = toolRules.cleanToolRules(patch.toolRules, here.map((a) => a.id));
-    if (cleaned) office.toolRules = cleaned;
+    const rules = toolRules.cleanRules(patch.toolRules);
+    if (rules.length) office.toolRules = rules;
     else delete office.toolRules;
   }
   // Regras importadas do .claude/settings.json da pasta: saem de lá (agora valem só pelo escritório).
-  let projectChanged = false;
-  let projectError = null;
-  if (Array.isArray(patch.removeFromProject) && patch.removeFromProject.length) {
-    const result = toolRules.removeFromProject(cwd, toolRules.cleanRules(patch.removeFromProject));
-    projectError = result.error || null;
-    projectChanged = result.removed > 0;
-  }
+  const { changed: projectChanged, error: projectError } = dropFromProject(cwd, patch.removeFromProject);
   // Quem está trabalhando só pega a mudança ao reiniciar.
   const affected = here
     .filter((a) => running.has(a.id) && providerOf(a) === 'claude' && (projectChanged || before.get(a.id) !== blocked(a)))
@@ -1832,6 +1828,18 @@ function claudeJsonFiles() {
   }
   return files;
 }
+
+// Tira do .claude/settings.json da pasta as regras que passaram para o app.
+function dropFromProject(cwd, rules) {
+  if (!Array.isArray(rules) || !rules.length) return { changed: false, error: null };
+  const result = toolRules.removeFromProject(cwd, toolRules.cleanRules(rules));
+  return { changed: result.removed > 0, error: result.error || null };
+}
+
+// Agentes rodando nesta pasta (fora o que já vai reiniciar) que só pegam uma mudança de
+// bloqueios ao reiniciar.
+const runningClaudeIn = (cwd, except) =>
+  agents.filter((a) => a.cwd === cwd && a.id !== except && running.has(a.id) && providerOf(a) === 'claude').map((a) => a.id);
 
 ipcMain.handle('rules:project', (_e, cwd) => (typeof cwd === 'string' && cwd ? toolRules.projectDeny(cwd) : []));
 
@@ -1889,7 +1897,7 @@ ipcMain.handle('agents:reorder', (_e, ids) => {
 
 ipcMain.handle('agents:codexModels', () => providers.codexModels(codexHomes()));
 
-ipcMain.handle('agents:create', async (_e, { name, cwd, profession, instructions, appearance, provider, model, effort, isolated, command }) => {
+ipcMain.handle('agents:create', async (_e, { name, cwd, profession, instructions, appearance, provider, model, effort, isolated, command, toolRules: rules, removeFromProject }) => {
   const chosen = pick(provider, PROVIDERS) || 'claude';
   const agent = {
     id: crypto.randomUUID(),
@@ -1905,10 +1913,14 @@ ipcMain.handle('agents:create', async (_e, { name, cwd, profession, instructions
     command: String(command || '').trim().slice(0, 1000),
     createdAt: new Date().toISOString(),
   };
+  const ownRules = toolRules.cleanRules(rules);
+  if (ownRules.length) agent.toolRules = ownRules;
+  const project = dropFromProject(cwd, removeFromProject);
   const worktreeError = isolated ? await setIsolation(agent, true) : null;
   agents.push(agent);
   saveAgents();
-  return { ...publicAgent(agent), worktreeError };
+  const affected = project.changed ? runningClaudeIn(cwd, agent.id) : [];
+  return { ...publicAgent(agent), worktreeError, affected, projectError: project.error };
 });
 
 // Retorna a definição atualizada e se é preciso reiniciar a sessão
@@ -1931,11 +1943,15 @@ ipcMain.handle('agents:update', async (_e, id, patch) => {
   const moved = isolating && !worktreeError;
   if (moved) agent.sessionId = null;
   const command = patch.command !== undefined ? String(patch.command).trim().slice(0, 1000) : agent.command || '';
+  const ownRules = patch.toolRules !== undefined ? toolRules.cleanRules(patch.toolRules) : agent.toolRules || [];
+  const project = dropFromProject(agent.cwd, patch.removeFromProject);
   const needsRestart =
     running.has(id) &&
     (switching ||
       moved ||
       (agent.command || '') !== command ||
+      (agent.toolRules || []).join('\n') !== ownRules.join('\n') ||
+      project.changed ||
       agent.name !== name ||
       agent.instructions !== instructions ||
       (agent.profession || '') !== profession ||
@@ -1948,9 +1964,12 @@ ipcMain.handle('agents:update', async (_e, id, patch) => {
   agent.profession = profession;
   agent.instructions = instructions;
   agent.command = command;
+  if (ownRules.length) agent.toolRules = ownRules;
+  else delete agent.toolRules;
   if (patch.appearance) agent.appearance = patch.appearance;
   saveAgents();
-  return { agent: publicAgent(agent), needsRestart, worktreeError };
+  const affected = project.changed ? runningClaudeIn(agent.cwd, id) : [];
+  return { agent: publicAgent(agent), needsRestart, worktreeError, affected, projectError: project.error };
 });
 
 // ---------- Worktree por agente e mudanças ----------
@@ -2482,7 +2501,6 @@ ipcMain.handle('agents:delete', async (_e, id) => {
   const leaving = findAgent(id);
   if (leaving?.worktree) await worktrees.remove(leaving.worktree); // com trabalho sem commit, fica
   if (leaving && offices[leaving.cwd]?.mcpAccess) offices[leaving.cwd].mcpAccess = mcpAccess.withoutAgent(offices[leaving.cwd].mcpAccess, id);
-  if (leaving && offices[leaving.cwd]?.toolRules) offices[leaving.cwd].toolRules = toolRules.withoutAgent(offices[leaving.cwd].toolRules, id);
   clearAttention(id);
   // As tarefas de quem saiu voltam para o To-do.
   for (const card of boards[findAgent(id)?.cwd] || []) {

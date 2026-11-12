@@ -1267,18 +1267,87 @@ button.sb-item[aria-expanded='true'] {
   display: none;
 }
 
-#office-form {
-  width: min(520px, calc(100vw - 32px));
+/* Telas de ajustes (app, escritório, agente): ocupam a janela inteira. O topo (Voltar e
+   título) e o rodapé (Salvar/Cancelar) ficam parados; só o meio rola. O conteúdo fica numa
+   coluna centralizada de largura --page-w, mas a barra de rolagem fica na borda. */
+.modal.page {
+  background: var(--sidebar-bg);
 }
 
-#office-form textarea {
-  resize: vertical;
-  min-height: 100px;
-  flex: none;
+.dialog.page-dialog {
+  --page-w: 720px;
+  --page-pad: max(24px, calc((100% - var(--page-w)) / 2));
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: hidden;
+}
+
+.page-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px var(--page-pad);
+  border-bottom: 1px solid var(--border);
+}
+
+.dialog .page-head h2 {
+  margin: 0;
+}
+
+.dialog button.page-back {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  padding: 5px 10px 5px 6px;
+  margin-left: -6px;
+}
+
+.dialog button.page-back:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.page-back span[aria-hidden] {
+  font-size: 18px;
+  line-height: 0;
+  vertical-align: -1px;
+}
+
+.page-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 18px var(--page-pad) 24px;
+}
+
+.page-body > * {
+  flex-shrink: 0;
+}
+
+.form-actions.page-foot {
+  flex-shrink: 0;
+  margin: 0;
+  padding: 12px var(--page-pad);
+  border-top: 1px solid var(--border);
 }
 
 #agent-form {
-  width: min(980px, calc(100vw - 32px));
+  --page-w: 1080px;
+}
+
+#office-form .page-body textarea,
+.dialog .rules-box {
+  resize: vertical;
+  min-height: 100px;
+  flex: none;
 }
 
 .dialog {
@@ -1412,44 +1481,129 @@ button.sb-item[aria-expanded='true'] {
   display: none !important;
 }
 
-/* Formulário em duas colunas: visual | dados */
-.form-columns {
-  display: flex;
-  gap: 24px;
+/* Página do agente: o cartão (visual, nome, nível) fica fixo à esquerda; à direita, as abas. */
+.agent-page {
+  flex: 1 1 auto;
   min-height: 0;
+  display: flex;
+  gap: 32px;
+  padding: 0 var(--page-pad);
 }
 
-.look {
-  width: 430px;
+.agent-card {
+  width: 220px;
   flex-shrink: 0;
-  max-height: calc(100vh - 200px);
-  overflow-y: auto;
-  padding-right: 6px;
+  padding-top: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
 }
 
-.details {
-  flex: 1;
+.agent-card .preview-box {
+  width: 180px;
+  height: 228px;
+  border-radius: 14px;
+}
+
+.card-name {
+  margin-top: 14px;
+  font-size: 17px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.card-role {
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+.card-profession {
+  color: var(--muted);
+}
+
+.card-role .level:not(:empty) + .card-profession:not(:empty)::before {
+  content: ' | ';
+}
+
+.card-details {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.agent-card .card-hint {
+  margin-top: 18px;
+  text-align: left;
+}
+
+.agent-main {
+  flex: 1 1 auto;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
 
+.agent-main > .settings-tabs {
+  flex-shrink: 0;
+  margin: 0;
+  padding-top: 6px;
+}
+
+#agent-form .page-body {
+  padding: 18px 4px 24px 0;
+}
+
+#agent-form #f-instructions {
+  flex: none;
+  min-height: 120px;
+}
+
+#agent-form #f-preview {
+  max-width: 100%;
+}
+
 @media (max-width: 860px) {
-  .form-columns {
+  .agent-page {
     flex-direction: column;
+    gap: 0;
   }
-  .look {
+  .agent-card {
+    flex-shrink: 0;
     width: auto;
-    max-height: none;
-    overflow: visible;
+    flex-direction: row;
+    gap: 14px;
+    padding: 12px 0;
+    text-align: left;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .agent-card .preview-box {
+    width: 72px;
+    height: 92px;
+  }
+  .card-name {
+    margin-top: 0;
+  }
+  .agent-card .card-hint {
+    display: none;
   }
 }
 
 .look-head {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
+  justify-content: space-between;
   gap: 14px;
-  margin-bottom: 6px;
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.look-title {
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .preview-box {
@@ -1876,17 +2030,7 @@ button.sb-item[aria-expanded='true'] {
   color: var(--text);
 }
 
-#settings-form {
-  width: min(560px, calc(100vw - 32px));
-  /* Título, abas e botões ficam fixos; só a aba aberta rola. */
-  overflow: hidden;
-  /* Altura mínima para o diálogo não pular de tamanho ao trocar de aba. */
-  min-height: min(420px, calc(100% - 32px));
-}
-
-#settings-form > h2,
-#settings-form > .settings-tabs,
-#settings-form > .form-actions {
+#settings-form > .settings-tabs {
   flex-shrink: 0;
 }
 
@@ -1895,6 +2039,12 @@ button.sb-item[aria-expanded='true'] {
   gap: 4px;
   border-bottom: 1px solid var(--border);
   margin-bottom: 4px;
+}
+
+.settings-tabs.page-tabs {
+  margin: 0;
+  padding: 6px var(--page-pad) 0;
+  overflow-x: auto;
 }
 
 .dialog .settings-tabs button {
@@ -1918,10 +2068,6 @@ button.sb-item[aria-expanded='true'] {
 .settings-pane {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  padding-right: 4px;
 }
 
 .settings-pane > * {
@@ -3316,24 +3462,161 @@ button.sb-item[aria-expanded='true'] {
   margin-top: 14px;
 }
 
-.rules-scope {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.rules-scope select {
-  width: auto;
-  align-self: flex-start;
-}
-
-#o-rules-import {
+.dialog button.rules-import {
   align-self: flex-start;
   margin-top: 6px;
 }
 
-/* O formulário do escritório pode ficar mais alto que a janela: rola em vez de espremer os campos. */
-#office-form > * {
-  flex-shrink: 0;
+/* ---------- Aba Cérebro: a conta da senioridade ---------- */
+
+.brain {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.dialog .brain-title {
+  margin: 0 0 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.brain-sum {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.brain-term {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  text-align: center;
+}
+
+.brain-term-label {
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.brain-term-name {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.brain-term-pts {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.brain-op {
+  align-self: center;
+  font-size: 20px;
+  color: var(--muted);
+}
+
+.brain-result {
+  --lvl: var(--muted);
+  border-color: var(--lvl);
+  background: color-mix(in srgb, var(--lvl) 10%, var(--bg));
+}
+
+.brain-result[data-level='junior'] { --lvl: #6cc38a; }
+.brain-result[data-level='mid'] { --lvl: #6aa7ef; }
+.brain-result[data-level='senior'] { --lvl: #c49cf0; }
+.brain-result[data-level='staff'] { --lvl: #f0a35e; }
+.brain-result[data-level='principal'] { --lvl: #f2cf5b; }
+
+.brain-level {
+  font-size: 17px;
+}
+
+.pips {
+  display: flex;
+  gap: 4px;
+}
+
+.pips i {
+  width: 14px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+.pips i.on {
+  background: var(--accent);
+}
+
+/* Régua 0..8: cada célula é um ponto, pintada na cor do nível da faixa. */
+.ladder {
+  margin-top: 18px;
+  display: grid;
+  grid-template-columns: repeat(9, 1fr);
+  gap: 4px;
+}
+
+.ladder-cell {
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--lvl) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--lvl) 25%, transparent);
+  transition: background 0.15s, transform 0.15s;
+}
+
+.ladder-cell.reached {
+  color: #1a1b1e;
+  background: color-mix(in srgb, var(--lvl) 75%, transparent);
+}
+
+.ladder-cell.here {
+  background: var(--lvl);
+  transform: scale(1.12);
+  box-shadow: 0 0 0 2px var(--sidebar-bg), 0 0 0 3px var(--lvl);
+}
+
+.ladder-name {
+  grid-row: 2;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 400;
+  opacity: 0.55;
+  border-top: 2px solid var(--lvl);
+  padding-top: 4px;
+  margin-top: 4px;
+}
+
+.ladder-name.here {
+  opacity: 1;
+  font-weight: 600;
+}
+
+.brain-legend {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ladder-cell {
+    transition: none;
+  }
 }

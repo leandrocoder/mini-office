@@ -15,16 +15,31 @@ test('limpa as regras: uma por linha, sem vazias, comentários nem repetidas', (
   assert.deepEqual(tr.cleanRules(['mcp__mini-office__add_task', 'x'.repeat(301)]), ['mcp__mini-office__add_task']);
 });
 
-test('valem para todos ou só para os marcados; agente novo fica livre', () => {
-  const all = tr.cleanToolRules({ rules: 'WebFetch', agents: null }, ['a', 'b']);
-  assert.deepEqual(tr.rulesFor(all, 'b'), ['WebFetch']);
-  const some = tr.cleanToolRules({ rules: ['WebFetch', 'Bash'], agents: ['nena', 'ghost'] }, ['nena', 'nathalia']);
-  assert.deepEqual(some, { rules: ['WebFetch', 'Bash'], agents: ['nena'] });
-  assert.deepEqual(tr.rulesFor(some, 'nena'), ['WebFetch', 'Bash']);
-  assert.deepEqual(tr.rulesFor(some, 'nathalia'), []);
-  assert.deepEqual(tr.rulesFor(some, 'novo'), []);
-  assert.equal(tr.cleanToolRules({ rules: '' }, []), null);
-  assert.deepEqual(tr.withoutAgent(some, 'nena').agents, []);
+test('o agente recebe as regras do escritório mais as dele', () => {
+  const office = { toolRules: ['WebFetch'] };
+  assert.deepEqual(tr.rulesFor(office, { toolRules: ['Bash', 'WebFetch'] }), ['WebFetch', 'Bash']);
+  assert.deepEqual(tr.rulesFor(office, {}), ['WebFetch']);
+  assert.deepEqual(tr.rulesFor(undefined, undefined), []);
+});
+
+test('formato antigo: "só os marcados" vai para cada agente, "todos" fica no escritório', () => {
+  const offices = {
+    '/a': { toolRules: { rules: ['WebFetch', 'Bash'], agents: ['nena'] } },
+    '/b': { toolRules: { rules: ['Write'], agents: null } },
+    '/c': { toolRules: ['Read'] },
+  };
+  const agents = [
+    { id: 'nena', cwd: '/a', toolRules: ['Bash'] },
+    { id: 'nathalia', cwd: '/a' },
+    { id: 'x', cwd: '/b' },
+  ];
+  assert.equal(tr.migrate(offices, agents), true);
+  assert.equal(offices['/a'].toolRules, undefined);
+  assert.deepEqual(agents[0].toolRules, ['Bash', 'WebFetch']);
+  assert.equal(agents[1].toolRules, undefined);
+  assert.deepEqual(offices['/b'].toolRules, ['Write']);
+  assert.deepEqual(offices['/c'].toolRules, ['Read']);
+  assert.equal(tr.migrate(offices, agents), false);
 });
 
 test('importa do settings.json da pasta e tira só essas regras de lá', () => {

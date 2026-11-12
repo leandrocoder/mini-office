@@ -156,85 +156,141 @@
       </section>
     </footer>
 
-    <div id="modal" class="modal hidden">
-      <form id="agent-form" class="dialog" autocomplete="off">
-        <h2 id="form-title"></h2>
+    <div id="modal" class="modal page hidden">
+      <form id="agent-form" class="dialog page-dialog" autocomplete="off">
+        <header class="page-head">
+          <button type="button" class="page-back" data-i18n-aria-label="form.back"><span aria-hidden="true">‹</span> <span data-i18n="form.back"></span></button>
+          <h2 id="form-title"></h2>
+        </header>
 
-        <div class="form-columns">
-          <section class="look">
-            <div class="look-head">
-              <div class="preview-box"><canvas id="f-preview"></canvas></div>
-              <button type="button" id="f-random" data-i18n="form.random"></button>
-            </div>
-            <div id="f-parts" class="parts"></div>
-          </section>
+        <div class="agent-page">
+          <aside class="agent-card">
+            <div class="preview-box"><canvas id="f-preview"></canvas></div>
+            <div id="card-name" class="card-name"></div>
+            <div class="card-role agent-only"><span id="f-level" class="level"></span><span id="card-profession" class="card-profession"></span></div>
+            <div id="card-details" class="card-details agent-only"></div>
+            <p class="hint card-hint agent-only" id="f-hint"></p>
+          </aside>
 
-          <section class="details">
-            <label for="f-name" data-i18n="form.name"></label>
-            <div class="name-field">
-              <input id="f-name" type="text" data-i18n-placeholder="form.namePlaceholder" maxlength="40" required />
-              <button type="button" id="f-random-name" class="agent-only" data-i18n="form.randomName"></button>
-            </div>
+          <div class="agent-main">
+            <nav class="settings-tabs agent-tabs agent-only" role="tablist">
+              <button type="button" role="tab" data-tab="identity" class="on" data-i18n="form.tab.identity"></button>
+              <button type="button" role="tab" data-tab="limits" data-i18n="form.tab.limits"></button>
+              <button type="button" role="tab" data-tab="brain" data-i18n="form.tab.brain"></button>
+            </nav>
 
-            <p class="hint me-only" data-i18n="me.hint"></p>
+            <div class="page-body">
+              <section class="settings-pane" data-pane="identity">
+                <label for="f-name" data-i18n="form.name"></label>
+                <div class="name-field">
+                  <input id="f-name" type="text" data-i18n-placeholder="form.namePlaceholder" maxlength="40" required />
+                  <button type="button" id="f-random-name" class="agent-only" data-i18n="form.randomName"></button>
+                </div>
 
-            <label for="f-profession" class="agent-only" data-i18n="form.profession"></label>
-            <input id="f-profession" class="agent-only" type="text" data-i18n-placeholder="form.professionPlaceholder" maxlength="60" />
+                <p class="hint me-only" data-i18n="me.hint"></p>
 
-            <label for="f-provider" class="agent-only" data-i18n="form.provider"></label>
-            <select id="f-provider" class="agent-only">
-              <option value="claude">Claude</option>
-              <option value="codex">Codex</option>
-              <option value="custom" data-i18n="provider.custom"></option>
-            </select>
-            <p class="hint agent-only" data-i18n="form.providerHint"></p>
-            <div id="f-command-box" class="agent-only" hidden>
-              <label for="f-command" data-i18n="form.command"></label>
-              <input id="f-command" type="text" spellcheck="false" class="mono" />
-              <p class="hint" data-i18n="form.commandHint"></p>
-            </div>
+                <label for="f-profession" class="agent-only" data-i18n="form.profession"></label>
+                <input id="f-profession" class="agent-only" type="text" data-i18n-placeholder="form.professionPlaceholder" maxlength="60" />
 
-            <div class="level-row agent-only">
-              <div class="level-field">
-                <label for="f-model" data-i18n="form.model"></label>
-                <select id="f-model"></select>
-                <input id="f-model-text" type="text" spellcheck="false" class="mono" data-i18n-placeholder="form.modelTextPlaceholder" hidden />
-              </div>
-              <div class="level-field">
-                <label for="f-effort" data-i18n="form.effort"></label>
-                <select id="f-effort">
-                  <option value=""></option>
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                  <option value="xhigh">Extra high</option>
-                  <option value="max">Max</option>
+                <label for="f-instructions" class="agent-only" data-i18n="form.instructions"></label>
+                <textarea
+                  id="f-instructions"
+                  class="agent-only"
+                  data-i18n-placeholder="form.instructionsPlaceholder"
+                ></textarea>
+
+                <div class="look-head">
+                  <span class="look-title" data-i18n="form.look"></span>
+                  <button type="button" id="f-random" data-i18n="form.random"></button>
+                </div>
+                <div id="f-parts" class="parts"></div>
+              </section>
+
+              <section class="settings-pane hidden" data-pane="limits">
+                <label data-i18n="form.folder"></label>
+                <div class="folder-row">
+                  <span id="f-cwd" class="folder-path"></span>
+                  <button type="button" id="f-pick" data-i18n="form.pick"></button>
+                </div>
+                <label class="check" id="f-isolated-row">
+                  <input id="f-isolated" type="checkbox" /> <span data-i18n="form.isolated"></span>
+                </label>
+                <p class="hint" id="f-isolated-hint"></p>
+
+                <label for="f-rules" data-i18n="form.rules"></label>
+                <textarea id="f-rules" class="mono rules-box" rows="6" spellcheck="false" data-i18n-placeholder="officeForm.rulesPlaceholder"></textarea>
+                <button type="button" id="f-rules-import" class="link rules-import" hidden></button>
+                <p class="hint" id="f-rules-hint"></p>
+              </section>
+
+              <section class="settings-pane hidden" data-pane="brain">
+                <label for="f-provider" data-i18n="form.provider"></label>
+                <select id="f-provider">
+                  <option value="claude">Claude</option>
+                  <option value="codex">Codex</option>
+                  <option value="custom" data-i18n="provider.custom"></option>
                 </select>
-              </div>
-              <span id="f-level" class="level"></span>
-            </div>
+                <p class="hint" data-i18n="form.providerHint"></p>
+                <div id="f-command-box" hidden>
+                  <label for="f-command" data-i18n="form.command"></label>
+                  <input id="f-command" type="text" spellcheck="false" class="mono" />
+                  <p class="hint" data-i18n="form.commandHint"></p>
+                </div>
 
-            <label class="agent-only" data-i18n="form.folder"></label>
-            <div class="folder-row agent-only">
-              <span id="f-cwd" class="folder-path"></span>
-              <button type="button" id="f-pick" data-i18n="form.pick"></button>
-            </div>
-            <label class="check agent-only" id="f-isolated-row">
-              <input id="f-isolated" type="checkbox" /> <span data-i18n="form.isolated"></span>
-            </label>
-            <p class="hint agent-only" id="f-isolated-hint"></p>
+                <div class="level-row">
+                  <div class="level-field">
+                    <label for="f-model" data-i18n="form.model"></label>
+                    <select id="f-model"></select>
+                    <input id="f-model-text" type="text" spellcheck="false" class="mono" data-i18n-placeholder="form.modelTextPlaceholder" hidden />
+                  </div>
+                  <div class="level-field">
+                    <label for="f-effort" data-i18n="form.effort"></label>
+                    <select id="f-effort">
+                      <option value=""></option>
+                      <option value="low">Low</option>
+                      <option value="medium">Medium</option>
+                      <option value="high">High</option>
+                      <option value="xhigh">Extra high</option>
+                      <option value="max">Max</option>
+                    </select>
+                  </div>
+                </div>
 
-            <label for="f-instructions" class="agent-only" data-i18n="form.instructions"></label>
-            <textarea
-              id="f-instructions"
-              class="agent-only"
-              data-i18n-placeholder="form.instructionsPlaceholder"
-            ></textarea>
-            <p class="hint agent-only" id="f-hint"></p>
-          </section>
+                <div class="brain">
+                  <h3 class="brain-title" data-i18n="brain.title"></h3>
+                  <div class="brain-sum">
+                    <div class="brain-term">
+                      <span class="brain-term-label" data-i18n="form.model"></span>
+                      <span class="brain-term-name" id="b-model-name"></span>
+                      <span class="pips" id="b-model-pips"></span>
+                      <span class="brain-term-pts" id="b-model-pts"></span>
+                    </div>
+                    <span class="brain-op">+</span>
+                    <div class="brain-term">
+                      <span class="brain-term-label" data-i18n="form.effort"></span>
+                      <span class="brain-term-name" id="b-effort-name"></span>
+                      <span class="pips" id="b-effort-pips"></span>
+                      <span class="brain-term-pts" id="b-effort-pts"></span>
+                    </div>
+                    <span class="brain-op">=</span>
+                    <div class="brain-term brain-result" id="b-result">
+                      <span class="brain-term-label" id="b-total"></span>
+                      <span class="level brain-level" id="b-level"></span>
+                      <span class="brain-term-pts" id="b-level-desc"></span>
+                    </div>
+                  </div>
+
+                  <div class="ladder" id="b-ladder"></div>
+
+                  <p class="hint" id="b-note"></p>
+                  <ul class="brain-legend" id="b-legend"></ul>
+                </div>
+              </section>
+            </div>
+          </div>
         </div>
 
-        <div class="form-actions">
+        <div class="form-actions page-foot">
           <button type="button" id="f-delete" class="danger agent-only" data-i18n="form.fire"></button>
           <span class="spacer"></span>
           <button type="button" id="f-cancel" data-i18n="form.cancel"></button>
@@ -326,9 +382,13 @@
       </form>
     </div>
 
-    <div id="office-modal" class="modal hidden">
-      <form id="office-form" class="dialog" autocomplete="off">
-        <h2 data-i18n="officeForm.title"></h2>
+    <div id="office-modal" class="modal page hidden">
+      <form id="office-form" class="dialog page-dialog" autocomplete="off">
+        <header class="page-head">
+          <button type="button" class="page-back" data-i18n-aria-label="form.back"><span aria-hidden="true">‹</span> <span data-i18n="form.back"></span></button>
+          <h2 data-i18n="officeForm.title"></h2>
+        </header>
+        <div class="page-body">
 
         <label for="o-name" data-i18n="officeForm.name"></label>
         <input id="o-name" type="text" maxlength="40" required />
@@ -356,18 +416,12 @@
         <p class="hint" data-i18n="officeForm.mcpHint"></p>
 
         <label for="o-rules" data-i18n="officeForm.rules"></label>
-        <textarea id="o-rules" rows="5" spellcheck="false" class="mono" data-i18n-placeholder="officeForm.rulesPlaceholder"></textarea>
-        <div class="rules-scope">
-          <select id="o-rules-scope">
-            <option value="all" data-i18n="officeForm.rulesAll"></option>
-            <option value="some" data-i18n="officeForm.rulesSome"></option>
-          </select>
-          <div id="o-rules-agents" class="mcp-agents"></div>
-        </div>
-        <button type="button" id="o-rules-import" class="link" hidden></button>
+        <textarea id="o-rules" rows="5" spellcheck="false" class="mono rules-box" data-i18n-placeholder="officeForm.rulesPlaceholder"></textarea>
+        <button type="button" id="o-rules-import" class="link rules-import" hidden></button>
         <p class="hint" data-i18n="officeForm.rulesHint"></p>
+        </div>
 
-        <div class="form-actions">
+        <div class="form-actions page-foot">
           <span class="spacer"></span>
           <button type="button" id="o-cancel" data-i18n="form.cancel"></button>
           <button type="submit" class="primary" data-i18n="form.save"></button>
@@ -399,11 +453,14 @@
       </div>
     </div>
 
-    <div id="settings-modal" class="modal hidden">
-      <form id="settings-form" class="dialog" autocomplete="off">
-        <h2 data-i18n="settings.title"></h2>
+    <div id="settings-modal" class="modal page hidden">
+      <form id="settings-form" class="dialog page-dialog" autocomplete="off">
+        <header class="page-head">
+          <button type="button" class="page-back" data-i18n-aria-label="form.back"><span aria-hidden="true">‹</span> <span data-i18n="form.back"></span></button>
+          <h2 data-i18n="settings.title"></h2>
+        </header>
 
-        <nav class="settings-tabs" role="tablist">
+        <nav class="settings-tabs page-tabs" role="tablist">
           <button type="button" role="tab" data-tab="general" class="on" data-i18n="settings.tab.general"></button>
           <button type="button" role="tab" data-tab="agents" data-i18n="settings.tab.agents"></button>
           <button type="button" role="tab" data-tab="terminal" data-i18n="settings.tab.terminal"></button>
@@ -413,6 +470,7 @@
           <button type="button" role="tab" data-tab="about" data-i18n="settings.tab.about"></button>
         </nav>
 
+        <div class="page-body">
         <section class="settings-pane" data-pane="general">
           <label for="s-language" data-i18n="settings.language"></label>
           <select id="s-language"></select>
@@ -569,8 +627,9 @@
             <dd id="about-version"></dd>
           </dl>
         </section>
+        </div>
 
-        <div class="form-actions">
+        <div class="form-actions page-foot">
           <button type="button" id="s-reset" class="danger" data-i18n="settings.reset"></button>
           <button type="button" id="s-reveal" class="link">settings.json</button>
           <span class="spacer"></span>

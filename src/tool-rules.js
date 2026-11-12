@@ -1,8 +1,8 @@
-// Bloqueios de ferramentas por agente. Um escritório guarda uma lista de regras de deny
-// no formato do Claude Code (WebFetch, Bash, Read(~/.ssh/**), mcp__servidor...) e para
-// quem elas valem: todos os agentes da pasta ou só os marcados. A sessão de cada agente
-// recebe as regras dele pelo --settings. Ao contrário de um .claude/settings.json na
-// pasta, que vale para qualquer sessão aberta ali, isto permite trancar só um agente.
+// Bloqueios de ferramentas. Regras de deny no formato do Claude Code (WebFetch, Bash,
+// Read(~/.ssh/**), mcp__servidor...) em dois níveis: as do escritório valem para todos os
+// agentes da pasta, e cada agente tem as dele. A sessão recebe a soma pelo --settings.
+// Ao contrário de um .claude/settings.json na pasta, que vale para qualquer sessão aberta
+// ali, isto permite trancar só um agente.
 const fs = require('fs');
 const path = require('path');
 
@@ -20,20 +20,32 @@ function cleanRules(raw) {
   return out.slice(0, RULES_MAX);
 }
 
-// office.toolRules: { rules: [...], agents: null (todos) | [ids] }.
-function cleanToolRules(raw, agentIds) {
-  const rules = cleanRules(raw?.rules);
-  if (!rules.length) return null;
-  const known = new Set(agentIds);
-  const agents = Array.isArray(raw?.agents) ? [...new Set(raw.agents.filter((id) => known.has(id)))] : null;
-  return { rules, agents };
+// Regras que valem para este agente: as do escritório mais as dele.
+function rulesFor(office, agent) {
+  return cleanRules([...(office?.toolRules || []), ...(agent?.toolRules || [])]);
 }
 
-// Regras que valem para este agente.
-function rulesFor(toolRules, agentId) {
-  if (!toolRules?.rules?.length) return [];
-  if (toolRules.agents && !toolRules.agents.includes(agentId)) return [];
-  return toolRules.rules;
+// Formato antigo (office.toolRules = { rules, agents }): regras "só para os marcados"
+// passam para cada um desses agentes; regras "para todos" ficam no escritório.
+// Devolve true se mudou algo.
+function migrate(offices, agents) {
+  let changed = false;
+  for (const [cwd, office] of Object.entries(offices || {})) {
+    const old = office?.toolRules;
+    if (!old || Array.isArray(old)) continue;
+    changed = true;
+    const rules = cleanRules(old.rules);
+    if (!Array.isArray(old.agents)) {
+      if (rules.length) office.toolRules = rules;
+      else delete office.toolRules;
+      continue;
+    }
+    delete office.toolRules;
+    for (const agent of agents || []) {
+      if (agent.cwd === cwd && old.agents.includes(agent.id)) agent.toolRules = cleanRules([...(agent.toolRules || []), ...rules]);
+    }
+  }
+  return changed;
 }
 
 const projectSettings = (cwd) => path.join(cwd, '.claude', 'settings.json');
@@ -75,10 +87,4 @@ function removeFromProject(cwd, rules) {
   return { removed };
 }
 
-// Ao demitir um agente, ele sai da lista.
-function withoutAgent(toolRules, agentId) {
-  if (!toolRules?.agents) return toolRules;
-  return { ...toolRules, agents: toolRules.agents.filter((id) => id !== agentId) };
-}
-
-module.exports = { cleanRules, cleanToolRules, rulesFor, projectDeny, removeFromProject, withoutAgent };
+module.exports = { cleanRules, rulesFor, migrate, projectDeny, removeFromProject };

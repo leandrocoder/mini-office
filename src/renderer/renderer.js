@@ -988,6 +988,21 @@ async function confirmDelete(id) {
 // Reajusta o terminal visível quando a janela muda de tamanho.
 new ResizeObserver(() => agents.get(activeId)?.fit?.fit()).observe(termsEl);
 
+// ---------- Telas de ajustes em página cheia ----------
+
+// Os ajustes (do app, do escritório e do agente) ocupam a janela: título e Voltar em cima,
+// Salvar e Cancelar embaixo, e só o meio rola.
+function openPage(page) {
+  page.classList.remove('hidden');
+  const body = page.querySelector('.page-body');
+  if (body) body.scrollTop = 0;
+}
+
+// Voltar faz o mesmo que Cancelar.
+for (const back of document.querySelectorAll('.page-back')) {
+  back.addEventListener('click', () => back.closest('form').querySelector('.page-foot [id$="-cancel"]').click());
+}
+
 // ---------- Formulário (criar / editar) ----------
 
 const modal = document.getElementById('modal');
@@ -1008,9 +1023,130 @@ const fCommand = document.getElementById('f-command');
 const fCommandBox = document.getElementById('f-command-box');
 const fModelText = document.getElementById('f-model-text');
 const fIsolatedHint = document.getElementById('f-isolated-hint');
-const paintFormLevel = () => paintLevel(fLevel, { provider: fProvider.value, model: fModel.value, effort: fEffort.value });
+const fRules = document.getElementById('f-rules');
+const fRulesHint = document.getElementById('f-rules-hint');
+const cardName = document.getElementById('card-name');
+const cardProfession = document.getElementById('card-profession');
+const cardDetails = document.getElementById('card-details');
+
+// O cartão da esquerda (visual, nome, nível) acompanha o que se digita em qualquer aba.
+function paintCard() {
+  cardName.textContent = fName.value.trim() || (editingMe ? meName() : t('form.namePlaceholder'));
+  cardProfession.textContent = fProfession.value.trim();
+}
+fName.addEventListener('input', paintCard);
+fProfession.addEventListener('input', paintCard);
+
+// ---------- Aba "Cérebro": de onde vem a senioridade ----------
+
+const LEVEL_ORDER = ['junior', 'mid', 'senior', 'staff', 'principal'];
+const LEVEL_OF_POINTS = ['junior', 'junior', 'junior', 'mid', 'mid', 'senior', 'staff', 'principal', 'principal'];
+const bLadder = document.getElementById('b-ladder');
+
+function pips(el, filled, total = 4) {
+  el.replaceChildren(
+    ...Array.from({ length: total }, (_, i) => {
+      const pip = document.createElement('i');
+      pip.classList.toggle('on', i < filled);
+      return pip;
+    }),
+  );
+}
+
+// A régua de 0 a 8 pontos, com a faixa de cada nível; montada uma vez e marcada a cada mudança.
+function buildLadder() {
+  const cells = LEVEL_OF_POINTS.map((key, pts) => {
+    const cell = document.createElement('div');
+    cell.className = 'ladder-cell level';
+    cell.dataset.level = key;
+    cell.dataset.pts = pts;
+    cell.textContent = pts;
+    return cell;
+  });
+  const names = LEVEL_ORDER.map((key) => {
+    const name = document.createElement('div');
+    name.className = 'ladder-name level';
+    name.dataset.level = key;
+    const first = LEVEL_OF_POINTS.indexOf(key);
+    const last = LEVEL_OF_POINTS.lastIndexOf(key);
+    name.style.gridColumn = `${first + 1} / ${last + 2}`;
+    name.textContent = t(`level.${key}`);
+    return name;
+  });
+  bLadder.replaceChildren(...cells, ...names);
+
+  document.getElementById('b-legend').replaceChildren(
+    ...LEVEL_ORDER.map((key) => {
+      const li = document.createElement('li');
+      const name = document.createElement('span');
+      name.className = 'level';
+      name.dataset.level = key;
+      name.textContent = t(`level.${key}`);
+      li.append(name, ` ${t(`brain.desc.${key}`)}`);
+      return li;
+    }),
+  );
+}
+
+function paintBrain(def) {
+  const known = def.model in MODEL_NAMES || !def.model;
+  const modelPts = MODEL_POINTS[def.model || ''] ?? 3;
+  const effortPts = EFFORT_POINTS[def.effort || ''] ?? 2;
+  const total = modelPts + effortPts;
+  const lvl = seniority(def);
+
+  document.getElementById('b-model-name').textContent =
+    def.provider === 'custom' ? def.model || t('level.defaultModel') : fModel.selectedOptions[0]?.textContent || modelLabel(def.model);
+  document.getElementById('b-effort-name').textContent = fEffort.selectedOptions[0]?.textContent || effortLabel(def.effort);
+  pips(document.getElementById('b-model-pips'), modelPts);
+  pips(document.getElementById('b-effort-pips'), effortPts);
+  document.getElementById('b-model-pts').textContent = t('brain.points', { n: modelPts });
+  document.getElementById('b-effort-pts').textContent = t('brain.points', { n: effortPts });
+  document.getElementById('b-total').textContent = t('brain.total', { n: total });
+  const bLevel = document.getElementById('b-level');
+  bLevel.textContent = lvl.label;
+  bLevel.dataset.level = lvl.key;
+  document.getElementById('b-result').dataset.level = lvl.key;
+  document.getElementById('b-level-desc').textContent = t(`brain.short.${lvl.key}`);
+
+  if (!bLadder.childElementCount) buildLadder();
+  for (const cell of bLadder.querySelectorAll('.ladder-cell')) {
+    const pts = Number(cell.dataset.pts);
+    cell.classList.toggle('reached', pts <= total);
+    cell.classList.toggle('here', pts === total);
+  }
+  for (const name of bLadder.querySelectorAll('.ladder-name')) name.classList.toggle('here', name.dataset.level === lvl.key);
+
+  const notes = [t('brain.how')];
+  if (!def.model || !known) notes.push(t(def.provider === 'claude' && !def.model ? 'brain.defaultModel' : 'brain.otherModel'));
+  if (!def.effort) notes.push(t('brain.defaultEffort'));
+  document.getElementById('b-note').textContent = notes.join(' ');
+}
+
+function paintFormLevel() {
+  const provider = fProvider.value;
+  const def = { provider, model: provider === 'custom' ? fModelText.value.trim() : fModel.value, effort: fEffort.value };
+  paintLevel(fLevel, def);
+  cardDetails.textContent = levelDetails(def);
+  paintBrain(def);
+}
 fModel.addEventListener('change', paintFormLevel);
 fEffort.addEventListener('change', paintFormLevel);
+fModelText.addEventListener('input', paintFormLevel);
+
+function showAgentTab(name) {
+  for (const b of form.querySelectorAll('.agent-tabs button')) {
+    b.classList.toggle('on', b.dataset.tab === name);
+    b.setAttribute('aria-selected', String(b.dataset.tab === name));
+  }
+  for (const p of form.querySelectorAll('.settings-pane')) p.classList.toggle('hidden', p.dataset.pane !== name);
+  form.querySelector('.page-body').scrollTop = 0;
+}
+
+form.querySelector('.agent-tabs').addEventListener('click', (ev) => {
+  const tab = ev.target.closest('button')?.dataset.tab;
+  if (tab) showAgentTab(tab);
+});
 
 let codexModels = []; // vem do cache do próprio Codex
 
@@ -1181,10 +1317,15 @@ function openForm(id = null, presetCwd = null) {
   fPick.hidden = !!def; // a pasta é fixa depois de criado (a conversa fica ligada a ela)
   fIsolated.checked = def ? !!def.isolated : !!settings.worktreeDefault;
   paintIsolation(def);
+  fRules.value = (def?.toolRules || []).join('\n');
+  agentRulesImport.reset(formCwd);
+  paintAgentRulesHint();
   fDelete.hidden = !def;
   fHint.textContent = def ? t('form.editHint') : '';
+  paintCard();
+  showAgentTab('identity');
 
-  modal.classList.remove('hidden');
+  openPage(modal);
   fName.focus();
   if (!def) fName.select(); // dá para digitar outro nome por cima
 }
@@ -1223,7 +1364,9 @@ function openMeForm() {
   fName.value = me.name;
   draftLook = { ...me.appearance };
   paintLook();
-  modal.classList.remove('hidden');
+  paintCard();
+  showAgentTab('identity');
+  openPage(modal);
   fName.focus();
   fName.select();
 }
@@ -1260,8 +1403,23 @@ fPick.addEventListener('click', async () => {
   fCwd.title = picked;
   fIsolated.checked = !!settings.worktreeDefault;
   paintIsolation();
+  agentRulesImport.reset(picked);
+  paintAgentRulesHint();
   if (!fName.value.trim()) fName.value = basename(picked);
 });
+
+// Os bloqueios do agente somam com os do escritório; a dica mostra quantos vêm de lá.
+function paintAgentRulesHint() {
+  const count = (formCwd && officeOf(formCwd).toolRules?.length) || 0;
+  fRulesHint.textContent = count ? t('form.rulesHintOffice', { count }) : t('form.rulesHint');
+}
+
+// Pergunta se os agentes que já estão trabalhando na pasta devem reiniciar para pegar
+// os bloqueios novos.
+function offerRestart(ids) {
+  const names = (ids || []).map((id) => agents.get(id)?.def.name).filter(Boolean);
+  if (names.length && confirm(t('officeForm.mcpRestart', { names: names.join(', ') }))) ids.forEach((id) => restart(id));
+}
 
 form.addEventListener('submit', async (ev) => {
   ev.preventDefault();
@@ -1272,6 +1430,8 @@ form.addEventListener('submit', async (ev) => {
   const model = provider === 'custom' ? fModelText.value.trim() : fModel.value;
   const effort = fEffort.value;
   if (!name) return;
+  const removeFromProject = editingMe ? [] : agentRulesImport.imported();
+  if (removeFromProject.length && !confirm(t('form.rulesImportConfirm', { count: removeFromProject.length }))) return;
 
   if (editingMe) {
     me = await window.api.updateMe({ name, appearance: draftLook });
@@ -1281,7 +1441,7 @@ form.addEventListener('submit', async (ev) => {
     closeForm();
   } else if (editingId) {
     const id = editingId;
-    const { agent: def, needsRestart, worktreeError } = await window.api.updateAgent(id, {
+    const { agent: def, needsRestart, worktreeError, affected, projectError } = await window.api.updateAgent(id, {
       name,
       profession,
       instructions,
@@ -1291,6 +1451,8 @@ form.addEventListener('submit', async (ev) => {
       appearance: draftLook,
       isolated: fIsolated.checked,
       command: fCommand.value,
+      toolRules: fRules.value,
+      removeFromProject,
     });
     const agent = agents.get(id);
     def.appearance = Avatar.normalizeAppearance(def.appearance);
@@ -1301,7 +1463,9 @@ form.addEventListener('submit', async (ev) => {
     if (id === activeId) updateAway();
     closeForm();
     if (worktreeError) alert(t(`form.worktreeError.${worktreeError}`));
+    if (projectError) alert(t('officeForm.rulesProjectError'));
     if (needsRestart) restart(id);
+    offerRestart(affected);
   } else {
     if (!formCwd) return;
     lastCwd = formCwd;
@@ -1316,13 +1480,17 @@ form.addEventListener('submit', async (ev) => {
       appearance: draftLook,
       isolated: fIsolated.checked,
       command: fCommand.value,
+      toolRules: fRules.value,
+      removeFromProject,
     });
+    if (def.projectError) alert(t('officeForm.rulesProjectError'));
     if (def.worktreeError) alert(t(`form.worktreeError.${def.worktreeError}`));
     addAgent(def);
     layoutSidebar();
     closeForm();
     await activate(def.id);
     startWork(def.id); // agente recém-contratado já começa trabalhando
+    offerRestart(def.affected);
   }
 });
 
@@ -1636,11 +1804,6 @@ const oRun = document.getElementById('o-run');
 const oMcp = document.getElementById('o-mcp');
 let draftMcp = {}; // servidor -> ids com acesso (só os restritos)
 const oRules = document.getElementById('o-rules');
-const oRulesScope = document.getElementById('o-rules-scope');
-const oRulesAgents = document.getElementById('o-rules-agents');
-const oRulesImport = document.getElementById('o-rules-import');
-let draftRuleAgents = []; // com "só os marcados": quem fica bloqueado
-let importedRules = []; // regras trazidas do .claude/settings.json, que saem de lá ao salvar
 let editingOffice = null;
 
 function openOfficeForm(cwd) {
@@ -1654,13 +1817,9 @@ function openOfficeForm(cwd) {
   oRun.value = office.runScript || '';
   draftMcp = JSON.parse(JSON.stringify(office.mcpAccess || {}));
   loadMcpServers(cwd);
-  oRules.value = (office.toolRules?.rules || []).join('\n');
-  oRulesScope.value = office.toolRules?.agents ? 'some' : 'all';
-  draftRuleAgents = [...(office.toolRules?.agents || [])];
-  importedRules = [];
-  renderRuleAgents(cwd);
-  loadProjectRules(cwd);
-  officeModal.classList.remove('hidden');
+  oRules.value = (office.toolRules || []).join('\n');
+  officeRulesImport.reset(cwd);
+  openPage(officeModal);
   oName.focus();
   oName.select();
 }
@@ -1728,61 +1887,42 @@ function renderMcpServers(cwd, servers) {
   );
 }
 
-// Agentes que ficam bloqueados quando as regras valem "só para os marcados".
-function renderRuleAgents(cwd) {
-  const some = oRulesScope.value === 'some';
-  oRulesAgents.hidden = !some;
-  if (!some) return;
-  const team = [...agents.values()].filter((a) => a.def.cwd === cwd);
-  if (!team.length) {
-    oRulesAgents.textContent = t('officeForm.mcpNoAgents');
-    return;
-  }
-  oRulesAgents.replaceChildren(
-    ...team.map((agent) => {
-      const box = document.createElement('label');
-      box.className = 'check';
-      const input = document.createElement('input');
-      input.type = 'checkbox';
-      input.checked = draftRuleAgents.includes(agent.def.id);
-      input.addEventListener('change', () => {
-        draftRuleAgents = draftRuleAgents.filter((id) => id !== agent.def.id);
-        if (input.checked) draftRuleAgents.push(agent.def.id);
-      });
-      box.append(input, ` ${agent.def.name}`);
-      return box;
-    }),
-  );
+// Regras de deny no .claude/settings.json da pasta valem para todos ali; dá para trazê-las
+// para o escritório ou para um agente. Ao salvar, elas saem do arquivo.
+function rulesImporter(textarea, button, label) {
+  let cwd = null;
+  let fromProject = [];
+  let imported = [];
+  const paint = () => {
+    const missing = fromProject.filter((r) => !imported.includes(r));
+    button.hidden = !missing.length;
+    button.textContent = t(label, { count: missing.length });
+  };
+  button.addEventListener('click', () => {
+    const lines = textarea.value.split('\n').map((r) => r.trim()).filter(Boolean);
+    for (const rule of fromProject) if (!lines.includes(rule)) lines.push(rule);
+    textarea.value = lines.join('\n');
+    imported = [...fromProject];
+    paint();
+  });
+  return {
+    async reset(folder) {
+      cwd = folder;
+      fromProject = [];
+      imported = [];
+      paint();
+      if (!folder) return;
+      const rules = await window.api.projectDenyRules(folder);
+      if (cwd !== folder) return; // a pasta mudou enquanto lia
+      fromProject = rules;
+      paint();
+    },
+    imported: () => [...imported],
+  };
 }
 
-oRulesScope.addEventListener('change', () => renderRuleAgents(editingOffice));
-
-// Regras de deny no .claude/settings.json da pasta valem para todos ali; dá para trazê-las para cá.
-let projectRules = [];
-async function loadProjectRules(cwd) {
-  oRulesImport.hidden = true;
-  projectRules = await window.api.projectDenyRules(cwd);
-  if (editingOffice !== cwd) return;
-  paintRulesImport();
-}
-
-function paintRulesImport() {
-  const current = new Set(oRules.value.split('\n').map((r) => r.trim()));
-  const missing = projectRules.filter((r) => !importedRules.includes(r));
-  oRulesImport.hidden = !missing.length;
-  oRulesImport.textContent = t('officeForm.rulesImport', { count: missing.length });
-  oRulesImport.dataset.count = String(missing.filter((r) => !current.has(r)).length);
-}
-
-oRulesImport.addEventListener('click', () => {
-  const lines = oRules.value.split('\n').map((r) => r.trim()).filter(Boolean);
-  for (const rule of projectRules) if (!lines.includes(rule)) lines.push(rule);
-  oRules.value = lines.join('\n');
-  importedRules = [...projectRules];
-  oRulesScope.value = 'some';
-  renderRuleAgents(editingOffice);
-  paintRulesImport();
-});
+const officeRulesImport = rulesImporter(oRules, document.getElementById('o-rules-import'), 'officeForm.rulesImport');
+const agentRulesImport = rulesImporter(fRules, document.getElementById('f-rules-import'), 'form.rulesImport');
 
 function closeOfficeForm() {
   officeModal.classList.add('hidden');
@@ -1794,6 +1934,7 @@ officeForm.addEventListener('submit', async (ev) => {
   ev.preventDefault();
   if (!editingOffice) return;
   const cwd = editingOffice;
+  const importedRules = officeRulesImport.imported();
   if (importedRules.length && !confirm(t('officeForm.rulesImportConfirm', { count: importedRules.length }))) return;
   const { office, affected, projectError } = await window.api.updateOffice(cwd, {
     name: oName.value,
@@ -1801,16 +1942,15 @@ officeForm.addEventListener('submit', async (ev) => {
     setupScript: oSetup.value,
     runScript: oRun.value,
     mcpAccess: draftMcp,
-    toolRules: { rules: oRules.value, agents: oRulesScope.value === 'some' ? draftRuleAgents : null },
+    toolRules: oRules.value,
     removeFromProject: importedRules,
   });
   offices[cwd] = office;
   closeOfficeForm();
   layoutSidebar();
   if (projectError) alert(t('officeForm.rulesProjectError'));
-  // Quem está no escritório só pega a mudança dos servidores MCP ao reiniciar (a conversa continua).
-  const names = affected.map((id) => agents.get(id)?.def.name).filter(Boolean);
-  if (names.length && confirm(t('officeForm.mcpRestart', { names: names.join(', ') }))) affected.forEach((id) => restart(id));
+  // Quem está no escritório só pega a mudança ao reiniciar (a conversa continua).
+  offerRestart(affected);
 });
 
 document.getElementById('o-cancel').addEventListener('click', closeOfficeForm);
@@ -1906,6 +2046,7 @@ function fillSettingsForm(s) {
 function showSettingsTab(name) {
   for (const b of settingsForm.querySelectorAll('.settings-tabs button')) b.classList.toggle('on', b.dataset.tab === name);
   for (const p of settingsForm.querySelectorAll('.settings-pane')) p.classList.toggle('hidden', p.dataset.pane !== name);
+  settingsForm.querySelector('.page-body').scrollTop = 0;
 }
 
 function openSettings() {
@@ -1913,7 +2054,7 @@ function openSettings() {
   fillSettingsForm(settings);
   showSettingsTab('general');
   window.api.remoteStatus().then(renderRemoteStatus);
-  settingsModal.classList.remove('hidden');
+  openPage(settingsModal);
   sLanguage.focus();
 }
 
@@ -3820,6 +3961,7 @@ window.api.onMemoryChanged((cwd) => {
 function relocalize(bundle) {
   i18n = bundle;
   applyI18n();
+  bLadder.replaceChildren(); // a régua da aba Cérebro é remontada no idioma novo
   for (const agent of agents.values()) {
     const news = agent.item.querySelector('.news');
     const bg = agent.item.querySelector('.bg-tasks');
