@@ -515,6 +515,11 @@ O ⚙︎ no topo da lista (ou `⌘,`) abre os ajustes do app:
   hora em todos os terminais abertos.
 - **Geral**: idioma e **Manter o Mac acordado** enquanto houver tarefas recorrentes ou com gatilho
   na coluna de um agente (impede só o sono por inatividade; fechar a tampa ainda faz dormir).
+- **Git**: se agentes novos já começam num branch separado, a pasta dos worktrees (vale para
+  cópias novas), o prefixo do branch (`mini-office/` por padrão; vale para branches novos), abrir
+  PRs como rascunho, e se o app tira um checkpoint a cada pedido e quantos guarda por agente.
+- **Celular**: liga o acesso, de onde aceitar conexões (Wi-Fi e Tailscale, ou só Tailscale: aí o
+  servidor escuta só no IP do Tailscale e volta sozinho quando ele conecta) e a porta.
 - **Avisos**: liga ou desliga o número no Dock, o ícone pulando e a notificação
   do sistema. O balão 💬 no avatar e o ícone no card aparecem sempre.
 

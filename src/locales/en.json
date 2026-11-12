@@ -540,5 +540,22 @@
   "search.searching": "Searching…",
   "search.historyNone": "Nothing found in conversations or tasks.",
   "search.card": "Task on the {office} board",
-  "search.youTo": "You to {name}"
+  "search.youTo": "You to {name}",
+  "settings.tab.git": "Git",
+  "settings.worktreeDefault": "New agents work on a separate branch",
+  "settings.worktreeDefaultHint": "Only checks the option in the new agent form when the folder is a git repository. You can still change it per agent.",
+  "settings.worktreeDir": "Folder for the agents' copies (worktrees)",
+  "settings.worktreeDirDefault": "Default (inside the app data)",
+  "settings.worktreeDirHint": "Applies to new copies. The ones that exist stay where they are.",
+  "settings.branchPrefix": "Branch prefix",
+  "settings.branchPrefixHint": "The agent's branch is <prefix><name>-<id>, e.g. feature/ana-7a2b. Applies to new branches. Letters, numbers, \".\", \"_\", \"-\" and \"/\".",
+  "settings.prDraft": "Open PRs as drafts",
+  "settings.checkpoints": "Take a checkpoint on every request",
+  "settings.checkpointsKeep": "Checkpoints kept per agent",
+  "settings.checkpointsHint": "A snapshot of the agent's folder, with uncommitted files, so you can go back in Changes. In very large repositories it can make each request start a bit later.",
+  "remote.networks": "Accept connections from",
+  "remote.networks.all": "Wi-Fi and Tailscale",
+  "remote.networks.tailscale": "Tailscale only",
+  "remote.error.noTailscale": "Tailscale is not connected on this Mac. Turn it on, or accept Wi-Fi too.",
+  "settings.worktreeDirUseDefault": "Use the default folder"
 }

@@ -105,3 +105,16 @@ test('remover só sai com o worktree limpo e mantém o branch', async () => {
   assert.ok(!fs.existsSync(made.path));
   assert.match(sh(root, 'branch', '--list', made.branch), /mini-office\/di-dddd/);
 });
+
+test('prefixo do branch: aceita o comum e recusa o que quebraria o nome', () => {
+  assert.equal(wt.cleanPrefix('feature/'), 'feature/');
+  assert.equal(wt.cleanPrefix(' agents/ '), 'agents/');
+  assert.equal(wt.cleanPrefix(''), '');
+  for (const bad of ['/x', '-x', 'a..b', 'a//b', 'has space', 'x~y', 'a'.repeat(41)]) assert.equal(wt.cleanPrefix(bad), null, bad);
+});
+
+test('usa o prefixo escolhido no branch novo', async () => {
+  const { root, baseDir } = repo();
+  const made = await wt.ensure({ baseDir, agent: { id: 'bbbb0000', name: 'Eva', cwd: root }, prefix: 'feature/' });
+  assert.equal(made.branch, 'feature/eva-bbbb');
+});

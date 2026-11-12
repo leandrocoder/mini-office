@@ -1179,7 +1179,7 @@ function openForm(id = null, presetCwd = null) {
   fCwd.textContent = tildify(formCwd || '');
   fCwd.title = formCwd || '';
   fPick.hidden = !!def; // a pasta é fixa depois de criado (a conversa fica ligada a ela)
-  fIsolated.checked = !!def?.isolated;
+  fIsolated.checked = def ? !!def.isolated : !!settings.worktreeDefault;
   paintIsolation(def);
   fDelete.hidden = !def;
   fHint.textContent = def ? t('form.editHint') : '';
@@ -1245,6 +1245,7 @@ async function paintIsolation(def = null) {
   const info = cwd ? await window.api.gitInfo(cwd) : null;
   if (cwd !== formCwd) return; // a pasta mudou enquanto consultava
   const repo = !!info?.root;
+  if (!repo && !def) fIsolated.checked = false; // agente novo fora de um repo: o padrão não vale
   fIsolated.disabled = !repo && !fIsolated.checked;
   if (!repo) fIsolatedHint.textContent = t('form.isolatedNotRepo');
   else if (def?.worktree) fIsolatedHint.textContent = t('form.isolatedBranch', { branch: def.worktree.branch, base: def.worktree.base });
@@ -1257,6 +1258,7 @@ fPick.addEventListener('click', async () => {
   formCwd = picked;
   fCwd.textContent = tildify(picked);
   fCwd.title = picked;
+  fIsolated.checked = !!settings.worktreeDefault;
   paintIsolation();
   if (!fName.value.trim()) fName.value = basename(picked);
 });
@@ -1693,6 +1695,14 @@ const sLanguage = document.getElementById('s-language');
 const sVisibility = document.getElementById('s-visibility');
 const sNotesAccess = document.getElementById('s-notes-access');
 const sKeepAwake = document.getElementById('s-keep-awake');
+const sRemoteNetworks = document.getElementById('s-remote-networks');
+const sWorktreeDefault = document.getElementById('s-worktree-default');
+const sWorktreeDir = document.getElementById('s-worktree-dir');
+const sBranchPrefix = document.getElementById('s-branch-prefix');
+const sPrDraft = document.getElementById('s-pr-draft');
+const sCheckpoints = document.getElementById('s-checkpoints');
+const sCheckpointsKeep = document.getElementById('s-checkpoints-keep');
+let draftWorktreeDir = ''; // '' = pasta padrão, dentro dos dados do app
 const sRemote = document.getElementById('s-remote');
 const sRemotePort = document.getElementById('s-remote-port');
 const remoteStatusEl = document.getElementById('remote-status');
@@ -1737,6 +1747,14 @@ function fillSettingsForm(s) {
   sNotify.checked = s.notifications;
   sRemote.checked = s.remoteEnabled;
   sKeepAwake.checked = s.keepAwake;
+  sRemoteNetworks.value = s.remoteNetworks;
+  sWorktreeDefault.checked = s.worktreeDefault;
+  paintWorktreeDir(s.worktreeDir);
+  sBranchPrefix.value = s.branchPrefix;
+  sPrDraft.checked = s.prDraft;
+  sCheckpoints.checked = s.checkpoints;
+  sCheckpointsKeep.value = s.checkpointsKeep;
+  sCheckpointsKeep.disabled = !s.checkpoints;
   sRemotePort.value = s.remotePort;
 }
 
@@ -1795,6 +1813,13 @@ settingsForm.addEventListener('submit', async (ev) => {
       notifications: sNotify.checked,
       remoteEnabled: sRemote.checked,
       keepAwake: sKeepAwake.checked,
+      remoteNetworks: sRemoteNetworks.value,
+      worktreeDefault: sWorktreeDefault.checked,
+      worktreeDir: draftWorktreeDir,
+      branchPrefix: sBranchPrefix.value,
+      prDraft: sPrDraft.checked,
+      checkpoints: sCheckpoints.checked,
+      checkpointsKeep: sCheckpointsKeep.value,
       remotePort: sRemotePort.value,
     }),
   );
@@ -1849,10 +1874,27 @@ function renderRemoteStatus(status) {
 async function saveRemoteSettings() {
   const port = Number(sRemotePort.value);
   if (!Number.isInteger(port) || port < 1024 || port > 65535) return;
-  setSettings(await window.api.saveSettings({ remoteEnabled: sRemote.checked, remotePort: port }));
+  setSettings(await window.api.saveSettings({ remoteEnabled: sRemote.checked, remotePort: port, remoteNetworks: sRemoteNetworks.value }));
 }
 sRemote.addEventListener('change', saveRemoteSettings);
 sRemotePort.addEventListener('change', saveRemoteSettings);
+sRemoteNetworks.addEventListener('change', saveRemoteSettings);
+
+// ---------- Ajustes: Git ----------
+
+function paintWorktreeDir(dir) {
+  draftWorktreeDir = dir || '';
+  sWorktreeDir.textContent = dir ? tildify(dir) : t('settings.worktreeDirDefault');
+  sWorktreeDir.title = dir || '';
+  document.getElementById('s-worktree-reset').hidden = !dir;
+}
+
+document.getElementById('s-worktree-pick').addEventListener('click', async () => {
+  const dir = await window.api.pickFolder(draftWorktreeDir || defaultCwd);
+  if (dir) paintWorktreeDir(dir);
+});
+document.getElementById('s-worktree-reset').addEventListener('click', () => paintWorktreeDir(''));
+sCheckpoints.addEventListener('change', () => (sCheckpointsKeep.disabled = !sCheckpoints.checked));
 
 window.api.onRemoteStatus((status) => {
   if (!settingsModal.classList.contains('hidden')) renderRemoteStatus(status);

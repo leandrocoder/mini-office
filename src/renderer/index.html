@@ -392,6 +392,7 @@
           <button type="button" role="tab" data-tab="agents" data-i18n="settings.tab.agents"></button>
           <button type="button" role="tab" data-tab="terminal" data-i18n="settings.tab.terminal"></button>
           <button type="button" role="tab" data-tab="alerts" data-i18n="settings.tab.alerts"></button>
+          <button type="button" role="tab" data-tab="git" data-i18n="settings.tab.git"></button>
           <button type="button" role="tab" data-tab="remote" data-i18n="settings.tab.remote"></button>
           <button type="button" role="tab" data-tab="about" data-i18n="settings.tab.about"></button>
         </nav>
@@ -496,9 +497,42 @@
           <p class="hint" data-i18n="settings.alertsHint"></p>
         </section>
 
+        <section class="settings-pane hidden" data-pane="git">
+          <label class="check"><input id="s-worktree-default" type="checkbox" /> <span data-i18n="settings.worktreeDefault"></span></label>
+          <p class="hint" data-i18n="settings.worktreeDefaultHint"></p>
+
+          <label data-i18n="settings.worktreeDir"></label>
+          <div class="folder-row">
+            <span id="s-worktree-dir" class="folder-path"></span>
+            <button type="button" id="s-worktree-pick" data-i18n="form.pick"></button>
+            <button type="button" id="s-worktree-reset" class="link" data-i18n="settings.worktreeDirUseDefault"></button>
+          </div>
+          <p class="hint" data-i18n="settings.worktreeDirHint"></p>
+
+          <label for="s-branch-prefix" data-i18n="settings.branchPrefix"></label>
+          <input id="s-branch-prefix" type="text" spellcheck="false" class="mono" maxlength="40" pattern="(?![/-])[A-Za-z0-9_./-]{0,40}" />
+          <p class="hint" data-i18n="settings.branchPrefixHint"></p>
+
+          <label class="check"><input id="s-pr-draft" type="checkbox" /> <span data-i18n="settings.prDraft"></span></label>
+
+          <label class="check"><input id="s-checkpoints" type="checkbox" /> <span data-i18n="settings.checkpoints"></span></label>
+          <div class="level-row">
+            <div class="level-field">
+              <label for="s-checkpoints-keep" data-i18n="settings.checkpointsKeep"></label>
+              <input id="s-checkpoints-keep" type="number" min="5" max="200" step="1" required />
+            </div>
+          </div>
+          <p class="hint" data-i18n="settings.checkpointsHint"></p>
+        </section>
+
         <section class="settings-pane hidden" data-pane="remote">
           <p class="hint settings-intro" data-i18n="remote.intro"></p>
           <label class="check"><input id="s-remote" type="checkbox" /> <span data-i18n="remote.enable"></span></label>
+          <label for="s-remote-networks" data-i18n="remote.networks"></label>
+          <select id="s-remote-networks">
+            <option value="all" data-i18n="remote.networks.all"></option>
+            <option value="tailscale" data-i18n="remote.networks.tailscale"></option>
+          </select>
           <div class="level-row">
             <div class="level-field">
               <label for="s-remote-port" data-i18n="remote.port"></label>

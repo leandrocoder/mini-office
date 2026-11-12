@@ -65,12 +65,12 @@ async function listedWorktrees(root) {
 // Cria (ou reaproveita) o worktree do agente. A pasta do agente pode ser uma subpasta do
 // repo: o agente trabalha na mesma subpasta dentro do worktree.
 // Devolve { root, path, cwd, branch, base } ou { error: 'notRepo' | 'detached' | 'failed', detail }.
-async function ensure({ baseDir, agent, existing }) {
+async function ensure({ baseDir, agent, existing, prefix = 'mini-office/' }) {
   const root = await gitOut(agent.cwd, ['rev-parse', '--show-toplevel']);
   if (!root) return { error: 'notRepo' };
   const rel = path.relative(real(root), real(agent.cwd));
   const wtPath = existing?.root === root && existing.path ? existing.path : worktreePath(baseDir, root, agent);
-  const branch = existing?.root === root && existing.branch ? existing.branch : `mini-office/${slug(agent.name)}-${agent.id.slice(0, 4)}`;
+  const branch = existing?.root === root && existing.branch ? existing.branch : `${prefix}${slug(agent.name)}-${agent.id.slice(0, 4)}`;
 
   if (fs.existsSync(wtPath) && (await listedWorktrees(root)).includes(real(wtPath))) {
     return { root, path: wtPath, cwd: path.join(wtPath, rel), branch, base: existing?.base || (await branchOf(root)) };
@@ -174,10 +174,10 @@ async function push(dir, env) {
 }
 
 // Abre o PR do branch atual com o gh (o título e o texto vêm dos commits). Faz push antes.
-async function createPr(dir, { base, env }) {
+async function createPr(dir, { base, env, draft = false }) {
   const pushed = await push(dir, env);
   if (pushed.error) return pushed;
-  const args = ['pr', 'create', '--fill', ...(base ? ['--base', base] : [])];
+  const args = ['pr', 'create', '--fill', ...(draft ? ['--draft'] : []), ...(base ? ['--base', base] : [])];
   const r = await run('gh', args, { cwd: dir, timeout: 120000, env });
   if (r.ok) return { ok: true, url: r.out.trim().split('\n').pop() };
   // Já existe um PR para o branch: devolve o endereço dele.
@@ -199,4 +199,10 @@ async function mergeIntoBase(wt) {
   return { error: 'conflict', detail: r.err };
 }
 
-module.exports = { slug, worktreePath, ensure, remove, changes, commitAll, push, createPr, mergeIntoBase };
+// Prefixo de branch aceito: letras, números, ".", "_", "-" e "/", sem começar com "/" ou "-".
+const cleanPrefix = (p) => {
+  const v = String(p ?? '').trim();
+  return /^(?![/-])[\w./-]{0,40}$/.test(v) && !v.includes('..') && !v.includes('//') ? v : null;
+};
+
+module.exports = { cleanPrefix, slug, worktreePath, ensure, remove, changes, commitAll, push, createPr, mergeIntoBase };

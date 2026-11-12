@@ -81,6 +81,13 @@ const SETTINGS_DEFAULTS = {
   keepAwake: false, // não deixa o Mac dormir com tarefa recorrente ou gatilho ativo
   remoteEnabled: false, // acesso pelo celular
   remotePort: 4517,
+  remoteNetworks: 'all', // 'all' = Wi-Fi e Tailscale; 'tailscale' = só Tailscale
+  checkpoints: true, // foto da pasta de trabalho a cada pedido
+  checkpointsKeep: 40,
+  worktreeDefault: false, // agentes novos já em branch separado
+  worktreeDir: '', // '' = dentro dos dados do app
+  branchPrefix: 'mini-office/',
+  prDraft: false,
 };
 
 const VISIBILITIES = ['all', 'office'];
@@ -117,6 +124,16 @@ function cleanSettings(raw, base) {
   bool('dockBadge');
   bool('remoteEnabled');
   bool('keepAwake');
+  bool('checkpoints');
+  num('checkpointsKeep', 5, 200);
+  bool('worktreeDefault');
+  bool('prDraft');
+  if (raw.remoteNetworks === 'all' || raw.remoteNetworks === 'tailscale') out.remoteNetworks = raw.remoteNetworks;
+  if (typeof raw.worktreeDir === 'string') {
+    const dir = raw.worktreeDir.trim();
+    if (!dir || path.isAbsolute(expandHome(dir))) out.worktreeDir = dir;
+  }
+  if (raw.branchPrefix !== undefined && worktrees.cleanPrefix(raw.branchPrefix) !== null) out.branchPrefix = worktrees.cleanPrefix(raw.branchPrefix);
   num('remotePort', 1024, 65535);
   return out;
 }
@@ -1895,7 +1912,7 @@ ipcMain.handle('agents:update', async (_e, id, patch) => {
 
 // ---------- Worktree por agente e mudanças ----------
 
-const worktreesDir = () => path.join(app.getPath('userData'), 'worktrees');
+const worktreesDir = () => (settings.worktreeDir ? expandHome(settings.worktreeDir) : path.join(app.getPath('userData'), 'worktrees'));
 
 // Pasta onde a sessão do agente roda: o worktree dele ou a pasta do escritório.
 const workDir = (agent) => (agent.isolated && agent.worktree?.cwd) || agent.cwd;
@@ -1908,7 +1925,7 @@ async function setIsolation(agent, on) {
     agent.isolated = false;
     return null;
   }
-  const made = await worktrees.ensure({ baseDir: worktreesDir(), agent, existing: agent.worktree });
+  const made = await worktrees.ensure({ baseDir: worktreesDir(), agent, existing: agent.worktree, prefix: settings.branchPrefix });
   if (made.error) {
     console.warn('[worktree] não criou', made.error, made.detail || '');
     return made.error;
@@ -1955,7 +1972,7 @@ ipcMain.handle('agents:run', async (_e, id) => {
 // Antes de iniciar: o worktree pode ter sido apagado por fora. Recria do mesmo branch.
 async function prepareWorktree(agent) {
   if (!agent.isolated || (agent.worktree && !folderMissing(agent.worktree.cwd))) return true;
-  const made = await worktrees.ensure({ baseDir: worktreesDir(), agent, existing: agent.worktree });
+  const made = await worktrees.ensure({ baseDir: worktreesDir(), agent, existing: agent.worktree, prefix: settings.branchPrefix });
   if (made.error) {
     console.warn('[worktree] não recriou', made.error, made.detail || '');
     return false;
@@ -1991,7 +2008,7 @@ async function changesAction(id, action, arg) {
     case 'push':
       return worktrees.push(dir, await toolEnv());
     case 'pr':
-      return worktrees.createPr(dir, { base: agent.isolated ? agent.worktree?.base : null, env: await toolEnv() });
+      return worktrees.createPr(dir, { base: agent.isolated ? agent.worktree?.base : null, env: await toolEnv(), draft: settings.prDraft });
     case 'merge':
       return agent.isolated ? worktrees.mergeIntoBase(agent.worktree) : { error: 'notWorktree' };
   }
@@ -2005,13 +2022,14 @@ ipcMain.handle('changes:get', (_e, id) => agentChanges(id));
 const checkpointing = new Map(); // agentId -> promessa da foto em andamento (uma por vez)
 
 function takeCheckpoint(agent, prompt) {
+  if (!settings.checkpoints) return;
   const text = String(prompt || '').trim();
   if (!text || text.startsWith('/')) return;
   const label = (text.split('\n').find((l) => l.trim()) || text).slice(0, 120);
   const dir = workDir(agent);
   const previous = checkpointing.get(agent.id) || Promise.resolve();
   const next = previous
-    .then(() => checkpoints.create(dir, agent.id, label))
+    .then(() => checkpoints.create(dir, agent.id, label, settings.checkpointsKeep))
     .catch((err) => console.warn('[checkpoint] falhou', err.message))
     .finally(() => checkpointing.get(agent.id) === next && checkpointing.delete(agent.id));
   checkpointing.set(agent.id, next);
@@ -2026,7 +2044,7 @@ ipcMain.handle('checkpoints:restore', async (_e, id, checkpointId) => {
   const agent = findAgent(id);
   if (!agent) return { error: 'notFound' };
   await checkpointing.get(id);
-  return checkpoints.restore(workDir(agent), id, checkpointId, t('checkpoints.beforeRestore'));
+  return checkpoints.restore(workDir(agent), id, checkpointId, t('checkpoints.beforeRestore'), settings.checkpointsKeep);
 });
 ipcMain.handle('changes:run', (_e, id, action, arg) => changesAction(id, action, arg));
 
@@ -2564,14 +2582,28 @@ function rotateRemoteToken() {
   remoteServer.setToken(remoteToken);
 }
 
+// Endereço em que o servidor escuta: todas as redes, ou só o IP do Tailscale.
+function remoteHost() {
+  if (settings.remoteNetworks !== 'tailscale') return '0.0.0.0';
+  return remote.addresses().find((a) => a.kind === 'tailscale')?.address || null;
+}
+
+let remoteHostNow = null;
 async function applyRemote() {
   const want = settings.remoteEnabled;
+  const host = want ? remoteHost() : null;
   if (!want) {
     remoteServer.stop();
     remoteError = null;
-  } else if (!remoteServer.running() || remoteServer.port() !== settings.remotePort) {
-    const result = await remoteServer.start({ port: settings.remotePort, token: remoteToken });
+    remoteHostNow = null;
+  } else if (!host) {
+    remoteServer.stop();
+    remoteError = 'noTailscale';
+    remoteHostNow = null;
+  } else if (!remoteServer.running() || remoteServer.port() !== settings.remotePort || remoteHostNow !== host) {
+    const result = await remoteServer.start({ port: settings.remotePort, token: remoteToken, host });
     remoteError = result.error || null;
+    remoteHostNow = result.error ? null : host;
   }
   send('remote:status', await remoteStatus());
 }
@@ -2580,7 +2612,7 @@ async function remoteStatus() {
   const port = remoteServer.port();
   const links = port
     ? await Promise.all(
-        remote.addresses().map(async ({ address, kind, iface }) => {
+        remote.addresses().filter((a) => remoteHostNow === '0.0.0.0' || a.address === remoteHostNow).map(async ({ address, kind, iface }) => {
           const url = `http://${address}:${port}/#k=${remoteToken}`;
           return { kind, iface, address, url, qr: await QRCode.toDataURL(url, { margin: 1, width: 240 }) };
         }),
@@ -2590,6 +2622,7 @@ async function remoteStatus() {
     enabled: settings.remoteEnabled,
     running: remoteServer.running(),
     port: settings.remotePort,
+    networks: settings.remoteNetworks,
     error: remoteError,
     clients: remoteServer.clients(),
     links,
@@ -2790,6 +2823,11 @@ function remoteApi() {
     },
   };
 }
+
+// O Tailscale pode subir (ou trocar de IP) depois do app: confere de tempos em tempos.
+setInterval(() => {
+  if (settings?.remoteEnabled && remoteHost() !== remoteHostNow) applyRemote();
+}, 30000).unref?.();
 
 ipcMain.handle('remote:status', () => remoteStatus());
 ipcMain.handle('remote:rotate', async () => {

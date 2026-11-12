@@ -540,5 +540,22 @@
   "search.searching": "Buscando…",
   "search.historyNone": "Nada en las conversaciones ni en las tareas.",
   "search.card": "Tarea en el tablero de {office}",
-  "search.youTo": "Tú a {name}"
+  "search.youTo": "Tú a {name}",
+  "settings.tab.git": "Git",
+  "settings.worktreeDefault": "Los agentes nuevos trabajan en una rama aparte",
+  "settings.worktreeDefaultHint": "Solo marca la opción en el formulario de agente nuevo cuando la carpeta es un repositorio git. Se puede cambiar en cada agente.",
+  "settings.worktreeDir": "Carpeta de las copias de los agentes (worktrees)",
+  "settings.worktreeDirDefault": "Por defecto (dentro de los datos de la app)",
+  "settings.worktreeDirHint": "Vale para copias nuevas. Las que ya existen siguen donde están.",
+  "settings.branchPrefix": "Prefijo de la rama",
+  "settings.branchPrefixHint": "La rama del agente es <prefijo><nombre>-<id>, ej.: feature/ana-7a2b. Vale para ramas nuevas. Letras, números, \".\", \"_\", \"-\" y \"/\".",
+  "settings.prDraft": "Abrir los PR como borrador",
+  "settings.checkpoints": "Tomar un checkpoint en cada pedido",
+  "settings.checkpointsKeep": "Checkpoints guardados por agente",
+  "settings.checkpointsHint": "Una foto de la carpeta del agente, con los archivos sin commit, para poder volver en Cambios. En repositorios muy grandes, cada pedido puede tardar un poco más en empezar.",
+  "remote.networks": "Aceptar conexiones de",
+  "remote.networks.all": "Wi-Fi y Tailscale",
+  "remote.networks.tailscale": "Solo Tailscale",
+  "remote.error.noTailscale": "Tailscale no está conectado en este Mac. Actívalo, o acepta también el Wi-Fi.",
+  "settings.worktreeDirUseDefault": "Usar la carpeta por defecto"
 }

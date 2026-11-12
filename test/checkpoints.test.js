@@ -80,3 +80,12 @@ test('fora de um repo não faz nada', async () => {
   assert.equal(await cp.create(dir, 'a', 'x'), null);
   assert.deepEqual(await cp.restore(dir, 'a', 'abc'), { error: 'notRepo' });
 });
+
+test('create respeita quantos guardar', async () => {
+  const root = repo();
+  for (let i = 0; i < 4; i++) {
+    fs.writeFileSync(path.join(root, 'a.txt'), `w${i}\n`);
+    await cp.create(root, 'q', `w${i}`, 2);
+  }
+  assert.deepEqual((await cp.list(root, 'q')).map((c) => c.label), ['w3', 'w2']);
+});

@@ -24,6 +24,8 @@ function addresses() {
       const [x, y] = a.address.split('.').map(Number);
       const tailscale = x === 100 && y >= 64 && y <= 127;
       if (!tailscale && a.address.startsWith('169.254.')) continue; // sem DHCP, não serve
+      // Pontes de VM e do compartilhamento de internet (bridge, vmnet, utun) não chegam ao celular.
+      if (!tailscale && process.platform === 'darwin' && !/^en\d+$/.test(name)) continue;
       out.push({ address: a.address, iface: name, kind: tailscale ? 'tailscale' : 'lan' });
     }
   }
@@ -189,7 +191,7 @@ function createRemote({ files, api }) {
         port = null;
         resolve({ error: err.code === 'EADDRINUSE' ? 'portInUse' : 'failed' });
       });
-      s.listen(options.port, '0.0.0.0', () => {
+      s.listen(options.port, options.host || '0.0.0.0', () => {
         server = s;
         port = s.address().port;
         resolve({ port });

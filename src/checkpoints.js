@@ -59,7 +59,7 @@ async function list(dir, key) {
 }
 
 // Tira uma foto. Se nada mudou desde a última, não cria outra. Devolve o checkpoint ou null.
-async function create(dir, key, label) {
+async function create(dir, key, label, keep = KEEP) {
   const top = await git(dir, ['rev-parse', '--show-toplevel']);
   if (!top.ok) return null;
   const root = top.out;
@@ -77,7 +77,7 @@ async function create(dir, key, label) {
   // A hora no nome mantém a ordem; o contador evita colisão no mesmo milissegundo.
   const ref = `${PREFIX}/${safeKey(key)}/${String(Date.now()).padStart(15, '0')}-${crypto.randomBytes(2).toString('hex')}`;
   if (!(await git(root, ['update-ref', ref, commit.out])).ok) return null;
-  await prune(root, key);
+  await prune(root, key, keep);
   return { id: commit.out, ref, label: msg };
 }
 
@@ -87,13 +87,13 @@ async function prune(dir, key, keep = KEEP) {
 
 // Volta ao checkpoint: antes tira uma foto do estado atual (para poder desfazer), põe o
 // branch de volta no commit daquela hora e deixa os arquivos iguais aos da foto.
-async function restore(dir, key, id, beforeLabel = 'before restore') {
+async function restore(dir, key, id, beforeLabel = 'before restore', keep = KEEP) {
   const top = await git(dir, ['rev-parse', '--show-toplevel']);
   if (!top.ok) return { error: 'notRepo' };
   const root = top.out;
   const known = (await list(root, key)).some((c) => c.id === id);
   if (!known) return { error: 'notFound' };
-  const before = await create(root, key, beforeLabel);
+  const before = await create(root, key, beforeLabel, Math.max(keep, 2));
   if (!before) return { error: 'failed' };
 
   const parent = await git(root, ['rev-parse', '-q', '--verify', `${id}^`]);
@@ -105,11 +105,11 @@ async function restore(dir, key, id, beforeLabel = 'before restore') {
   // Arquivos que existem agora e não existiam na foto saem.
   const now = await git(root, ['ls-files', '-z', '-co', '--exclude-standard']);
   const then = await git(root, ['ls-tree', '-r', '-z', '--name-only', id]);
-  const keep = new Set(then.out.split('\0').filter(Boolean));
+  const inSnapshot = new Set(then.out.split('\0').filter(Boolean));
   for (const file of now.out.split('\0').filter(Boolean)) {
-    if (!keep.has(file)) fs.rmSync(path.join(root, file), { force: true });
+    if (!inSnapshot.has(file)) fs.rmSync(path.join(root, file), { force: true });
   }
-  if (keep.size) {
+  if (inSnapshot.size) {
     const co = await git(root, ['checkout', id, '--', '.']);
     if (!co.ok) return { error: 'failed', detail: co.err };
   }
