@@ -492,5 +492,14 @@
   "usage.agentLine": "Tokens: {today} hoje · {week} em 7 dias · {all} no total",
   "usage.agentHint": "Entrada nova + saída + escrita no cache, somando todas as sessões deste agente. A leitura do cache ({cache}) não entra na conta.",
   "usage.tokens": "{n} tokens",
-  "remote.usage": "Tokens: {today} hoje · {week} em 7 dias"
+  "remote.usage": "Tokens: {today} hoje · {week} em 7 dias",
+  "checkpoints.title": "Checkpoints ({count})",
+  "checkpoints.hint": "Uma foto da pasta de trabalho a cada pedido que o agente recebe, com os arquivos sem commit também.",
+  "checkpoints.restore": "Voltar para este ponto",
+  "checkpoints.confirm": "Deixar os arquivos e o branch como estavam em \"{label}\" ({when})? Antes o app tira uma foto de como está agora, então dá para desfazer.",
+  "checkpoints.confirmRunning": "{name} está no escritório. Confira que ele não está no meio de um pedido.",
+  "checkpoints.confirmShared": "Outros agentes trabalham nesta mesma pasta, e as mudanças deles voltam também.",
+  "checkpoints.restoring": "Voltando…",
+  "checkpoints.restored": "Pronto. O checkpoint mais novo é como estava antes, se quiser desfazer.",
+  "checkpoints.beforeRestore": "Antes de voltar a um checkpoint"
 }

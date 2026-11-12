@@ -72,6 +72,8 @@ contextBridge.exposeInMainWorld('api', {
 
   getChanges: (id) => ipcRenderer.invoke('changes:get', id),
   runChanges: (id, action, arg) => ipcRenderer.invoke('changes:run', id, action, arg),
+  listCheckpoints: (id) => ipcRenderer.invoke('checkpoints:list', id),
+  restoreCheckpoint: (id, checkpointId) => ipcRenderer.invoke('checkpoints:restore', id, checkpointId),
 
   remoteStatus: () => ipcRenderer.invoke('remote:status'),
   rotateRemoteToken: () => ipcRenderer.invoke('remote:rotate'),

@@ -3205,3 +3205,34 @@ button.sb-item[aria-expanded='true'] {
   font-size: 12px;
   color: var(--muted);
 }
+
+.changes-files li.checkpoint {
+  align-items: center;
+  cursor: default;
+}
+
+.changes-files .cp-when {
+  flex: none;
+  color: var(--muted);
+}
+
+.changes-files .cp-restore {
+  flex: none;
+  margin-left: auto;
+  padding: 0 6px;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.changes-files .cp-restore:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.changes-files li.checkpoint .file {
+  direction: ltr;
+  min-width: 0;
+}

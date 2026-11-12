@@ -21,6 +21,7 @@ const i18n = require('./i18n');
 const screens = require('./screens');
 const worktrees = require('./worktrees');
 const tokens = require('./tokens');
+const checkpoints = require('./checkpoints');
 const { createRuns, lastAssistantText, clip } = require('./runs');
 const { keysTo } = require('./menu');
 const remote = require('./remote');
@@ -791,6 +792,7 @@ function onHook(agentId, rawEvent) {
   if (next) setActivity(agentId, next);
 
   trackRuns(agent, event);
+  if (event.hook_event_name === 'UserPromptSubmit' && !event.agent_id) takeCheckpoint(agent, event.prompt);
 
   switch (event.hook_event_name) {
     case 'Notification':
@@ -1881,6 +1883,35 @@ async function changesAction(id, action, arg) {
 }
 
 ipcMain.handle('changes:get', (_e, id) => agentChanges(id));
+
+// ---------- Checkpoints: foto da pasta de trabalho a cada pedido ----------
+
+const checkpointing = new Map(); // agentId -> promessa da foto em andamento (uma por vez)
+
+function takeCheckpoint(agent, prompt) {
+  const text = String(prompt || '').trim();
+  if (!text || text.startsWith('/')) return;
+  const label = (text.split('\n').find((l) => l.trim()) || text).slice(0, 120);
+  const dir = workDir(agent);
+  const previous = checkpointing.get(agent.id) || Promise.resolve();
+  const next = previous
+    .then(() => checkpoints.create(dir, agent.id, label))
+    .catch((err) => console.warn('[checkpoint] falhou', err.message))
+    .finally(() => checkpointing.get(agent.id) === next && checkpointing.delete(agent.id));
+  checkpointing.set(agent.id, next);
+}
+
+ipcMain.handle('checkpoints:list', async (_e, id) => {
+  const agent = findAgent(id);
+  return agent ? checkpoints.list(workDir(agent), id) : [];
+});
+
+ipcMain.handle('checkpoints:restore', async (_e, id, checkpointId) => {
+  const agent = findAgent(id);
+  if (!agent) return { error: 'notFound' };
+  await checkpointing.get(id);
+  return checkpoints.restore(workDir(agent), id, checkpointId, t('checkpoints.beforeRestore'));
+});
 ipcMain.handle('changes:run', (_e, id, action, arg) => changesAction(id, action, arg));
 
 // ---------- Memória do Claude Code (só leitura) ----------

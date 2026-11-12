@@ -1395,6 +1395,7 @@ function renderChanges() {
       items.push(li);
     }
   }
+  items.push(...checkpointItems());
   changesFiles.replaceChildren(...items);
   paintDiff(c.diff || '');
   if (!c.files.length) changesDiff.textContent = t('changes.none');
@@ -1411,13 +1412,66 @@ function renderChanges() {
   setChangesStatus(status);
 }
 
+let changesCheckpoints = [];
+
 async function loadChanges() {
   const id = changesFor;
   setChangesStatus(t('changes.loading'));
-  const data = await window.api.getChanges(id);
+  const [data, cps] = await Promise.all([window.api.getChanges(id), window.api.listCheckpoints(id)]);
   if (changesFor !== id) return;
   changesData = data;
+  changesCheckpoints = cps || [];
   renderChanges();
+}
+
+// Lista de checkpoints (um por pedido), do mais novo ao mais velho, cada um com "voltar".
+function checkpointItems() {
+  if (!changesCheckpoints.length) return [];
+  const label = document.createElement('li');
+  label.className = 'group-label';
+  label.textContent = t('checkpoints.title', { count: changesCheckpoints.length });
+  label.title = t('checkpoints.hint');
+  return [
+    label,
+    ...changesCheckpoints.map((cp) => {
+      const li = document.createElement('li');
+      li.className = 'checkpoint';
+      const when = document.createElement('span');
+      when.className = 'cp-when';
+      when.textContent = whenLabel(cp.at);
+      const text = document.createElement('span');
+      text.className = 'file';
+      text.textContent = cp.label;
+      li.title = cp.label;
+      const back = document.createElement('button');
+      back.type = 'button';
+      back.className = 'cp-restore';
+      back.textContent = '↺';
+      back.title = t('checkpoints.restore');
+      back.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        restoreCheckpoint(cp);
+      });
+      li.append(when, text, back);
+      return li;
+    }),
+  ];
+}
+
+async function restoreCheckpoint(cp) {
+  const id = changesFor;
+  const agent = agents.get(id);
+  const shared = !agent?.def.isolated && [...agents.values()].some((a) => a.def.id !== id && a.def.cwd === agent?.def.cwd);
+  const warn = [t('checkpoints.confirm', { label: cp.label, when: whenLabel(cp.at) })];
+  if (agent?.running) warn.push(t('checkpoints.confirmRunning', { name: agent.def.name }));
+  if (shared) warn.push(t('checkpoints.confirmShared'));
+  if (!confirm(warn.join('\n\n'))) return;
+  setChangesStatus(t('checkpoints.restoring'));
+  const result = await window.api.restoreCheckpoint(id, cp.id);
+  if (changesFor !== id) return;
+  await loadChanges();
+  if (result.error) setChangesStatus(t(`changes.error.${result.error}`) + (result.detail ? ` (${result.detail})` : ''), true);
+  else setChangesStatus(t('checkpoints.restored'));
 }
 
 function openChanges(id) {

@@ -492,5 +492,14 @@
   "usage.agentLine": "Tokens: {today} today · {week} in 7 days · {all} in total",
   "usage.agentHint": "New input + output + cache writes, from all of this agent's sessions. Cache reads ({cache}) are not counted.",
   "usage.tokens": "{n} tokens",
-  "remote.usage": "Tokens: {today} today · {week} in 7 days"
+  "remote.usage": "Tokens: {today} today · {week} in 7 days",
+  "checkpoints.title": "Checkpoints ({count})",
+  "checkpoints.hint": "A snapshot of the work folder each time the agent gets a request, with uncommitted files too.",
+  "checkpoints.restore": "Go back to this point",
+  "checkpoints.confirm": "Put the files and the branch back as they were at \"{label}\" ({when})? A snapshot of how things are now is taken first, so you can undo this.",
+  "checkpoints.confirmRunning": "{name} is in the office. Make sure it is not in the middle of a request.",
+  "checkpoints.confirmShared": "Other agents work in this same folder, and their changes go back too.",
+  "checkpoints.restoring": "Going back…",
+  "checkpoints.restored": "Done. The newest checkpoint is how things were before, if you want to undo.",
+  "checkpoints.beforeRestore": "Before going back to a checkpoint"
 }
