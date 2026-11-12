@@ -600,6 +600,7 @@
   "remote.voiceFailed": "A fala não funcionou aqui. Tente o microfone do teclado.",
   "remote.chatEmpty": "Nenhuma mensagem ainda. Mande uma tarefa para {name}.",
   "remote.hideTerminal": "Esconder terminal",
+  "remote.build": "Versão {time}",
   "remote.attach": "Anexar um arquivo",
   "remote.removeAttachment": "Remover",
   "remote.uploadFailed": "Falhou",

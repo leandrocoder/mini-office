@@ -32,6 +32,15 @@ for (const [name, from] of Object.entries(files)) {
   fs.copyFileSync(src, path.join(app, name));
 }
 
+// Hora e commit do build, mostrados no fim da página (ver buildStamp no app.js).
+const { execSync } = require('child_process');
+let commit = '';
+try {
+  commit = execSync('git rev-parse --short HEAD', { cwd: root }).toString().trim();
+} catch {}
+const appFile = path.join(app, 'app.js');
+fs.writeFileSync(appFile, fs.readFileSync(appFile, 'utf8').replace('__SITE_BUILD__', `${new Date().toISOString()}|${commit}`));
+
 // O código da página do celular é público no Pages: vai ofuscado.
 const JavaScriptObfuscator = require('javascript-obfuscator');
 for (const name of ['app.js', 'rtc.js']) {

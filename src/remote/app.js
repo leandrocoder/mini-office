@@ -6,6 +6,8 @@
 'use strict';
 
 const PAIR_KEY = 'mini-office-pair';
+// Trocado pela hora e pelo commit do build em scripts/build-site.js ("hora|commit").
+const SITE_BUILD = '__SITE_BUILD__';
 const view = document.getElementById('view');
 const titleEl = document.getElementById('title');
 const backBtn = document.getElementById('back');
@@ -510,7 +512,7 @@ function renderAgents() {
     sections.push(el('section', { class: 'group' }, el('h2', { text: state.officeNames[cwd] || cwd }), list.map(agentRow)));
   }
   if (!sections.length) sections.push(el('div', { class: 'empty', text: t('remote.noAgents') }));
-  view.replaceChildren(...sections);
+  view.replaceChildren(...sections, buildStamp());
 }
 
 // ---------- Tela: um agente ----------
@@ -1106,7 +1108,16 @@ function showPairing(expired = false) {
       el('p', { text: t('remote.pairHow') }),
       el('a', { href: '../', class: 'learn', text: 'What is Mini Office? →' }),
     ),
+    buildStamp(),
   );
+}
+
+// Hora do build da página, para saber se o celular já pegou a versão nova.
+function buildStamp() {
+  const [at, commit] = SITE_BUILD.split('|');
+  const when = new Date(at);
+  const time = Number.isNaN(when.getTime()) ? 'dev' : when.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
+  return el('div', { class: 'build-stamp', text: t('remote.build', { time: commit ? `${time} · ${commit}` : time }) });
 }
 
 function showUnreachable() {
@@ -1142,6 +1153,7 @@ function boot() {
     'remote.connecting': 'Connecting to Mini Office…',
     'remote.unreachable': 'Mini Office is not reachable. Check that it is open on your Mac with mobile access turned on. Trying again…',
     'remote.connected': 'Connected',
+    'remote.build': 'Build {time}',
     'remote.disconnected': 'Disconnected, trying again',
   };
   pair = readPair();
