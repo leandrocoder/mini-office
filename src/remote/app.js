@@ -842,8 +842,9 @@ function pickFiles(input) {
       continue;
     }
     const item = { file, name: file.name || 'file', size: file.size, thumb: file.type.startsWith('image/') ? URL.createObjectURL(file) : null, sent: 0, path: null, error: false };
-    item.promise = uploadFile(item);
+    // Entra na lista antes de subir: o uploadFile desiste se o anexo não está nela.
     attachments.push(item);
+    item.promise = uploadFile(item);
   }
   renderTray();
 }
