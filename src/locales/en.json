@@ -474,5 +474,19 @@
   "changes.error.baseNotCheckedOut": "The main folder is not on the base branch. Check it out there first.",
   "changes.error.baseDirty": "The main folder has uncommitted changes. Commit or stash them first.",
   "changes.error.conflict": "The merge has conflicts, so nothing was changed. Ask the agent to bring the base branch into its branch and solve them.",
-  "changes.error.notFound": "Agent not found."
+  "changes.error.notFound": "Agent not found.",
+  "delegate.reply": "{mark} {name} finished the task you passed (\"{task}\"). Their answer:\n\n{reply}",
+  "delegate.replyStopped": "{mark} {name} left the office before finishing the task you passed (\"{task}\").",
+  "delegate.replyEmpty": "(no text in the answer)",
+  "board.run.queued": "In line",
+  "board.run.running": "Working",
+  "board.run.waiting": "Waiting for you",
+  "board.run.review": "Finished, review",
+  "board.run.stopped": "Stopped",
+  "board.from": "from {name}",
+  "remote.run.queued": "In line",
+  "remote.run.running": "Working",
+  "remote.run.waiting": "Waiting for you",
+  "remote.run.review": "Finished, review",
+  "remote.run.stopped": "Stopped"
 }

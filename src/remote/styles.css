@@ -477,3 +477,11 @@ main {
 .toast.error {
   border-color: var(--danger);
 }
+
+.card-meta .run.waiting {
+  color: var(--accent);
+}
+
+.card-meta .run.review {
+  color: var(--ok);
+}

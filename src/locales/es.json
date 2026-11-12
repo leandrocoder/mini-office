@@ -474,5 +474,19 @@
   "changes.error.baseNotCheckedOut": "La carpeta principal no está en la rama base. Cámbiala allí antes.",
   "changes.error.baseDirty": "La carpeta principal tiene cambios sin commit. Haz el commit o el stash antes.",
   "changes.error.conflict": "El merge tiene conflictos, así que no se cambió nada. Pide al agente que traiga la rama base a su rama y los resuelva.",
-  "changes.error.notFound": "Agente no encontrado."
+  "changes.error.notFound": "Agente no encontrado.",
+  "delegate.reply": "{mark} {name} terminó la tarea que le pasaste (\"{task}\"). Su respuesta:\n\n{reply}",
+  "delegate.replyStopped": "{mark} {name} salió de la oficina antes de terminar la tarea que le pasaste (\"{task}\").",
+  "delegate.replyEmpty": "(respuesta sin texto)",
+  "board.run.queued": "En cola",
+  "board.run.running": "En curso",
+  "board.run.waiting": "Esperándote",
+  "board.run.review": "Terminó, revisar",
+  "board.run.stopped": "Se detuvo",
+  "board.from": "de {name}",
+  "remote.run.queued": "En cola",
+  "remote.run.running": "En curso",
+  "remote.run.waiting": "Esperándote",
+  "remote.run.review": "Terminó, revisar",
+  "remote.run.stopped": "Se detuvo"
 }

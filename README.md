@@ -269,6 +269,15 @@ aparecer se um agente entrar nessa pasta. O quadro fica salvo no
 Um clique no card abre a tarefa, com o título e um texto longo de detalhes (até 100 mil caracteres).
 Dois cliques renomeiam direto no card. Um card com detalhes mostra um ícone de linhas.
 
+### Estado dos cards
+
+Um card entregue a um agente (**Iniciar tarefa**, tarefa recorrente ou `send_task`) mostra o
+estado da execução, atualizado pelos hooks: **Na fila** (o agente ainda está terminando outro
+pedido), **Em andamento**, **Esperando você** (aprovação ou pergunta), **Terminou, revisar** e
+**Parou** (a sessão acabou antes). O pedido é reconhecido pelo texto quando chega ao agente, então
+um card entregue no meio de outro pedido só começa quando o Claude pega ele da fila. Mover para
+**Concluído** continua manual; mover para outra coluna limpa o estado.
+
 ### Tarefas recorrentes
 
 Para uma tarefa rodar sozinha a cada x tempo, abra o card e marque **Repetir esta tarefa**. Escolha o
@@ -351,7 +360,12 @@ resultado e `Esc` fecha.
 Cada agente recebe estas ferramentas do Mini Office (MCP, sem pedir aprovação):
 - `list_agents`: lista os colegas, inclusive os que estão fora do escritório;
 - `send_task`: passa uma tarefa para um colega. Se ele estiver fora, o app inicia
-  uma conversa nova e envia. A tarefa começa direto, e quem enviou não recebe resposta;
+  uma conversa nova e envia. A tarefa começa direto e vira um card na coluna dele no quadro
+  ("de <quem pediu>"). Quando ele termina, quem pediu recebe a resposta final dele como um
+  pedido novo, começando com `[Mini Office reply]`. A resposta espera quem pediu ficar livre
+  (sem pedido em andamento, sem pergunta sua aberta, sem rascunho seu no campo). Com
+  `reply: false`, não volta nada. Se o colega sair do escritório antes de terminar, quem pediu
+  fica sabendo.
 - `add_task`: cria um card na coluna To-do do quadro do escritório do agente, com
   título e detalhes opcionais em Markdown, sem começar a tarefa. Devolve o id do card;
 - `list_tasks`: lista os cards e as colunas do quadro do escritório, com id, título,
@@ -462,6 +476,7 @@ Valores iniciais dos ajustes (vale o que não foi mudado na tela de ajustes):
 - `scripts/check-i18n.js`: confere se todos os idiomas têm as mesmas chaves
 - `src/mcp.js`: servidor MCP mínimo das ferramentas da equipe
 - `src/remote.js` e `src/remote/`: servidor e página do acesso pelo celular
+- `src/runs.js`: execuções acompanhadas (estado dos cards e resposta do `send_task`)
 - `src/worktrees.js`: worktree por agente, diff, commit, push, PR e merge
 - `src/screens.js` e `src/menu.js`: cópia da tela de cada terminal e leitura do menu de opções aberto
 - `src/background.js`: tarefas em background de cada agente (lidas do histórico da sessão)

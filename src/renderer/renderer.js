@@ -2240,7 +2240,19 @@ function renderCardRepeat(card, agent) {
   return box;
 }
 
+const RUN_ICONS = { queued: '⏳', running: '⚙️', waiting: '✋', review: '✅', stopped: '⏹' };
+
+// Estado da execução acompanhada: o app atualiza pelos hooks enquanto o agente trabalha.
+function renderCardRun(card) {
+  const pill = document.createElement('span');
+  pill.className = `card-run ${card.run.state}`;
+  pill.textContent = `${RUN_ICONS[card.run.state] || ''} ${t(`board.run.${card.run.state}`)}`;
+  pill.title = whenLabel(card.run.at);
+  return pill;
+}
+
 function renderCardStart(card, agent) {
+  if (card.run && !card.recurrence) return renderCardRun(card);
   if (card.startedAt && !card.recurrence) {
     const done = document.createElement('span');
     done.className = 'card-started';
@@ -2286,8 +2298,16 @@ function renderCard(card, agent) {
     mark.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h6" /></svg>';
     el.appendChild(mark);
   }
+  if (card.from) {
+    const from = document.createElement('span');
+    from.className = 'card-from';
+    from.textContent = t('board.from', { name: card.from });
+    el.appendChild(from);
+  }
   if (card.recurrence) el.appendChild(renderCardRepeat(card, agent));
   if (agent) el.appendChild(renderCardStart(card, agent));
+  else if (card.run) el.appendChild(renderCardRun(card));
+  if (card.recurrence && card.run && agent) el.appendChild(renderCardRun(card));
   const ignoresClick = (ev) => starting || ev.target.closest('button, .card-edit');
   el.addEventListener('click', (ev) => {
     if (ignoresClick(ev) || ev.detail !== 1) return;

@@ -20,6 +20,7 @@ const usageProbe = require('./usage-probe');
 const i18n = require('./i18n');
 const screens = require('./screens');
 const worktrees = require('./worktrees');
+const { createRuns, lastAssistantText, clip } = require('./runs');
 const { keysTo } = require('./menu');
 const remote = require('./remote');
 const QRCode = require('qrcode');
@@ -760,6 +761,8 @@ function onHook(agentId, rawEvent) {
   const next = describeHook(event);
   if (next) setActivity(agentId, next);
 
+  trackRuns(agent, event);
+
   switch (event.hook_event_name) {
     case 'Notification':
       // O "waiting for your input" de quando fica parado repete o Stop, que já avisou.
@@ -810,6 +813,7 @@ const DELEGATION_MARK = '[Mini Office]';
 const ASKS_USER = new Set(['AskUserQuestion', 'ExitPlanMode']);
 
 function agentGone(id) {
+  for (const run of runs.drop(id)) runEnded(id, run, 'stopped');
   readyAgents.delete(id);
   waitingForUser.delete(id);
   delegatedNow.delete(id);
@@ -903,7 +907,7 @@ function teamMember(a) {
   };
 }
 
-async function sendTask(sender, targetId, rawTask) {
+async function sendTask(sender, targetId, rawTask, wantsReply = true) {
   const task = cleanTask(rawTask);
   if (!task) throw new Error('The task is empty.');
   // Limite de profundidade: evita agentes passando tarefas uns para os outros sem parar.
@@ -913,7 +917,16 @@ async function sendTask(sender, targetId, rawTask) {
   const target = visibleTo(sender).find((a) => a.id === targetId);
   if (!target) throw new Error('No agent with this id is visible to you. Use list_agents to get the ids.');
 
-  const { error, wasRunning } = await deliverToAgent(target, t('delegate.message', { mark: DELEGATION_MARK, name: sender.name, task }));
+  // A tarefa vira um card na coluna do colega, que muda de estado sozinho enquanto ele trabalha.
+  const message = t('delegate.message', { mark: DELEGATION_MARK, name: sender.name, task });
+  const card = addDelegatedCard(sender, target, task);
+  const run = runs.add(target.id, { message, cardId: card.id, cwd: target.cwd, replyTo: wantsReply ? sender.id : null, task });
+  const { error, wasRunning } = await deliverToAgent(target, message);
+  if (error) {
+    runs.remove(target.id, run);
+    deleteCard(target.cwd, card.id);
+    pushBoard(target.cwd);
+  }
   if (error === 'folderMissing') {
     throw new Error(`The folder of ${target.name} no longer exists (${target.cwd}), so it cannot work. The task was NOT delivered. Tell the user.`);
   }
@@ -924,7 +937,126 @@ async function sendTask(sender, targetId, rawTask) {
     throw new Error(`${target.name} is waiting for the user to answer something. The task was NOT delivered. Tell the user.`);
   }
   if (error === 'left') throw new Error(`${target.name} left the office. The task was NOT delivered.`);
-  return `Delivered to ${target.name}${wasRunning ? '' : ' (it was out of the office, so a new session was started)'}. It starts right away. Tell the user you passed this on to ${target.name}. You will not get a reply.`;
+  const started = wasRunning ? '' : ' (it was out of the office, so a new session was started)';
+  const reply = wantsReply
+    ? ` When ${target.name} finishes, you will get a message starting with ${REPLY_MARK} with their answer. Until then, go on with other work or end your turn.`
+    : ' You will not get a reply.';
+  return `Delivered to ${target.name}${started}. It starts right away and shows as a card on the board.${reply} Tell the user you passed this on to ${target.name}.`;
+}
+
+// Card da tarefa passada, na coluna do colega, já iniciado.
+function addDelegatedCard(sender, target, task) {
+  const firstLine = task.split('\n').find((l) => l.trim()) || task;
+  const card = {
+    id: crypto.randomUUID(),
+    title: cleanCardTitle(firstLine.length > 120 ? `${firstLine.slice(0, 117).trimEnd()}…` : firstLine),
+    column: target.id,
+    createdAt: new Date().toISOString(),
+    startedAt: new Date().toISOString(),
+    from: sender.name,
+    run: { state: 'queued', at: new Date().toISOString() },
+  };
+  if (task.length > card.title.length) {
+    store.writeDetails(card.id, task);
+    card.hasDetails = true;
+  }
+  saveBoard(target.cwd, [...(boards[target.cwd] || []), card]);
+  pushBoard(target.cwd);
+  return card;
+}
+
+// ---------- Execuções acompanhadas (card e resposta do send_task) ----------
+
+const runs = createRuns();
+const REPLY_MARK = '[Mini Office reply]';
+const replies = []; // { to, from, task, text, at }: respostas esperando quem pediu ficar livre
+const REPLY_DROP_MS = 60 * 60 * 1000; // quem pediu não voltou ao escritório em 1 h: desiste
+const REPLY_READ_DELAY_MS = 1500; // o Stop chega antes de o histórico ter a última resposta
+
+function setCardRun(cwd, cardId, state) {
+  const card = (boards[cwd] || []).find((c) => c.id === cardId);
+  if (!card) return;
+  card.run = { state, at: new Date().toISOString() };
+  saveAgents();
+  pushBoard(cwd);
+}
+
+function trackRuns(agent, event) {
+  if (event.agent_id) return; // subagente
+  const id = agent.id;
+  switch (event.hook_event_name) {
+    case 'UserPromptSubmit': {
+      const run = runs.prompt(id, event.prompt);
+      if (run?.cardId) setCardRun(run.cwd, run.cardId, 'running');
+      break;
+    }
+    case 'Notification':
+      if (!/waiting for your input/i.test(event.message || '')) {
+        const run = runs.waiting(id, true);
+        if (run?.cardId) setCardRun(run.cwd, run.cardId, 'waiting');
+      }
+      break;
+    case 'PreToolUse': {
+      const run = ASKS_USER.has(event.tool_name) ? runs.waiting(id, true) : runs.waiting(id, false);
+      if (run?.cardId) setCardRun(run.cwd, run.cardId, run.state);
+      break;
+    }
+    case 'Stop': {
+      const run = runs.stop(id);
+      if (run) runEnded(id, run, 'review', event.last_assistant_message);
+      break;
+    }
+  }
+}
+
+// A execução acabou: 'review' (terminou) ou 'stopped' (a sessão acabou antes).
+function runEnded(agentId, run, state, lastMessage) {
+  if (run.cardId) setCardRun(run.cwd, run.cardId, state);
+  if (!run.replyTo) return;
+  const agent = findAgent(agentId);
+  const name = agent?.name || '?';
+  if (state !== 'review') {
+    replies.push({ to: run.replyTo, text: t('delegate.replyStopped', { mark: REPLY_MARK, name, task: clip(run.task, 300) }), at: Date.now() });
+    return;
+  }
+  setTimeout(() => {
+    const said = typeof lastMessage === 'string' && lastMessage.trim() ? lastMessage : agent ? lastAssistantText(sessionFileOf(agent)) : '';
+    replies.push({
+      to: run.replyTo,
+      text: t('delegate.reply', { mark: REPLY_MARK, name, task: clip(run.task, 300), reply: clip(said) || t('delegate.replyEmpty') }),
+      at: Date.now(),
+    });
+  }, REPLY_READ_DELAY_MS);
+}
+
+// Entrega as respostas quando quem pediu está livre (sem pedido em andamento, sem
+// pergunta sua aberta, sem rascunho seu no campo).
+let deliveringReply = false;
+async function deliverReplies() {
+  if (deliveringReply || !replies.length) return;
+  deliveringReply = true;
+  try {
+    for (const reply of [...replies]) {
+      const target = findAgent(reply.to);
+      if (!target || Date.now() - reply.at > REPLY_DROP_MS) {
+        replies.splice(replies.indexOf(reply), 1);
+        continue;
+      }
+      if (!running.has(target.id) || !freeForRecurring(target.id)) continue;
+      deliveringTo.add(target.id);
+      try {
+        const { error } = await deliverToAgent(target, cleanTask(reply.text));
+        if (!error) {
+          openTurns.set(target.id, Date.now());
+          replies.splice(replies.indexOf(reply), 1);
+        }
+      } finally {
+        deliveringTo.delete(target.id);
+      }
+    }
+  } finally {
+    deliveringReply = false;
+  }
 }
 
 // Entrega o texto como um pedido no campo do agente, iniciando-o se estiver fora.
@@ -957,17 +1089,21 @@ function teamTools(me) {
     {
       name: 'send_task',
       description:
-        'Pass a task to a colleague. If they are out of the office, they are started in a new session first. They start working on it right away, and you do not get a reply. Write the task so it stands on its own, since they do not see this conversation. Afterwards, tell the user who you passed it to.',
+        'Pass a task to a colleague. If they are out of the office, they are started in a new session first. They start working on it right away, and it shows as a card in their column of the board. By default you get their final answer back as a new message when they finish. Write the task so it stands on its own, since they do not see this conversation. Afterwards, tell the user who you passed it to.',
       inputSchema: {
         type: 'object',
         properties: {
           agent_id: { type: 'string', description: 'The colleague id, from list_agents.' },
           task: { type: 'string', description: 'What the colleague should do, with all the context needed.' },
+          reply: {
+            type: 'boolean',
+            description: 'Default true: when the colleague finishes, you get their final answer as a new message. Set false for fire-and-forget.',
+          },
         },
         required: ['agent_id', 'task'],
         additionalProperties: false,
       },
-      run: ({ agent_id, task }) => sendTask(me, agent_id, task),
+      run: ({ agent_id, task, reply }) => sendTask(me, agent_id, task, reply !== false),
     },
     {
       name: 'add_task',
@@ -1212,6 +1348,8 @@ function listTaskCards(caller) {
         details: card.hasDetails ? store.readDetails(card.id) : '',
         createdAt: card.createdAt || null,
         startedAt: card.startedAt || null,
+        ...(card.run ? { status: card.run.state } : {}),
+        ...(card.from ? { from: card.from } : {}),
         ...(card.recurrence ? { recurrence: card.recurrence } : {}),
       };
     }),
@@ -1857,6 +1995,7 @@ function moveCard(cwd, id, column, beforeId) {
   if (!card || !validColumn) return cards;
   if (card.column !== column) {
     delete card.startedAt; // na coluna nova, ainda não foi iniciada
+    if (card.column !== 'done') delete card.run;
     if (card.recurrence) card.recurrence = recurrence.resumed(card.recurrence, Date.now());
   }
   card.column = column;
@@ -1877,11 +2016,18 @@ async function deliverCard(card, target) {
   deliveringTo.add(target.id);
   try {
     const details = card.hasDetails ? store.readDetails(card.id) : '';
-    const message = details ? `${card.title}\n\n${details}` : card.title;
-    const { error } = await deliverToAgent(target, cleanTask(message));
+    const message = cleanTask(details ? `${card.title}\n\n${details}` : card.title);
+    const cwd = target.cwd;
+    const run = runs.add(target.id, { message, cardId: card.id, cwd });
+    const { error } = await deliverToAgent(target, message);
+    if (error) {
+      runs.remove(target.id, run);
+      return error;
+    }
     // O hook do pedido ainda vai chegar; até lá outro card não pode entrar.
-    if (!error) openTurns.set(target.id, Date.now());
-    return error;
+    openTurns.set(target.id, Date.now());
+    setCardRun(cwd, card.id, 'queued');
+    return null;
   } finally {
     startingCards.delete(card.id);
     deliveringTo.delete(target.id);
@@ -2344,6 +2490,8 @@ function remoteApi() {
           recurring: !!c.recurrence,
           hasDetails: !!c.hasDetails,
           starting: startingCards.has(c.id),
+          run: c.run?.state || null,
+          from: c.from || null,
         }));
         return { cwd, name: officeName(cwd), columns, cards };
       }),
@@ -2387,6 +2535,7 @@ app.whenReady().then(async () => {
   setInterval(refreshUsage, USAGE_REFRESH_MS);
   // Começa depois da janela carregar: a interface é quem inicia um agente que está fora.
   setInterval(runDueCards, RECURRING_TICK_MS);
+  setInterval(deliverReplies, 3000);
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

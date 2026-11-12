@@ -474,5 +474,19 @@
   "changes.error.baseNotCheckedOut": "A pasta principal não está no branch base. Troque para ele lá antes.",
   "changes.error.baseDirty": "A pasta principal tem mudanças sem commit. Faça o commit ou o stash antes.",
   "changes.error.conflict": "O merge tem conflitos, então nada foi alterado. Peça ao agente para trazer o branch base para o branch dele e resolver.",
-  "changes.error.notFound": "Agente não encontrado."
+  "changes.error.notFound": "Agente não encontrado.",
+  "delegate.reply": "{mark} {name} terminou a tarefa que você passou (\"{task}\"). A resposta:\n\n{reply}",
+  "delegate.replyStopped": "{mark} {name} saiu do escritório antes de terminar a tarefa que você passou (\"{task}\").",
+  "delegate.replyEmpty": "(resposta sem texto)",
+  "board.run.queued": "Na fila",
+  "board.run.running": "Em andamento",
+  "board.run.waiting": "Esperando você",
+  "board.run.review": "Terminou, revisar",
+  "board.run.stopped": "Parou",
+  "board.from": "de {name}",
+  "remote.run.queued": "Na fila",
+  "remote.run.running": "Em andamento",
+  "remote.run.waiting": "Esperando você",
+  "remote.run.review": "Terminou, revisar",
+  "remote.run.stopped": "Parou"
 }

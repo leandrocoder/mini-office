@@ -552,7 +552,13 @@ function renderBoard() {
               'div',
               { class: 'card-meta' },
               el('span', { text: columnLabel(card.column) }),
-              card.starting ? el('span', { text: t('remote.cardStarting') }) : card.startedAt ? el('span', { text: t('remote.started') }) : null,
+              card.starting
+                ? el('span', { text: t('remote.cardStarting') })
+                : card.run
+                  ? el('span', { class: `run ${card.run}`, text: t(`remote.run.${card.run}`) })
+                  : card.startedAt
+                    ? el('span', { text: t('remote.started') })
+                    : null,
               canStart
                 ? el('button', {
                     type: 'button',

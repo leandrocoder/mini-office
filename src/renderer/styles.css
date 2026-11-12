@@ -3166,3 +3166,36 @@ button.sb-item[aria-expanded='true'] {
   opacity: 0.4;
   cursor: default;
 }
+
+/* ---------- Estado da execução no card ---------- */
+
+.card-from {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.card-run {
+  display: inline-block;
+  margin-top: 7px;
+  padding: 2px 7px;
+  font-size: 11px;
+  border-radius: 10px;
+  background: var(--hover);
+  color: var(--muted);
+}
+
+.card-run.running {
+  color: #79a8d9;
+}
+
+.card-run.waiting {
+  color: var(--accent);
+  background: rgba(217, 119, 87, 0.12);
+}
+
+.card-run.review {
+  color: var(--ok);
+  background: rgba(79, 191, 122, 0.12);
+}
