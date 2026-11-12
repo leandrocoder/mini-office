@@ -18,9 +18,18 @@ const electronBin = require('electron'); // caminho do Electron de desenvolvimen
 const electronVersion = require('electron/package.json').version;
 
 // Arquivos que rodam no navegador (renderer, preloads, janela invisível do celular).
-const OBFUSCATE = ['src/preload.js', 'src/renderer/renderer.js', 'src/remote-host/host.js', 'src/remote-host/preload.js', 'src/remote/rtc.js'];
-// Da página do celular, o app só usa o rtc.js (a página fica no GitHub Pages).
-const DROP = ['src/remote/app.js', 'src/remote/index.html', 'src/remote/styles.css', 'src/remote/manifest.webmanifest', 'src/remote/sw.js', 'src/remote/icon-192.png', 'src/remote/icon-512.png'];
+const OBFUSCATE = ['src/preload.js', 'src/renderer/renderer.js', 'src/remote-host/host.js', 'src/remote-host/preload.js', 'src/remote/rtc.js', 'src/remote/ui/app.js'];
+// Da página do celular, o app usa o rtc.js e a interface (src/remote/ui, que o celular
+// baixa do Mac). O carregador fica no GitHub Pages.
+const DROP = [
+  'src/remote/index.html',
+  'src/remote/loader.js',
+  'src/remote/loader.css',
+  'src/remote/manifest.webmanifest',
+  'src/remote/sw.js',
+  'src/remote/icon-192.png',
+  'src/remote/icon-512.png',
+];
 
 const OBFUSCATOR_OPTIONS = {
   compact: true,
@@ -42,10 +51,21 @@ function obfuscate(file) {
   fs.writeFileSync(file, JavaScriptObfuscator.obfuscate(code, OBFUSCATOR_OPTIONS).getObfuscatedCode());
 }
 
+// Hora e commit do build, mostrados no fim da página do celular (ver src/remote-ui.js).
+function writeUiBuild(file) {
+  let commit = '';
+  try {
+    commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root }).toString().trim();
+    if (execFileSync('git', ['status', '--porcelain'], { cwd: root }).toString().trim()) commit += '+';
+  } catch {}
+  fs.writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), commit }));
+}
+
 async function protect({ buildPath }) {
   const at = (p) => path.join(buildPath, p);
   for (const f of DROP) fs.rmSync(at(f), { force: true });
   for (const f of OBFUSCATE) obfuscate(at(f));
+  writeUiBuild(at('src/remote/ui/build.json'));
   const mainFiles = fs
     .readdirSync(at('src'))
     .filter((f) => f.endsWith('.js') && f !== 'preload.js')

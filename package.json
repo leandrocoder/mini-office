@@ -11,7 +11,7 @@
     "package": "npm run check:i18n && npm run build:avatar && node scripts/package.js",
     "install:app": "npm run package && osascript -e \"quit app \\\"Mini Office\\\"\" ; rm -rf \"/Applications/Mini Office.app\" && ditto \"dist/Mini Office-darwin-arm64/Mini Office.app\" \"/Applications/Mini Office.app\"",
     "check:i18n": "node scripts/check-i18n.js",
-    "build:site": "npm run build:avatar && node scripts/build-site.js",
+    "build:site": "node scripts/build-site.js",
     "test": "node --test test/"
   },
   "author": "Leandro",

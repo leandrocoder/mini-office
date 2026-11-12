@@ -1,0 +1,65 @@
+/* Telas do carregador (parear, conectando, sem conexão). A interface traz o próprio CSS. */
+:root {
+  color-scheme: dark;
+  --bg: #1a1b1e;
+  --text: #d8dae0;
+  --muted: #7d818c;
+  --accent: #d97757;
+  --danger: #e5534b;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.boot {
+  padding: calc(48px + env(safe-area-inset-top, 0px)) 24px 24px;
+  text-align: center;
+}
+
+.boot .logo {
+  width: 96px;
+  height: 96px;
+  border-radius: 22px;
+}
+
+.boot p {
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.boot .error {
+  color: var(--danger);
+}
+
+.boot .learn {
+  display: inline-block;
+  margin-top: 18px;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.boot button {
+  margin-top: 8px;
+  padding: 10px 18px;
+  font: inherit;
+  font-weight: 600;
+  color: #fff;
+  background: var(--accent);
+  border: none;
+  border-radius: 10px;
+}
+
+.boot .stamp {
+  margin-top: 32px;
+  font-size: 12px;
+  color: var(--muted);
+}

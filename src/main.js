@@ -35,6 +35,7 @@ const { createRuns, lastAssistantText, clip } = require('./runs');
 const { keysTo } = require('./menu');
 const remote = require('./remote');
 const { createUploads } = require('./uploads');
+const { createRemoteUi } = require('./remote-ui');
 const QRCode = require('qrcode');
 const { t } = i18n;
 
@@ -2832,11 +2833,15 @@ function agentChat(agent) {
 // Arquivos mandados pelo celular, uma pasta por agente (fora do projeto).
 let uploadsHub = null;
 const uploads = () => (uploadsHub ||= createUploads(path.join(app.getPath('userData'), 'uploads')));
+// Interface da página do celular, que o carregador no GitHub Pages baixa daqui.
+const remoteUi = createRemoteUi();
 
 function remoteApi() {
   const runningAgent = (id) => (running.has(id) ? findAgent(id) : null);
   return {
     hello: () => ({ me: { name: me.name, appearance: me.appearance || null }, i18n: i18n.bundle() }),
+
+    ui: (body) => remoteUi.get(body),
 
     state: () => ({
       me: { name: me.name, appearance: me.appearance || null },

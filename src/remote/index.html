@@ -11,32 +11,19 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="icon.png" />
     <link rel="icon" href="icon.png" />
+    <!-- blob: é a interface que vem do Mac depois de conectar (ver loader.js). -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src wss://0.peerjs.com; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' blob:; script-src 'self' blob:; connect-src wss://0.peerjs.com; base-uri 'none'; form-action 'none'"
     />
     <meta name="referrer" content="no-referrer" />
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="loader.css" />
     <title>Mini Office</title>
   </head>
   <body>
-    <header class="top">
-      <button id="back" class="icon-btn hidden" type="button" aria-label="Back">‹</button>
-      <div id="title" class="title">Mini Office</div>
-      <span id="conn" class="conn" aria-live="polite"></span>
-    </header>
+    <div id="boot" class="boot"></div>
 
-    <main id="view"></main>
-
-    <nav id="tabs" class="tabs hidden">
-      <button type="button" data-tab="agents" class="on"></button>
-      <button type="button" data-tab="board"></button>
-    </nav>
-
-    <div id="toast" class="toast hidden" role="status"></div>
-
-    <script src="avatar.js"></script>
     <script src="rtc.js"></script>
-    <script src="app.js"></script>
+    <script src="loader.js"></script>
   </body>
 </html>

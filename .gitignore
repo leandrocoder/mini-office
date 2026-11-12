@@ -3,3 +3,4 @@ dist/
 .DS_Store
 src/renderer/vendor/
 site/
+src/remote/ui/build.json

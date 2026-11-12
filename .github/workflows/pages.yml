@@ -1,13 +1,14 @@
 name: Deploy site to GitHub Pages
 
-# Publishes docs/ (landing page) and the phone page (src/remote) at /app/.
+# Publishes docs/ (landing page) and the phone page loader (src/remote) at /app/.
+# The phone UI (src/remote/ui) ships inside the Mac app, so it doesnt trigger a deploy.
 on:
   push:
     branches: [main]
     paths:
       - docs/**
       - src/remote/**
-      - vendor/habblaud/**
+      - '!src/remote/ui/**'
       - build/icon.png
       - scripts/build-site.js
       - .github/workflows/pages.yml

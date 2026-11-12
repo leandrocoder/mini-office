@@ -264,13 +264,21 @@ Em **Ajustes → Celular** você liga o acesso pelo celular e aparece um QR code
 e a página abre já pareada, no Wi-Fi ou no 4G, sem instalar nada no Mac nem no celular. No iPhone,
 **Compartilhar → Adicionar à Tela de Início** abre ela como um app.
 
-Como conecta: a página fica no GitHub Pages (`https://leandrocoder.github.io/mini-office/app/`,
-publicada pelo workflow `.github/workflows/pages.yml` a partir de `src/remote`). O QR code leva o
+Como conecta: no GitHub Pages (`https://leandrocoder.github.io/mini-office/app/`, publicado pelo
+workflow `.github/workflows/pages.yml`) fica só o carregador (`src/remote/index.html`, `loader.js`):
+ele pareia e conecta. A interface (`src/remote/ui`) vem dentro do app e o celular baixa do Mac pela
+rota `/api/ui` depois de conectar (`src/remote-ui.js`). O celular guarda a interface e o Mac só manda
+de novo quando ela muda, então a tela do celular é sempre a do app instalado, sem esperar deploy. No
+fim da lista de agentes aparece a hora e o commit do build do app. O QR code leva o
 id do Mac no servidor de signaling e o token de acesso no `#` do link, que não sai do celular. O
 Mac (uma janela invisível, `src/remote-host`) e o celular se encontram no servidor público do PeerJS
 (`0.peerjs.com`) e abrem um data channel WebRTC direto, cifrado com DTLS. Quando a rede não deixa a
 conexão direta, os dados passam cifrados pelo relay TURN do PeerJS. A API (`src/remote.js`) é a
 mesma de antes, só que pelo data channel.
+
+Mudou só a interface (`src/remote/ui`)? Basta reinstalar o app. Mudou o carregador? Publique no
+Pages (push na `main`). Se o contrato do `MoLoader` mudar, aumente `LOADER_VERSION` no `loader.js` e
+`MIN_LOADER` no `src/remote-ui.js`: o carregador velho mostra "recarregue a página".
 
 Para testar a página sem publicar: `npm run build:site`, sirva a pasta `site/` em `http://localhost`
 (o microfone e o WebCrypto pedem HTTPS ou localhost) e abra o app com
@@ -516,7 +524,8 @@ O código é proprietário (ver `LICENSE`). O `npm run package` protege o app:
 - **Bytecode**: os arquivos do processo principal (`src/*.js`) viram bytecode V8 (`.jsc`, com o
   `bytenode`), compilado pelo próprio Electron. No app só ficam os `.jsc` e um stub que carrega cada um.
 - **Ofuscação**: renderer, preloads e a janela do celular vão ofuscados (`javascript-obfuscator`).
-  A página do celular no GitHub Pages também (`npm run build:site`).
+  A interface do celular (`src/remote/ui/app.js`) vai ofuscada no app, e o carregador no GitHub
+  Pages também (`npm run build:site`).
 - **Electron Fuses**: não roda como Node (`ELECTRON_RUN_AS_NODE`), ignora `NODE_OPTIONS` e
   `--inspect`, só carrega o app do `app.asar` e confere o digest dele ao abrir. Se alguém mudar
   um byte do `app.asar`, o app não abre (`ASAR Integrity Violation`), mesmo reassinando.
@@ -602,7 +611,7 @@ Valores iniciais dos ajustes (vale o que não foi mudado na tela de ajustes):
 - `src/i18n.js` e `src/locales/*.json`: idiomas do app
 - `scripts/check-i18n.js`: confere se todos os idiomas têm as mesmas chaves
 - `src/mcp.js`: servidor MCP mínimo das ferramentas da equipe
-- `src/remote.js` e `src/remote/`: servidor e página do acesso pelo celular
+- `src/remote.js`, `src/remote-ui.js` e `src/remote/`: servidor, carregador (`src/remote/`) e interface (`src/remote/ui`) do acesso pelo celular
 - `src/tokens.js`, `src/checkpoints.js`, `src/triggers.js`, `src/search.js`: consumo, checkpoints, gatilhos do GitHub e busca no histórico
 - `src/runs.js`: execuções acompanhadas (estado dos cards e resposta do `send_task`)
 - `src/worktrees.js`: worktree por agente, diff, commit, push, PR e merge

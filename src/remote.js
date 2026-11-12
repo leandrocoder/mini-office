@@ -47,6 +47,7 @@ function createRemote({ api, send, drop }) {
   // Rotas da API: [método, padrão, função(match, body)].
   const routes = [
     ['GET', /^\/api\/hello$/, () => api.hello()],
+    ['POST', /^\/api\/ui$/, (_m, b) => api.ui(b)],
     ['GET', /^\/api\/state$/, () => api.state()],
     ['GET', /^\/api\/agents\/([\w-]+)$/, (m) => api.agent(m[1])],
     ['POST', /^\/api\/agents\/([\w-]+)\/choose$/, (m, b) => api.choose(m[1], Number(b.option))],
