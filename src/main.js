@@ -20,6 +20,7 @@ const usageProbe = require('./usage-probe');
 const i18n = require('./i18n');
 const screens = require('./screens');
 const worktrees = require('./worktrees');
+const tokens = require('./tokens');
 const { createRuns, lastAssistantText, clip } = require('./runs');
 const { keysTo } = require('./menu');
 const remote = require('./remote');
@@ -268,8 +269,35 @@ function rememberSession(agent, sessionId) {
   if (agent.sessionId === sessionId) return;
   agent.sessionId = sessionId;
   agent.sessionAt = new Date().toISOString();
+  noteSession(agent);
   saveAgents();
 }
+
+// Todas as sessões que o agente já teve, para somar o consumo e buscar no histórico.
+const SESSIONS_KEPT = 300;
+function noteSession(agent) {
+  const id = agent.sessionId;
+  if (!id) return;
+  const list = (agent.sessions || []).filter((s) => s.id !== id);
+  agent.sessions = [...list, { id, provider: providerOf(agent), at: new Date().toISOString() }].slice(-SESSIONS_KEPT);
+}
+
+function agentSessionFiles(agent) {
+  const ids = new Map((agent.sessions || []).map((s) => [s.id, s.provider || 'claude']));
+  if (agent.sessionId) ids.set(agent.sessionId, providerOf(agent));
+  const files = [];
+  for (const [id, provider] of ids) {
+    let file = sessionFiles.get(id);
+    if (!file || !fs.existsSync(file)) {
+      file = findSessionFile(id, provider);
+      if (file) sessionFiles.set(id, file);
+    }
+    if (file) files.push(file);
+  }
+  return files;
+}
+
+const agentUsage = (agent) => tokens.agentSummary(agentSessionFiles(agent));
 
 // Texto que vai para --append-system-prompt ('' = nenhum).
 function buildPersona(agent) {
@@ -427,6 +455,7 @@ function claudeArgs(agent, resume) {
     agent.sessionId = crypto.randomUUID();
     agent.sessionAt = new Date().toISOString();
     args.push('--session-id', agent.sessionId);
+    noteSession(agent);
     agent.snapshotPrompt = persona;
     saveAgents();
   }
@@ -904,6 +933,7 @@ function teamMember(a) {
     currentTask: a.task || null,
     instructions: (a.instructions || '').slice(0, 300),
     recentTasks: (a.tasks || []).filter((x) => !String(x.text).startsWith('<')).slice(0, 3).map((x) => x.text),
+    tokensToday: agentUsage(a).today.tokens,
   };
 }
 
@@ -973,10 +1003,10 @@ const replies = []; // { to, from, task, text, at }: respostas esperando quem pe
 const REPLY_DROP_MS = 60 * 60 * 1000; // quem pediu não voltou ao escritório em 1 h: desiste
 const REPLY_READ_DELAY_MS = 1500; // o Stop chega antes de o histórico ter a última resposta
 
-function setCardRun(cwd, cardId, state) {
+function setCardRun(cwd, cardId, state, extra = {}) {
   const card = (boards[cwd] || []).find((c) => c.id === cardId);
   if (!card) return;
-  card.run = { state, at: new Date().toISOString() };
+  card.run = { ...extra, state, at: new Date().toISOString() };
   saveAgents();
   pushBoard(cwd);
 }
@@ -1011,7 +1041,11 @@ function trackRuns(agent, event) {
 
 // A execução acabou: 'review' (terminou) ou 'stopped' (a sessão acabou antes).
 function runEnded(agentId, run, state, lastMessage) {
-  if (run.cardId) setCardRun(run.cwd, run.cardId, state);
+  const ender = findAgent(agentId);
+  // Tokens gastos entre o pedido entrar e acabar, na sessão atual do agente.
+  const file = ender && sessionFileOf(ender);
+  const spent = run.startedAt && file ? tokens.sum(tokens.readUsage(file), run.startedAt - 1000).tokens : null;
+  if (run.cardId) setCardRun(run.cwd, run.cardId, state, spent ? { tokens: spent } : {});
   if (!run.replyTo) return;
   const agent = findAgent(agentId);
   const name = agent?.name || '?';
@@ -2180,6 +2214,11 @@ ipcMain.handle('agents:tasks', (_e, id) => {
 });
 
 // resume = true: "Continuar a última sessão"; senão começa uma conversa nova.
+ipcMain.handle('agents:usage', (_e, id) => {
+  const agent = findAgent(id);
+  return agent ? agentUsage(agent) : null;
+});
+
 ipcMain.handle('agents:start', async (_e, id, cols, rows, resume) => {
   const agent = findAgent(id);
   if (!agent || !(await prepareWorktree(agent))) return false;
@@ -2401,6 +2440,7 @@ function remoteApi() {
         menu,
         tool: on && (menu || waitingForUser.has(id) || attention.get(id) === 'approval') ? lastTool.get(id) || null : null,
         tasks,
+        usage: agentUsage(agent),
         canResume: !on && !!sessionFileOf(agent),
       };
     },
@@ -2491,6 +2531,7 @@ function remoteApi() {
           hasDetails: !!c.hasDetails,
           starting: startingCards.has(c.id),
           run: c.run?.state || null,
+          tokens: c.run?.tokens || null,
           from: c.from || null,
         }));
         return { cwd, name: officeName(cwd), columns, cards };

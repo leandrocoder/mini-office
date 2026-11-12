@@ -3199,3 +3199,9 @@ button.sb-item[aria-expanded='true'] {
   color: var(--ok);
   background: rgba(79, 191, 122, 0.12);
 }
+
+.away-usage {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}

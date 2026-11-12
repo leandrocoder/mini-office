@@ -275,6 +275,12 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
+function shortTokens(n) {
+  if (n < 1000) return String(n);
+  if (n < 1e6) return `${(n / 1000).toFixed(n < 1e4 ? 1 : 0)}k`;
+  return `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)}M`;
+}
+
 const spinner = () => el('div', { class: 'empty', text: '…' });
 
 const avatarCache = new Map();
@@ -412,7 +418,15 @@ function renderAgent() {
 
   head.replaceChildren(
     avatar(a.appearance, 'avatar big'),
-    el('div', { class: 'agent-text' }, el('div', { class: 'agent-name', text: a.profession || a.office }), el('div', { class: 'agent-status', text: statusLine(a) })),
+    el(
+      'div',
+      { class: 'agent-text' },
+      el('div', { class: 'agent-name', text: a.profession || a.office }),
+      el('div', { class: 'agent-status', text: statusLine(a) }),
+      detail.usage?.all.tokens
+        ? el('div', { class: 'agent-task', text: t('remote.usage', { today: shortTokens(detail.usage.today.tokens), week: shortTokens(detail.usage.week.tokens) }) })
+        : null,
+    ),
   );
 
   if (!a.running) {
@@ -555,7 +569,7 @@ function renderBoard() {
               card.starting
                 ? el('span', { text: t('remote.cardStarting') })
                 : card.run
-                  ? el('span', { class: `run ${card.run}`, text: t(`remote.run.${card.run}`) })
+                  ? el('span', { class: `run ${card.run}`, text: t(`remote.run.${card.run}`) + (card.tokens ? ` · ${shortTokens(card.tokens)}` : '') })
                   : card.startedAt
                     ? el('span', { text: t('remote.started') })
                     : null,

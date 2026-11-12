@@ -703,6 +703,7 @@ function updateAway() {
   paintTask(document.getElementById('away-task'), def.task);
   loadAwayTasks(agent);
   loadAwayResume(agent);
+  loadAwayUsage(agent);
   const canvas = document.getElementById('away-avatar');
   try {
     const full = Avatar.fullBodyCanvas(def.appearance, 5);
@@ -712,6 +713,23 @@ function updateAway() {
   } catch (err) {
     console.warn('falha ao desenhar avatar', err);
   }
+}
+
+// 1234 -> "1.2k", 3400000 -> "3.4M"
+function shortTokens(n) {
+  if (n < 1000) return String(n);
+  if (n < 1e6) return `${(n / 1000).toFixed(n < 1e4 ? 1 : 0)}k`;
+  return `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)}M`;
+}
+
+// Consumo do agente somando todas as sessões dele.
+async function loadAwayUsage(agent) {
+  const el = document.getElementById('away-usage');
+  el.textContent = '';
+  const u = await window.api.agentUsage(agent.def.id);
+  if (activeId !== agent.def.id || !u || !u.all.tokens) return;
+  el.textContent = t('usage.agentLine', { today: shortTokens(u.today.tokens), week: shortTokens(u.week.tokens), all: shortTokens(u.all.tokens) });
+  el.title = t('usage.agentHint', { cache: shortTokens(u.all.cacheRead) });
 }
 
 // "há 5 min", "ontem 14:30", "12/10 09:15"
@@ -2248,6 +2266,7 @@ function renderCardRun(card) {
   pill.className = `card-run ${card.run.state}`;
   pill.textContent = `${RUN_ICONS[card.run.state] || ''} ${t(`board.run.${card.run.state}`)}`;
   pill.title = whenLabel(card.run.at);
+  if (card.run.tokens) pill.textContent += ` · ${t('usage.tokens', { n: shortTokens(card.run.tokens) })}`;
   return pill;
 }
 

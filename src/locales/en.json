@@ -488,5 +488,9 @@
   "remote.run.running": "Working",
   "remote.run.waiting": "Waiting for you",
   "remote.run.review": "Finished, review",
-  "remote.run.stopped": "Stopped"
+  "remote.run.stopped": "Stopped",
+  "usage.agentLine": "Tokens: {today} today · {week} in 7 days · {all} in total",
+  "usage.agentHint": "New input + output + cache writes, from all of this agent's sessions. Cache reads ({cache}) are not counted.",
+  "usage.tokens": "{n} tokens",
+  "remote.usage": "Tokens: {today} today · {week} in 7 days"
 }

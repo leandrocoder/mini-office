@@ -52,6 +52,7 @@ contextBridge.exposeInMainWorld('api', {
   onBoardUpdated: (cb) => ipcRenderer.on('boards:updated', (_e, cwd, cards, starting) => cb(cwd, cards, starting)),
   startAgent: (id, cols, rows, resume) => ipcRenderer.invoke('agents:start', id, cols, rows, resume),
   lastSession: (id) => ipcRenderer.invoke('agents:lastSession', id),
+  agentUsage: (id) => ipcRenderer.invoke('agents:usage', id),
   stopAgent: (id) => ipcRenderer.invoke('agents:stop', id),
   recentTasks: (id) => ipcRenderer.invoke('agents:tasks', id),
   onActivity: (cb) => ipcRenderer.on('agent:activity', (_e, id, act) => cb(id, act)),
