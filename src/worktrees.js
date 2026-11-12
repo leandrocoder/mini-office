@@ -86,7 +86,7 @@ async function ensure({ baseDir, agent, existing }) {
     ? await git(root, ['worktree', 'add', wtPath, branch])
     : await git(root, ['worktree', 'add', '-b', branch, wtPath, base]);
   if (!r.ok) return { error: 'failed', detail: r.err };
-  return { root, path: wtPath, cwd: path.join(wtPath, rel), branch, base };
+  return { root, path: wtPath, cwd: path.join(wtPath, rel), branch, base, created: true };
 }
 
 // Tira o worktree se ele não tem nada sem commit. O branch fica (pode ter trabalho).

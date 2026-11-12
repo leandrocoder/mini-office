@@ -486,7 +486,14 @@ function agentScript(agent, resume) {
   const codex = providerOf(agent) === 'codex';
   const args = codex ? codexAgentArgs(agent, resume) : claudeArgs(agent, resume);
   const command = codex ? settings.codexCommand : settings.agentCommand;
-  const cmd = command.includes('{args}') ? command.replaceAll('{args}', args) : `${command} ${args}`;
+  let cmd = command.includes('{args}') ? command.replaceAll('{args}', args) : `${command} ${args}`;
+  // Setup do escritório num worktree novo: roda uma vez, na frente de você, antes do agente.
+  const setup = agent.isolated && agent.worktree?.setupPending ? offices[agent.cwd]?.setupScript : '';
+  if (setup) {
+    cmd = `printf '\\033[90m%s\\033[0m\\n' ${shellQuote(t('setup.running'))}; ( ${setup} ); printf '\\n'; ${cmd}`;
+    agent.worktree.setupPending = false;
+    saveAgents();
+  }
   // Quando a ferramenta sair, o processo termina junto e o agente sai do escritório.
   return cmd;
 }
@@ -571,7 +578,7 @@ function startAgent(agent, cols, rows, { resume = false } = {}) {
   const cwd = workDir(agent);
   if (folderMissing(cwd)) return false;
   const codex = providerOf(agent) === 'codex';
-  const env = shellEnv();
+  const env = { ...shellEnv(), ...agentVars(agent) };
   if (codex && hookPort) env[providers.CODEX_HOOK_URL_ENV] = hookUrl(agent);
 
   const proc = pty.spawn(userShell, ['-l', '-i', '-c', agentScript(agent, resume)], {
@@ -1694,6 +1701,8 @@ ipcMain.handle('offices:update', (_e, cwd, patch) => {
   if (patch.name !== undefined) office.name = patch.name.trim() || path.basename(cwd);
   if (patch.description !== undefined) office.description = patch.description.trim();
   if (patch.collapsed !== undefined) office.collapsed = !!patch.collapsed;
+  if (patch.setupScript !== undefined) office.setupScript = String(patch.setupScript).trim().slice(0, 4000);
+  if (patch.runScript !== undefined) office.runScript = String(patch.runScript).trim().slice(0, 1000);
   offices[cwd] = office;
   saveAgents();
   return office;
@@ -1832,9 +1841,43 @@ async function setIsolation(agent, on) {
     return made.error;
   }
   agent.isolated = true;
-  agent.worktree = made;
+  agent.worktree = withSetup(agent, made);
   return null;
 }
+
+// Worktree recém-criado num escritório com script de setup: ele roda antes do agente.
+function withSetup(agent, made) {
+  const { created, ...wt } = made;
+  if (created && offices[agent.cwd]?.setupScript) wt.setupPending = true;
+  return wt;
+}
+
+// Porta própria de cada agente, para apps de agentes diferentes não brigarem.
+const agentPort = (agent) => 20000 + (parseInt(agent.id.replace(/-/g, '').slice(0, 6), 16) % 1000) * 10;
+
+// Variáveis que o setup, o script de execução e o próprio agente recebem.
+function agentVars(agent) {
+  return {
+    MINI_OFFICE_PORT: String(agentPort(agent)),
+    MINI_OFFICE_ROOT: agent.isolated && agent.worktree?.root ? agent.worktree.root : agent.cwd,
+    MINI_OFFICE_AGENT: agent.name,
+  };
+}
+
+ipcMain.handle('agents:run', async (_e, id) => {
+  const agent = findAgent(id);
+  const script = agent && offices[agent.cwd]?.runScript;
+  if (!script) return { error: 'noScript' };
+  if (folderMissing(workDir(agent))) return { error: 'folderMissing' };
+  const vars = { ...agentVars(agent), PORT: String(agentPort(agent)) };
+  const exports = Object.entries(vars).map(([k, v]) => `${k}=${shellQuote(v)}`).join(' ');
+  const command = `cd ${shellQuote(workDir(agent))} && export ${exports} && ${script}`;
+  // O comando vai como argumento, nunca dentro do texto do AppleScript.
+  const apple = 'on run argv\ntell application "Terminal"\ndo script (item 1 of argv)\nactivate\nend tell\nend run';
+  return new Promise((resolve) =>
+    execFile('osascript', ['-e', apple, command], (err) => resolve(err ? { error: 'failed' } : { ok: true, port: vars.PORT })),
+  );
+});
 
 // Antes de iniciar: o worktree pode ter sido apagado por fora. Recria do mesmo branch.
 async function prepareWorktree(agent) {
@@ -1844,7 +1887,7 @@ async function prepareWorktree(agent) {
     console.warn('[worktree] não recriou', made.error, made.detail || '');
     return false;
   }
-  agent.worktree = made;
+  agent.worktree = withSetup(agent, made);
   saveAgents();
   return true;
 }

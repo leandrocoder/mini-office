@@ -913,6 +913,8 @@ function toggleMenu(id, anchor) {
   const stop = menuEl.querySelector('[data-action="stop"]');
   stop.disabled = !agent.running;
   stop.title = agent.running ? '' : t('menu.stopDisabled');
+  const run = menuEl.querySelector('[data-action="run"]');
+  run.hidden = !officeOf(agent.def.cwd).runScript;
 
   menuEl.classList.remove('hidden');
   const r = anchor.getBoundingClientRect();
@@ -938,6 +940,7 @@ menuEl.addEventListener('click', (ev) => {
   else if (btn.dataset.action === 'task') openTaskForm(id);
   else if (btn.dataset.action === 'notes') openNotes({ agentId: id });
   else if (btn.dataset.action === 'changes') openChanges(id);
+  else if (btn.dataset.action === 'run') runAgentApp(id);
   else if (btn.dataset.action === 'stop') endShift(id);
   else if (btn.dataset.action === 'delete') confirmDelete(id);
 });
@@ -948,6 +951,12 @@ document.addEventListener('mousedown', (ev) => {
 window.addEventListener('blur', closeMenu);
 window.addEventListener('resize', closeMenu);
 listEl.addEventListener('scroll', closeMenu);
+
+// Roda o script do escritório (ex.: npm run dev) na pasta do agente, numa janela do Terminal.
+async function runAgentApp(id) {
+  const result = await window.api.runAgentApp(id);
+  if (result?.error) alert(t(`run.error.${result.error}`));
+}
 
 // Finalizar expediente: fecha a sessão do Claude, o agente continua contratado.
 async function endShift(id) {
@@ -1607,6 +1616,8 @@ const officeForm = document.getElementById('office-form');
 const oName = document.getElementById('o-name');
 const oDesc = document.getElementById('o-description');
 const oCwd = document.getElementById('o-cwd');
+const oSetup = document.getElementById('o-setup');
+const oRun = document.getElementById('o-run');
 let editingOffice = null;
 
 function openOfficeForm(cwd) {
@@ -1616,6 +1627,8 @@ function openOfficeForm(cwd) {
   oDesc.value = office.description;
   oCwd.textContent = tildify(cwd);
   oCwd.title = cwd;
+  oSetup.value = office.setupScript || '';
+  oRun.value = office.runScript || '';
   officeModal.classList.remove('hidden');
   oName.focus();
   oName.select();
@@ -1633,6 +1646,8 @@ officeForm.addEventListener('submit', async (ev) => {
   offices[editingOffice] = await window.api.updateOffice(editingOffice, {
     name: oName.value,
     description: oDesc.value,
+    setupScript: oSetup.value,
+    runScript: oRun.value,
   });
   closeOfficeForm();
   layoutSidebar();

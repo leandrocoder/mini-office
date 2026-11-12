@@ -241,6 +241,7 @@
       <button type="button" role="menuitem" data-action="task" data-i18n="menu.task"></button>
       <button type="button" role="menuitem" data-action="notes" data-i18n="menu.notes"></button>
       <button type="button" role="menuitem" data-action="changes" data-i18n="menu.changes"></button>
+      <button type="button" role="menuitem" data-action="run" data-i18n="menu.run"></button>
       <button type="button" role="menuitem" data-action="stop" data-i18n="menu.stop"></button>
       <div class="menu-sep"></div>
       <button type="button" role="menuitem" data-action="delete" class="danger" data-i18n="menu.fire"></button>
@@ -325,6 +326,14 @@
 
         <label data-i18n="officeForm.folder"></label>
         <span id="o-cwd" class="folder-path"></span>
+
+        <label for="o-setup" data-i18n="officeForm.setup"></label>
+        <textarea id="o-setup" rows="3" spellcheck="false" class="mono" data-i18n-placeholder="officeForm.setupPlaceholder"></textarea>
+        <p class="hint" data-i18n="officeForm.setupHint"></p>
+
+        <label for="o-run" data-i18n="officeForm.run"></label>
+        <input id="o-run" type="text" spellcheck="false" class="mono" data-i18n-placeholder="officeForm.runPlaceholder" />
+        <p class="hint" data-i18n="officeForm.runHint"></p>
 
         <div class="form-actions">
           <span class="spacer"></span>

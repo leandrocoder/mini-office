@@ -37,8 +37,10 @@ test('cria o worktree do agente na mesma subpasta e reaproveita depois', async (
   assert.equal(made.cwd, path.join(made.path, 'web'));
   assert.ok(fs.existsSync(path.join(made.cwd, 'a.txt')));
   assert.equal(sh(made.path, 'symbolic-ref', '--short', 'HEAD'), 'mini-office/ana-abcd');
-  const again = await wt.ensure({ baseDir, agent, existing: made });
-  assert.deepEqual(again, made);
+  assert.equal(made.created, true);
+  const { created, ...saved } = made;
+  const again = await wt.ensure({ baseDir, agent, existing: saved });
+  assert.deepEqual(again, saved); // já existe: não é criado de novo
 });
 
 test('fora de um repo não cria nada', async () => {

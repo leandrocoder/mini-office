@@ -501,5 +501,16 @@
   "checkpoints.confirmShared": "Other agents work in this same folder, and their changes go back too.",
   "checkpoints.restoring": "Going back…",
   "checkpoints.restored": "Done. The newest checkpoint is how things were before, if you want to undo.",
-  "checkpoints.beforeRestore": "Before going back to a checkpoint"
+  "checkpoints.beforeRestore": "Before going back to a checkpoint",
+  "officeForm.setup": "Setup script",
+  "officeForm.setupPlaceholder": "npm install\ncp \"$MINI_OFFICE_ROOT/.env\" .",
+  "officeForm.setupHint": "Runs once in each new separate-branch copy, in the agent's terminal, before the agent starts. $MINI_OFFICE_ROOT is the main folder.",
+  "officeForm.run": "Run script",
+  "officeForm.runPlaceholder": "npm run dev -- --port $PORT",
+  "officeForm.runHint": "Agent menu > Run app opens it in a Terminal window, in the agent's folder. $PORT is a port of its own for each agent.",
+  "menu.run": "Run app",
+  "setup.running": "▶ Running the office setup script…",
+  "run.error.noScript": "This office has no run script. Add one in the office settings (✎).",
+  "run.error.folderMissing": "The agent's folder no longer exists.",
+  "run.error.failed": "Could not open Terminal."
 }

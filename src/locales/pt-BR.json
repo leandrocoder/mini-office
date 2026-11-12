@@ -501,5 +501,16 @@
   "checkpoints.confirmShared": "Outros agentes trabalham nesta mesma pasta, e as mudanças deles voltam também.",
   "checkpoints.restoring": "Voltando…",
   "checkpoints.restored": "Pronto. O checkpoint mais novo é como estava antes, se quiser desfazer.",
-  "checkpoints.beforeRestore": "Antes de voltar a um checkpoint"
+  "checkpoints.beforeRestore": "Antes de voltar a um checkpoint",
+  "officeForm.setup": "Script de setup",
+  "officeForm.setupPlaceholder": "npm install\ncp \"$MINI_OFFICE_ROOT/.env\" .",
+  "officeForm.setupHint": "Roda uma vez em cada cópia nova de branch separado, no terminal do agente, antes de ele começar. $MINI_OFFICE_ROOT é a pasta principal.",
+  "officeForm.run": "Script para rodar o app",
+  "officeForm.runPlaceholder": "npm run dev -- --port $PORT",
+  "officeForm.runHint": "Menu do agente > Rodar app abre ele numa janela do Terminal, na pasta do agente. $PORT é uma porta própria de cada agente.",
+  "menu.run": "Rodar app",
+  "setup.running": "▶ Rodando o script de setup do escritório…",
+  "run.error.noScript": "Este escritório não tem script para rodar o app. Adicione nos dados do escritório (✎).",
+  "run.error.folderMissing": "A pasta do agente não existe mais.",
+  "run.error.failed": "Não deu para abrir o Terminal."
 }
