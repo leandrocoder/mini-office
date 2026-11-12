@@ -215,6 +215,18 @@ Cada agente tem uma porta própria. O agente, o setup e o script de rodar recebe
 `MINI_OFFICE_PORT`, `MINI_OFFICE_ROOT` (a pasta principal do repositório) e `MINI_OFFICE_AGENT`;
 o de rodar recebe também `PORT`.
 
+## Servidores MCP por agente
+
+Nos dados do escritório (✎), **Servidores MCP desta pasta** lista os servidores que uma sessão ali
+enxerga: os do `.mcp.json` da pasta e os do Claude (só desta pasta ou de todas). Cada um fica para
+**Todos os agentes** ou **Só os agentes marcados**. Um servidor restrito não vai para agentes novos
+do escritório: é preciso marcar quem pode usar. Ex.: o WhatsApp só para a Nena.
+
+Para quem não tem acesso, a sessão recebe pelo `--settings` uma regra `deny` de `mcp__<servidor>`
+(as ferramentas dele somem) e, se o servidor vem do `.mcp.json`, `disabledMcpjsonServers` (ele nem
+conecta). Os arquivos da pasta e do Claude não mudam. Quem já está no escritório precisa reiniciar
+para valer, e o app oferece reiniciar na hora (a conversa continua). Vale para agentes do Claude.
+
 ## Consumo de tokens
 
 A tela de fora do escritório e o celular mostram quanto o agente gastou hoje, nos últimos 7 dias e

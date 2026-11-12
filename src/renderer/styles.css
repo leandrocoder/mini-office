@@ -3261,3 +3261,57 @@ button.sb-item[aria-expanded='true'] {
   white-space: nowrap;
   font-weight: 400;
 }
+
+/* ---------- Servidores MCP do escritório ---------- */
+
+.mcp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.mcp-row {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.mcp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mcp-name {
+  font-family: Menlo, monospace;
+  font-weight: 600;
+}
+
+.mcp-scope {
+  flex: 1;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.mcp-head select {
+  width: auto;
+}
+
+.mcp-agents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.mcp-agents label.check {
+  margin: 0;
+}
+
+#office-form .hint + label {
+  display: block;
+  margin-top: 14px;
+}

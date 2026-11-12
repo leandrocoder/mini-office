@@ -448,7 +448,7 @@ async function toggleOffice(cwd) {
   const collapsed = !officeOf(cwd).collapsed;
   offices[cwd] = { ...officeOf(cwd), collapsed };
   layoutSidebar();
-  offices[cwd] = await window.api.updateOffice(cwd, { collapsed });
+  ({ office: offices[cwd] } = await window.api.updateOffice(cwd, { collapsed }));
 }
 
 // ---------- Arrastar e soltar (escritórios e agentes) ----------
@@ -1633,6 +1633,8 @@ const oDesc = document.getElementById('o-description');
 const oCwd = document.getElementById('o-cwd');
 const oSetup = document.getElementById('o-setup');
 const oRun = document.getElementById('o-run');
+const oMcp = document.getElementById('o-mcp');
+let draftMcp = {}; // servidor -> ids com acesso (só os restritos)
 let editingOffice = null;
 
 function openOfficeForm(cwd) {
@@ -1644,9 +1646,74 @@ function openOfficeForm(cwd) {
   oCwd.title = cwd;
   oSetup.value = office.setupScript || '';
   oRun.value = office.runScript || '';
+  draftMcp = JSON.parse(JSON.stringify(office.mcpAccess || {}));
+  loadMcpServers(cwd);
   officeModal.classList.remove('hidden');
   oName.focus();
   oName.select();
+}
+
+// Servidores MCP que as sessões desta pasta enxergam, cada um liberado para todos ou só
+// para os agentes marcados.
+async function loadMcpServers(cwd) {
+  oMcp.replaceChildren(Object.assign(document.createElement('p'), { className: 'hint', textContent: t('officeForm.mcpLoading') }));
+  const servers = await window.api.mcpServers(cwd);
+  if (editingOffice !== cwd) return;
+  // Servidor restrito que saiu da configuração continua na lista, para dar para liberar.
+  for (const name of Object.keys(draftMcp)) if (!servers.some((x) => x.name === name)) servers.push({ name, scope: 'gone' });
+  renderMcpServers(cwd, servers);
+}
+
+function renderMcpServers(cwd, servers) {
+  if (!servers.length) {
+    oMcp.replaceChildren(Object.assign(document.createElement('p'), { className: 'hint', textContent: t('officeForm.mcpNone') }));
+    return;
+  }
+  const team = [...agents.values()].filter((a) => a.def.cwd === cwd);
+  oMcp.replaceChildren(
+    ...servers.map(({ name, scope }) => {
+      const row = document.createElement('div');
+      row.className = 'mcp-row';
+      const head = document.createElement('div');
+      head.className = 'mcp-head';
+      const label = document.createElement('span');
+      label.className = 'mcp-name';
+      label.textContent = name;
+      const where = document.createElement('span');
+      where.className = 'mcp-scope';
+      where.textContent = t(`officeForm.mcpScope.${scope}`);
+      const mode = document.createElement('select');
+      mode.append(new Option(t('officeForm.mcpAll'), 'all'), new Option(t('officeForm.mcpSome'), 'some'));
+      mode.value = draftMcp[name] ? 'some' : 'all';
+      head.append(label, where, mode);
+      row.append(head);
+      if (draftMcp[name]) {
+        const who = document.createElement('div');
+        who.className = 'mcp-agents';
+        if (!team.length) who.textContent = t('officeForm.mcpNoAgents');
+        for (const agent of team) {
+          const box = document.createElement('label');
+          box.className = 'check';
+          const input = document.createElement('input');
+          input.type = 'checkbox';
+          input.checked = draftMcp[name].includes(agent.def.id);
+          input.addEventListener('change', () => {
+            const ids = draftMcp[name].filter((id) => id !== agent.def.id);
+            draftMcp[name] = input.checked ? [...ids, agent.def.id] : ids;
+          });
+          box.append(input, ` ${agent.def.name}`);
+          who.append(box);
+        }
+        row.append(who);
+      }
+      mode.addEventListener('change', () => {
+        if (mode.value === 'all') delete draftMcp[name];
+        else draftMcp[name] = [];
+        renderMcpServers(cwd, servers);
+      });
+      return row;
+    }),
+  );
 }
 
 function closeOfficeForm() {
@@ -1658,14 +1725,20 @@ function closeOfficeForm() {
 officeForm.addEventListener('submit', async (ev) => {
   ev.preventDefault();
   if (!editingOffice) return;
-  offices[editingOffice] = await window.api.updateOffice(editingOffice, {
+  const cwd = editingOffice;
+  const { office, affected } = await window.api.updateOffice(cwd, {
     name: oName.value,
     description: oDesc.value,
     setupScript: oSetup.value,
     runScript: oRun.value,
+    mcpAccess: draftMcp,
   });
+  offices[cwd] = office;
   closeOfficeForm();
   layoutSidebar();
+  // Quem está no escritório só pega a mudança dos servidores MCP ao reiniciar (a conversa continua).
+  const names = affected.map((id) => agents.get(id)?.def.name).filter(Boolean);
+  if (names.length && confirm(t('officeForm.mcpRestart', { names: names.join(', ') }))) affected.forEach((id) => restart(id));
 });
 
 document.getElementById('o-cancel').addEventListener('click', closeOfficeForm);

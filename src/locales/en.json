@@ -557,5 +557,17 @@
   "remote.networks.all": "Wi-Fi and Tailscale",
   "remote.networks.tailscale": "Tailscale only",
   "remote.error.noTailscale": "Tailscale is not connected on this Mac. Turn it on, or accept Wi-Fi too.",
-  "settings.worktreeDirUseDefault": "Use the default folder"
+  "settings.worktreeDirUseDefault": "Use the default folder",
+  "officeForm.mcp": "MCP servers in this folder",
+  "officeForm.mcpHint": "A restricted server is only for the checked agents. New agents in this office don't get it. The others don't even see its tools. Works for Claude agents. Your folder and Claude settings files are not changed.",
+  "officeForm.mcpLoading": "Looking for servers…",
+  "officeForm.mcpNone": "No MCP servers found for this folder.",
+  "officeForm.mcpAll": "All agents",
+  "officeForm.mcpSome": "Only the checked agents",
+  "officeForm.mcpNoAgents": "No agents in this office yet.",
+  "officeForm.mcpScope.project": ".mcp.json of the folder",
+  "officeForm.mcpScope.local": "Claude, only this folder",
+  "officeForm.mcpScope.user": "Claude, all folders",
+  "officeForm.mcpScope.gone": "not found anymore",
+  "officeForm.mcpRestart": "{names} must restart to apply the MCP access. Restart now? The conversation continues."
 }

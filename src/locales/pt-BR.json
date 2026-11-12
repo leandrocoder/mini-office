@@ -557,5 +557,17 @@
   "remote.networks.all": "Wi-Fi e Tailscale",
   "remote.networks.tailscale": "Só Tailscale",
   "remote.error.noTailscale": "O Tailscale não está conectado neste Mac. Ligue ele, ou aceite o Wi-Fi também.",
-  "settings.worktreeDirUseDefault": "Usar a pasta padrão"
+  "settings.worktreeDirUseDefault": "Usar a pasta padrão",
+  "officeForm.mcp": "Servidores MCP desta pasta",
+  "officeForm.mcpHint": "Um servidor restrito fica só para os agentes marcados. Agentes novos neste escritório não ganham ele. Os outros nem veem as ferramentas dele. Vale para agentes do Claude. Os arquivos da pasta e do Claude não são alterados.",
+  "officeForm.mcpLoading": "Procurando servidores…",
+  "officeForm.mcpNone": "Nenhum servidor MCP encontrado para esta pasta.",
+  "officeForm.mcpAll": "Todos os agentes",
+  "officeForm.mcpSome": "Só os agentes marcados",
+  "officeForm.mcpNoAgents": "Nenhum agente neste escritório ainda.",
+  "officeForm.mcpScope.project": ".mcp.json da pasta",
+  "officeForm.mcpScope.local": "Claude, só esta pasta",
+  "officeForm.mcpScope.user": "Claude, todas as pastas",
+  "officeForm.mcpScope.gone": "não encontrado mais",
+  "officeForm.mcpRestart": "{names} precisa reiniciar para valer o acesso aos servidores MCP. Reiniciar agora? A conversa continua."
 }
