@@ -20,7 +20,7 @@ const electronVersion = require('electron/package.json').version;
 // Arquivos que rodam no navegador (renderer, preloads, janela invisível do celular).
 const OBFUSCATE = ['src/preload.js', 'src/renderer/renderer.js', 'src/remote-host/host.js', 'src/remote-host/preload.js', 'src/remote/rtc.js'];
 // Da página do celular, o app só usa o rtc.js (a página fica no GitHub Pages).
-const DROP = ['src/remote/app.js', 'src/remote/index.html', 'src/remote/styles.css', 'src/remote/manifest.webmanifest'];
+const DROP = ['src/remote/app.js', 'src/remote/index.html', 'src/remote/styles.css', 'src/remote/manifest.webmanifest', 'src/remote/sw.js', 'src/remote/icon-192.png', 'src/remote/icon-512.png'];
 
 const OBFUSCATOR_OPTIONS = {
   compact: true,

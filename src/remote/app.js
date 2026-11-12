@@ -1153,4 +1153,10 @@ function boot() {
   startTransport();
 }
 
+// O service worker deixa a página sempre na versão nova e instalável no Android.
+// Não roda dentro do app do Mac (lá a página não vem por https).
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
 boot();

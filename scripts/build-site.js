@@ -17,6 +17,9 @@ const files = {
   'rtc.js': 'src/remote/rtc.js',
   'styles.css': 'src/remote/styles.css',
   'manifest.webmanifest': 'src/remote/manifest.webmanifest',
+  'sw.js': 'src/remote/sw.js',
+  'icon-192.png': 'src/remote/icon-192.png',
+  'icon-512.png': 'src/remote/icon-512.png',
   'avatar.js': 'src/renderer/vendor/habblaud-avatar.js',
   'icon.png': 'build/icon.png',
 };
