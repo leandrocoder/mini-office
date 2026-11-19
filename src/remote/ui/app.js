@@ -10,10 +10,12 @@ const backBtn = document.getElementById('back');
 const connEl = document.getElementById('conn');
 const tabsEl = document.getElementById('tabs');
 const toastEl = document.getElementById('toast');
+const addBtn = document.getElementById('add');
 
 let strings = {};
 let state = null; // { me, agents, offices, officeNames }
-let route = { name: 'agents' }; // agents | agent (id) | board
+// offices (lista) | office (cwd, tab: agents | board | notes) | agent (id) | form (id; sem id = contratar, cwd = escritório já escolhido)
+let route = { name: 'offices' };
 let detail = null; // dados do agente aberto
 let boards = null;
 let wrapLines = true;
@@ -58,8 +60,11 @@ function handleEvent(event, payload) {
   if (event === 'agents') loadState();
   else if (event === 'screen' && route.name === 'agent' && payload?.id === route.id) loadDetail();
   else if (event === 'screen') stateSoon(); // um menu pode ter aberto na tela de alguém
-  else if (event === 'boards' && route.name === 'board') loadBoards();
+  else if (event === 'boards' && isTab('board')) loadBoards();
+  else if (event === 'notes' && isTab('notes') && payload?.cwd === route.cwd) loadNotes();
 }
+
+const isTab = (tab) => route.name === 'office' && route.tab === tab;
 
 // ---------- Dados ----------
 
@@ -83,7 +88,11 @@ async function loadState() {
   lastWaiting = waiting;
   primed = true;
   document.title = waiting.size ? `(${waiting.size}) Mini Office` : 'Mini Office';
-  if (route.name === 'agents') renderAgents();
+  if (route.name === 'offices') renderOffices();
+  if (route.name === 'office') {
+    titleEl.textContent = officeLabel(route.cwd);
+    if (route.tab === 'agents') renderOfficeAgents();
+  }
   if (route.name === 'agent') loadDetail();
 }
 
@@ -111,7 +120,7 @@ async function loadDetail() {
     const id = route.id;
     const data = await api(`/api/agents/${encodeURIComponent(id)}`);
     if (route.name === 'agent' && route.id === id) {
-      if (data.error === 'notFound') return go({ name: 'agents' });
+      if (data.error === 'notFound') return go({ name: 'offices' });
       if (data.error) return;
       detail = data;
       renderAgent();
@@ -129,51 +138,73 @@ async function loadBoards() {
   const next = await api('/api/boards');
   if (next.error) return;
   boards = next;
-  if (route.name === 'board') renderBoard();
+  if (isTab('board')) renderBoard();
 }
 
 function refreshAll() {
   loadState();
-  if (route.name === 'board') loadBoards();
+  if (isTab('board')) loadBoards();
+  if (isTab('notes')) loadNotes();
 }
 
 // ---------- Navegação ----------
 
-function go(next, { push = true } = {}) {
+function go(next, { push = true, replace = false } = {}) {
+  flushNotes();
+  notesDom = null;
   stopVoice();
   detail = null;
   agentDom = null;
   pendingSent = [];
   clearAttachments();
-  view.classList.remove('chat-view');
+  view.classList.remove('chat-view', 'terminal-mode');
   document.body.classList.remove('with-composer');
+  document.querySelector('.top .agent-head')?.remove();
+  titleEl.classList.remove('hidden');
+  topBar.append(connEl); // volta para o canto da barra (no chat ela fica na foto)
+  menuOpen = false;
   route = next;
-  if (push) history.pushState(next, '');
-  backBtn.classList.toggle('hidden', next.name !== 'agent');
-  tabsEl.classList.toggle('hidden', next.name === 'agent');
-  for (const b of tabsEl.querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === next.name);
-  if (next.name === 'agents') {
+  if (replace) history.replaceState(next, '');
+  else if (push) history.pushState(next, '');
+  const inOffice = next.name === 'office';
+  backBtn.classList.toggle('hidden', next.name === 'offices');
+  tabsEl.classList.toggle('hidden', !inOffice);
+  addBtn.classList.toggle('hidden', !(next.name === 'offices' || (inOffice && next.tab === 'agents')));
+  agentForm = null;
+  for (const b of tabsEl.querySelectorAll('button')) b.classList.toggle('on', inOffice && b.dataset.tab === next.tab);
+  if (next.name === 'offices') {
     titleEl.textContent = 'Mini Office';
-    renderAgents();
-  } else if (next.name === 'board') {
-    titleEl.textContent = t('remote.board');
-    renderBoard();
-    loadBoards();
+    renderOffices();
+  } else if (inOffice) {
+    titleEl.textContent = officeLabel(next.cwd);
+    if (next.tab === 'board') {
+      renderBoard();
+      loadBoards();
+    } else if (next.tab === 'notes') {
+      renderNotes();
+      loadNotes();
+    } else renderOfficeAgents();
   } else if (next.name === 'agent') {
     const a = agentById(next.id);
     titleEl.textContent = a?.name || '';
     draft = '';
     view.replaceChildren(spinner());
     loadDetail();
+  } else if (next.name === 'form') {
+    titleEl.textContent = t(next.id ? 'form.editTitle' : 'form.newTitle');
+    view.replaceChildren(spinner());
+    loadForm(next.id);
   }
   window.scrollTo(0, 0);
 }
 
-window.addEventListener('popstate', (ev) => go(ev.state || { name: 'agents' }, { push: false }));
+window.addEventListener('popstate', (ev) => go(ev.state || { name: 'offices' }, { push: false }));
 backBtn.addEventListener('click', () => history.back());
+addBtn.addEventListener('click', () => go(route.name === 'office' ? { name: 'form', cwd: route.cwd } : { name: 'form' }));
+// Trocar de aba não entra no histórico: o voltar sai do escritório.
 tabsEl.addEventListener('click', (ev) => {
   const tab = ev.target.closest('button')?.dataset.tab;
-  if (tab && tab !== route.name) go({ name: tab });
+  if (tab && route.name === 'office' && tab !== route.tab) go({ ...route, tab }, { replace: true });
 });
 
 const agentById = (id) => state?.agents.find((a) => a.id === id);
@@ -193,6 +224,11 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
+// replaceChildren escreve "null" na tela; isto pula os filhos vazios.
+function fill(node, ...children) {
+  node.replaceChildren(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+}
+
 function shortTokens(n) {
   if (n < 1000) return String(n);
   if (n < 1e6) return `${(n / 1000).toFixed(n < 1e4 ? 1 : 0)}k`;
@@ -200,6 +236,15 @@ function shortTokens(n) {
 }
 
 const spinner = () => el('div', { class: 'empty', text: '…' });
+
+// Senioridade a partir do modelo e do effort, a mesma conta do app (src/renderer/renderer.js).
+const MODEL_POINTS = { haiku: 0, sonnet: 2, opus: 3, fable: 4, '': 3 };
+const EFFORT_POINTS = { low: 0, medium: 1, high: 2, xhigh: 3, max: 4, '': 2 };
+function seniority(a) {
+  const pts = (MODEL_POINTS[a.model || ''] ?? 3) + (EFFORT_POINTS[a.effort || ''] ?? 2);
+  const key = pts >= 7 ? 'principal' : pts >= 6 ? 'staff' : pts >= 5 ? 'senior' : pts >= 3 ? 'mid' : 'junior';
+  return t(`level.${key}`);
+}
 
 const avatarCache = new Map();
 function avatar(appearance, cls = 'avatar') {
@@ -243,7 +288,101 @@ function badge(a) {
   return null;
 }
 
-// ---------- Tela: agentes ----------
+// ---------- Tela: escritórios ----------
+// Primeiro você escolhe o escritório; dentro dele ficam os agentes, as tarefas e as notas.
+
+const officeLabel = (cwd) => state?.officeNames[cwd] || String(cwd || '').split('/').pop() || '';
+
+function officeCwds() {
+  if (!state) return [];
+  return [...state.offices, ...state.agents.map((a) => a.cwd)].filter((c, i, all) => all.indexOf(c) === i);
+}
+
+const agentsIn = (cwd) => state.agents.filter((a) => a.cwd === cwd);
+
+function countText(n) {
+  return n === 1 ? t('remote.officeAgent') : t('remote.officeAgents', { count: n });
+}
+
+// Rostinho de quem está no escritório, com uma bolinha: trabalhando, esperando você ou livre.
+function teamMember(a) {
+  const mood = needsYou(a) ? 'urgent' : isWorking(a) ? 'working' : 'idle';
+  const face = avatar(a.appearance, 'avatar');
+  return el(
+    'div',
+    { class: `member ${mood}`, title: statusLine(a) },
+    el('div', { class: 'member-face' }, face, el('span', { class: 'member-dot' })),
+    el('div', { class: 'member-name', text: a.name }),
+  );
+}
+
+// Escritório com gente dentro: nome, quem espera você e o time que está lá agora.
+function activeOfficeCard(cwd) {
+  const list = agentsIn(cwd);
+  const on = list.filter((a) => a.running);
+  on.sort((x, y) => Number(needsYou(y)) - Number(needsYou(x)) || Number(isWorking(y)) - Number(isWorking(x)));
+  const urgent = on.filter(needsYou).length;
+  const working = on.filter(isWorking).length;
+  const summary = [t('remote.officeOn', { count: on.length }), working ? t('remote.officeWorking', { count: working }) : null].filter(Boolean).join(' · ');
+  return el(
+    'button',
+    { class: `office-card${urgent ? ' urgent' : ''}`, type: 'button', onclick: () => go({ name: 'office', cwd, tab: 'agents' }) },
+    el(
+      'div',
+      { class: 'office-card-head' },
+      el('div', { class: 'agent-text' }, el('div', { class: 'office-name', text: officeLabel(cwd) }), el('div', { class: 'agent-status', text: summary })),
+      urgent ? el('span', { class: 'pill urgent', text: t('remote.officeWaiting', { count: urgent }) }) : null,
+      el('span', { class: 'chevron', text: '›' }),
+    ),
+    el('div', { class: 'team' }, on.map(teamMember)),
+  );
+}
+
+// Escritório vazio: só uma linha.
+function quietOfficeRow(cwd) {
+  const n = agentsIn(cwd).length;
+  return el(
+    'button',
+    { class: 'office', type: 'button', onclick: () => go({ name: 'office', cwd, tab: 'agents' }) },
+    el('div', { class: 'office-icon', text: '🏢' }),
+    el('div', { class: 'agent-text' }, el('div', { class: 'agent-name', text: officeLabel(cwd) }), el('div', { class: 'agent-status', text: n ? countText(n) : t('remote.officeNoAgents') })),
+    el('span', { class: 'chevron', text: '›' }),
+  );
+}
+
+function renderOffices() {
+  if (route.name !== 'offices') return;
+  if (!state) return view.replaceChildren(spinner());
+  const cwds = officeCwds();
+  if (!cwds.length) return view.replaceChildren(el('div', { class: 'empty', text: t('remote.noOffices') }), buildStamp());
+  // Quem espera você primeiro, depois quem tem gente trabalhando; empate fica na ordem do app.
+  const rank = (cwd) => (agentsIn(cwd).some(needsYou) ? 2 : agentsIn(cwd).some(isWorking) ? 1 : 0);
+  const active = cwds.filter((cwd) => agentsIn(cwd).some((a) => a.running)).sort((x, y) => rank(y) - rank(x));
+  const quiet = cwds.filter((cwd) => !active.includes(cwd));
+  const on = state.agents.filter((a) => a.running).length;
+  const waiting = state.agents.filter(needsYou).length;
+  const firstName = String(state.me?.name || '').trim().split(/\s+/)[0];
+  const hero = el(
+    'div',
+    { class: 'hero' },
+    el('div', { class: 'hero-hi', text: firstName ? t('remote.hi', { name: firstName }) : t('remote.hiNoName') }),
+    el(
+      'div',
+      { class: 'hero-sub' },
+      on ? t(on === 1 ? 'remote.summaryOne' : 'remote.summaryMany', { count: on }) : t('remote.summaryNone'),
+      waiting ? el('span', { class: 'pill urgent', text: t('remote.officeWaiting', { count: waiting }) }) : null,
+    ),
+  );
+  fill(
+    view,
+    hero,
+    active.length ? el('section', { class: 'group' }, el('h2', { text: t('remote.activeOffices') }), active.map(activeOfficeCard)) : null,
+    quiet.length ? el('section', { class: 'group' }, el('h2', { text: active.length ? t('remote.otherOffices') : t('remote.offices') }), quiet.map(quietOfficeRow)) : null,
+    buildStamp(),
+  );
+}
+
+// ---------- Tela: agentes do escritório ----------
 
 function agentRow(a) {
   return el(
@@ -261,22 +400,17 @@ function agentRow(a) {
   );
 }
 
-function renderAgents() {
-  if (route.name !== 'agents') return;
+function renderOfficeAgents() {
+  if (!isTab('agents')) return;
   if (!state) return view.replaceChildren(spinner());
+  const list = state.agents.filter((a) => a.cwd === route.cwd);
+  const urgent = list.filter(needsYou);
+  const rest = list.filter((a) => !needsYou(a)); // quem espera você já está em cima
   const sections = [];
-  const urgent = state.agents.filter(needsYou);
-  if (urgent.length) {
-    sections.push(el('section', { class: 'group urgent' }, el('h2', { text: t('remote.needYouTitle') }), urgent.map(agentRow)));
-  }
-  const order = [...state.offices, ...state.agents.map((a) => a.cwd)].filter((c, i, all) => all.indexOf(c) === i);
-  for (const cwd of order) {
-    const list = state.agents.filter((a) => a.cwd === cwd && !needsYou(a)); // quem espera você já está em cima
-    if (!list.length) continue;
-    sections.push(el('section', { class: 'group' }, el('h2', { text: state.officeNames[cwd] || cwd }), list.map(agentRow)));
-  }
+  if (urgent.length) sections.push(el('section', { class: 'group urgent' }, el('h2', { text: t('remote.needYouTitle') }), urgent.map(agentRow)));
+  if (rest.length) sections.push(el('section', { class: 'group' }, rest.map(agentRow)));
   if (!sections.length) sections.push(el('div', { class: 'empty', text: t('remote.noAgents') }));
-  view.replaceChildren(...sections, buildStamp());
+  view.replaceChildren(...sections);
 }
 
 // ---------- Tela: um agente ----------
@@ -305,7 +439,11 @@ function buildAgentDom(a) {
   const chat = el('div', { class: 'chat' });
   const prompt = el('div', { class: 'prompt' });
   const terminal = el('div', { class: 'terminal' });
-  const parts = [head, chat, prompt, terminal];
+  const parts = [chat, prompt, terminal];
+  // Foto, nome, profissão, status e Terminal ficam na barra de cima, junto com o voltar.
+  document.querySelector('.top .agent-head')?.remove();
+  titleEl.classList.add('hidden');
+  topBar.append(head);
   let composer = null;
   tray = null;
   if (a.running) {
@@ -315,9 +453,15 @@ function buildAgentDom(a) {
       oninput: (ev) => {
         draft = ev.target.value;
         growComposer();
+        updateAction();
       },
     });
     composer.value = draft;
+    composer.addEventListener('focus', () => {
+      setTimeout(placeOverKeyboard, 300);
+      keepAwake();
+    });
+    composer.addEventListener('blur', keepAwake);
     const picker = el('input', { type: 'file', multiple: true, class: 'hidden', onchange: (ev) => pickFiles(ev.target) });
     tray = el('div', { class: 'attach-tray' });
     parts.push(
@@ -326,27 +470,111 @@ function buildAgentDom(a) {
         { class: 'composer-bar' },
         tray,
         picker,
-        el('button', { type: 'button', class: 'attach', 'aria-label': t('remote.attach'), title: t('remote.attach'), onclick: () => picker.click(), text: '📎' }),
-        micButton(),
-        composer,
-        el('button', { type: 'button', class: 'send', 'aria-label': t('remote.send'), onclick: () => sendMessage(), text: '➤' }),
+        el(
+          'div',
+          { class: 'composer-field' },
+          composer,
+          el(
+            'div',
+            { class: 'field-icons' },
+            (moreVoiceButton = Recognition ? iconButton('more-voice hidden', ICONS.mic, t('remote.voice'), () => startVoice()) : null),
+            iconButton('attach', ICONS.clip, t('remote.attach'), () => picker.click()),
+          ),
+        ),
+        (actionButton = iconButton('action', ICONS.send, t('remote.send'), onAction)),
       ),
     );
-  }
+  } else actionButton = moreVoiceButton = null;
   view.classList.add('chat-view');
   document.body.classList.toggle('with-composer', !!composer);
   view.replaceChildren(...parts);
   agentDom = { id: a.id, running: a.running, head, chat, prompt, terminal, composer };
+  barObserver.disconnect();
+  if (composer) barObserver.observe(composer.parentElement);
   growComposer();
   renderTray();
+  updateAction();
+}
+
+// Ícones da barra de digitar (SVG, para ficarem iguais em todo celular).
+const ICONS = {
+  mic: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 15a3.5 3.5 0 0 0 3.5-3.5v-6a3.5 3.5 0 1 0-7 0v6A3.5 3.5 0 0 0 12 15Zm6.5-3.5a1 1 0 1 0-2 0 4.5 4.5 0 0 1-9 0 1 1 0 1 0-2 0 6.5 6.5 0 0 0 5.5 6.42V20H9a1 1 0 1 0 0 2h6a1 1 0 1 0 0-2h-2v-2.08a6.5 6.5 0 0 0 5.5-6.42Z"/></svg>',
+  send: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3.4 20.4 21 12 3.4 3.6l-.01 6.53L15 12 3.39 13.87Z"/></svg>',
+  dots: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="19" r="2" fill="currentColor"/></svg>',
+  clip: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m21 11.5-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/></svg>',
+};
+
+function iconButton(cls, svg, label, onclick) {
+  const b = el('button', { type: 'button', class: cls, 'aria-label': label, title: label, onclick });
+  b.innerHTML = svg;
+  return b;
+}
+
+// O botão do lado do campo é microfone enquanto não há nada para enviar (como no
+// WhatsApp) e vira Enviar quando você digita ou anexa algo. Ouvindo, ele fica como
+// microfone vermelho e um toque para de ouvir.
+let actionButton = null;
+let actionMode = '';
+// Microfone pequeno dentro do campo: com texto já escrito (ou falado), continua falando
+// na mesma mensagem; a fala nova entra no fim.
+let moreVoiceButton = null;
+
+function updateAction() {
+  const b = actionButton;
+  if (!b) return;
+  const mode = voice ? 'listening' : Recognition && !draft.trim() && !attachments.length ? 'mic' : 'send';
+  moreVoiceButton?.classList.toggle('hidden', mode !== 'send');
+  b.closest('.composer-bar')?.classList.toggle('more-voice-on', !!moreVoiceButton && mode === 'send');
+  if (mode === b.dataset.mode) return;
+  b.dataset.mode = mode;
+  actionMode = mode;
+  const label = mode === 'send' ? t('remote.send') : t('remote.voice');
+  b.innerHTML = mode === 'send' ? ICONS.send : ICONS.mic;
+  b.className = `action ${mode === 'send' ? 'send' : 'mic'}${mode === 'listening' ? ' on' : ''}`;
+  b.setAttribute('aria-label', label);
+  b.title = label;
+  if (mode === 'listening') b.setAttribute('aria-pressed', 'true');
+  else b.removeAttribute('aria-pressed');
+}
+
+function onAction() {
+  if (voice) return stopVoice();
+  if (actionMode === 'mic') return startVoice();
+  sendMessage();
 }
 
 function growComposer() {
   const c = agentDom?.composer;
   if (!c) return;
   c.style.height = 'auto';
-  c.style.height = `${Math.min(c.scrollHeight, 140)}px`;
+  // Soma a borda: com border-box o scrollHeight não conta ela e o campo já nasceria rolando.
+  const border = c.offsetHeight - c.clientHeight;
+  c.style.height = `${Math.min(c.scrollHeight + border, 140)}px`;
+  // Passou do limite: mostra o fim do texto (a fala entra pelo value, sem mexer no cursor).
+  if (voice || c.selectionEnd >= c.value.length) c.scrollTop = c.scrollHeight;
 }
+
+// Alturas que o CSS usa: a barra de cima (para o cabeçalho do agente grudar logo abaixo),
+// a barra de digitar (para o fim do chat não ficar escondido atrás dela) e o teclado
+// (no iPhone a barra fixa não sobe sozinha com o teclado).
+const rootStyle = document.documentElement.style;
+const topBar = document.querySelector('.top');
+new ResizeObserver(() => rootStyle.setProperty('--top-h', `${topBar.offsetHeight}px`)).observe(topBar);
+
+const barObserver = new ResizeObserver(([entry]) => {
+  const stick = nearBottom();
+  rootStyle.setProperty('--composer-h', `${entry.target.offsetHeight}px`);
+  if (stick) window.scrollTo(0, document.documentElement.scrollHeight);
+});
+
+function placeOverKeyboard() {
+  const vv = window.visualViewport;
+  const kb = vv ? Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)) : 0;
+  rootStyle.setProperty('--kb', `${kb}px`);
+  document.body.classList.toggle('keyboard', kb > 0);
+}
+window.visualViewport?.addEventListener('resize', placeOverKeyboard);
+window.visualViewport?.addEventListener('scroll', placeOverKeyboard);
 
 const nearBottom = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 80;
 
@@ -447,48 +675,90 @@ function renderTerminal(a) {
       'div',
       { class: 'terminal-actions' },
       el('button', { type: 'button', onclick: () => typeText(), text: t('remote.typeOnly') }),
-      el('button', { type: 'button', class: 'link danger', onclick: stopAgent, text: t('remote.stop') }),
     ),
   );
   pre.scrollTop = atBottom ? pre.scrollHeight : scrollTop;
 }
 
+// O terminal toma o lugar do chat (a barra de digitar continua, para o "só digitar").
 function toggleTerminal() {
   showTerminal = !showTerminal;
   storage((s) => s.setItem(TERMINAL_KEY, showTerminal ? '1' : '0'));
+  menuOpen = false;
   renderAgent();
-  if (showTerminal) agentDom?.terminal.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  window.scrollTo(0, showTerminal ? 0 : document.documentElement.scrollHeight);
+}
+
+// Menu ⋮ ao lado do nome. Fica aberto entre as atualizações da tela (que refazem o cabeçalho).
+let menuOpen = false;
+
+function toggleMenu() {
+  menuOpen = !menuOpen;
+  renderAgent();
+}
+
+document.addEventListener('click', (ev) => {
+  if (!menuOpen || ev.target.closest('.agent-menu, .menu-btn')) return;
+  menuOpen = false;
+  renderAgent();
+});
+
+function agentMenu(a) {
+  const item = (text, onclick, cls = '') => el('button', { type: 'button', class: cls, onclick, text });
+  return [
+    iconButton(`menu-btn${menuOpen ? ' on' : ''}`, ICONS.dots, t('remote.menu'), toggleMenu),
+    menuOpen
+      ? el(
+          'div',
+          { class: 'agent-menu', role: 'menu' },
+          item(t('remote.editAgent'), () => go({ name: 'form', id: a.id })),
+          a.running ? item(showTerminal ? t('remote.chat') : t('remote.terminal'), toggleTerminal) : null,
+          a.running
+            ? item(t('remote.stop'), () => {
+                menuOpen = false;
+                renderAgent();
+                stopAgent();
+              }, 'danger')
+            : null,
+        )
+      : null,
+  ];
 }
 
 function renderAgent() {
   if (route.name !== 'agent' || !detail) return;
   const a = detail.agent;
   titleEl.textContent = a.name;
-  const fresh = !agentDom || agentDom.id !== a.id || agentDom.running !== a.running || !view.contains(agentDom.head);
+  const fresh = !agentDom || agentDom.id !== a.id || agentDom.running !== a.running || !agentDom.head.isConnected;
   if (fresh) buildAgentDom(a);
   const stick = fresh || nearBottom();
   const { head, prompt, composer } = agentDom;
 
-  head.replaceChildren(
-    avatar(a.appearance, 'avatar'),
+  const photo = avatar(a.appearance, 'avatar');
+  photo.append(connEl); // a bolinha da conexão fica flutuando no canto da foto
+  const terminalMode = showTerminal && a.running;
+  view.classList.toggle('terminal-mode', terminalMode);
+  fill(
+    head,
+    photo,
     el(
       'div',
       { class: 'agent-text' },
-      el('div', { class: 'agent-name', text: a.profession || a.office }),
+      el('div', { class: 'agent-name', text: a.name }),
+      el('div', { class: 'agent-role', text: [a.profession || a.office, seniority(a)].filter(Boolean).join(' · ') }),
       el('div', { class: 'agent-status', text: statusLine(a) }),
       detail.usage?.all.tokens
         ? el('div', { class: 'agent-task', text: t('remote.usage', { today: shortTokens(detail.usage.today.tokens), week: shortTokens(detail.usage.week.tokens) }) })
         : null,
     ),
-    a.running
-      ? el('button', { type: 'button', class: `small term-toggle${showTerminal ? ' on' : ''}`, onclick: toggleTerminal, text: showTerminal ? t('remote.hideTerminal') : t('remote.terminal') })
-      : null,
+    agentMenu(a),
   );
 
   renderChat(a);
 
   if (!a.running) {
-    prompt.replaceChildren(
+    fill(
+      prompt,
       el(
         'div',
         { class: 'away-box' },
@@ -527,7 +797,7 @@ function renderAgent() {
     renderTerminal(a);
   }
 
-  if (stick && !showTerminal) window.scrollTo(0, document.documentElement.scrollHeight);
+  if (stick && !terminalMode) window.scrollTo(0, document.documentElement.scrollHeight);
 }
 
 async function choose(n, button) {
@@ -540,6 +810,7 @@ function clearComposer() {
   draft = '';
   if (agentDom?.composer) agentDom.composer.value = '';
   growComposer();
+  updateAction();
 }
 
 async function sendKey(key) {
@@ -663,7 +934,7 @@ function renderTray() {
         el('button', { type: 'button', class: 'link', 'aria-label': t('remote.removeAttachment'), onclick: () => removeAttachment(item), text: '✕' }),
       );
     }),
-  );
+  );  updateAction();
 }
 
 async function sendMessage() {
@@ -721,30 +992,19 @@ async function stopAgent() {
 
 // ---------- Mensagem por voz ----------
 // O reconhecimento de fala do próprio navegador transforma a fala em texto no campo, ao
-// vivo. Você confere e toca em Enviar (ou toca no microfone de novo para parar).
+// vivo. Você para no microfone, confere e toca em Enviar.
 
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 let speechLang = 'en';
-let voice = null; // { rec, base, button }
-
-function micButton() {
-  if (!Recognition) return null;
-  return el('button', {
-    type: 'button',
-    class: 'mic',
-    'aria-label': t('remote.voice'),
-    title: t('remote.voice'),
-    onclick: (ev) => (voice ? stopVoice() : startVoice(ev.currentTarget)),
-    text: '🎤',
-  });
-}
+let voice = null; // { rec, base }
 
 function showDraft() {
   if (agentDom?.composer) agentDom.composer.value = draft;
   growComposer();
+  updateAction();
 }
 
-function startVoice(button) {
+function startVoice() {
   let rec;
   try {
     rec = new Recognition();
@@ -756,10 +1016,10 @@ function startVoice(button) {
   rec.interimResults = true;
   // O que você já tinha escrito fica; a fala entra depois.
   const base = draft.trim() ? `${draft.trim()} ` : '';
-  const session = { rec, base, button };
+  const session = { rec, base };
   voice = session;
-  button.classList.add('on');
-  button.setAttribute('aria-pressed', 'true');
+  updateAction();
+  keepAwake();
   rec.onresult = (ev) => {
     if (voice !== session) return;
     let said = '';
@@ -786,8 +1046,8 @@ function endVoice() {
   const session = voice;
   voice = null;
   if (!session) return;
-  session.button.classList.remove('on');
-  session.button.removeAttribute('aria-pressed');
+  updateAction();
+  keepAwake();
 }
 
 function stopVoice() {
@@ -799,12 +1059,46 @@ function stopVoice() {
   } catch {}
 }
 
+// ---------- Tela acesa ----------
+// Enquanto você digita (campo com foco) ou fala no microfone, a tela não apaga sozinha.
+// O navegador solta a trava quando a página sai da frente; ela volta quando você retorna.
+
+let wakeLock = null;
+let wakePending = false;
+
+async function keepAwake() {
+  const want = !!voice || (!!agentDom?.composer && document.activeElement === agentDom.composer);
+  if (!want) {
+    const lock = wakeLock;
+    wakeLock = null;
+    lock?.release().catch(() => {});
+    return;
+  }
+  if (wakeLock || wakePending || !navigator.wakeLock || document.visibilityState !== 'visible') return;
+  wakePending = true;
+  try {
+    const lock = await navigator.wakeLock.request('screen');
+    lock.addEventListener('release', () => {
+      if (wakeLock === lock) wakeLock = null;
+    });
+    wakeLock = lock;
+  } catch {
+    return; // sem permissão ou sem suporte: segue sem a trava
+  } finally {
+    wakePending = false;
+  }
+  keepAwake(); // se você parou enquanto pedia, solta agora
+}
+
+document.addEventListener('visibilitychange', keepAwake);
+
 // ---------- Tela: quadro ----------
 
 function renderBoard() {
-  if (route.name !== 'board') return;
+  if (!isTab('board')) return;
   if (!boards) return view.replaceChildren(spinner());
   const sections = boards.offices
+    .filter((office) => office.cwd === route.cwd)
     .map((office) => {
       const name = (id) => office.columns.find((c) => c.id === id)?.name || id;
       const columnLabel = (id) => (id === 'todo' ? t('remote.col.todo') : id === 'done' ? t('remote.col.done') : name(id));
@@ -813,7 +1107,6 @@ function renderBoard() {
       return el(
         'section',
         { class: 'group' },
-        el('h2', { text: office.name }),
         cards.map((card) => {
           const agentColumn = card.column !== 'todo' && card.column !== 'me';
           const canStart = agentColumn && (!card.startedAt || card.recurring) && !card.starting;
@@ -853,6 +1146,232 @@ function renderBoard() {
   view.replaceChildren(...(sections.length ? sections : [el('div', { class: 'empty', text: t('remote.noCards') })]));
 }
 
+// ---------- Tela: notas do escritório ----------
+// As mesmas notas do painel de notas do app. Salva sozinho um pouco depois de você parar
+// de digitar; o texto que chega do Mac não sobrescreve o que você ainda não salvou.
+
+const NOTES_SAVE_MS = 800;
+let notesDom = null; // { cwd, text, status, dirty, timer }
+
+function renderNotes() {
+  if (!isTab('notes')) return;
+  const text = el('textarea', { class: 'notes-text', placeholder: t('remote.notesPlaceholder'), disabled: true });
+  const status = el('div', { class: 'notes-status' });
+  const dom = { cwd: route.cwd, text, status, dirty: false, timer: null };
+  text.addEventListener('input', () => {
+    dom.dirty = true;
+    status.textContent = t('remote.notesSaving');
+    clearTimeout(dom.timer);
+    dom.timer = setTimeout(() => saveNotes(dom), NOTES_SAVE_MS);
+  });
+  text.addEventListener('blur', () => flushNotes());
+  notesDom = dom;
+  view.replaceChildren(el('div', { class: 'notes' }, text, status));
+}
+
+async function loadNotes() {
+  const dom = notesDom;
+  if (!dom || !isTab('notes')) return;
+  const data = await api('/api/notes/get', { cwd: dom.cwd });
+  if (notesDom !== dom || dom.dirty) return;
+  if (data.error) return (dom.status.textContent = t(`remote.err.${data.error}`));
+  if (dom.text.value !== data.text) dom.text.value = data.text;
+  dom.text.disabled = false;
+}
+
+async function saveNotes(dom) {
+  clearTimeout(dom.timer);
+  dom.timer = null;
+  if (!dom.dirty) return;
+  dom.dirty = false;
+  const result = await api('/api/notes', { cwd: dom.cwd, text: dom.text.value });
+  if (result.error) {
+    dom.dirty = true;
+    toast(t(`remote.err.${result.error}`), true);
+    dom.status.textContent = '';
+  } else if (!dom.dirty) dom.status.textContent = t('remote.notesSaved');
+}
+
+// Saiu da tela ou do campo com algo por salvar: salva agora.
+function flushNotes() {
+  if (notesDom?.dirty) saveNotes(notesDom);
+}
+
+// ---------- Tela: contratar e editar agente ----------
+// Os mesmos campos da aba Identidade e Cérebro do app. Pasta, worktree e bloqueios ficam
+// no Mac: o agente novo entra num escritório que já existe.
+
+const MODEL_NAMES = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' };
+const PROVIDER_NAMES = { claude: 'Claude', codex: 'Codex' };
+const EFFORT_NAMES = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
+const SUGGESTED_NAMES = ['Ana', 'Bruno', 'Carla', 'Davi', 'Elisa', 'Felipe', 'Gabriela', 'Heitor', 'Isabela', 'João', 'Larissa', 'Marcelo', 'Natália', 'Otávio', 'Paula', 'Rafael', 'Sofia', 'Tiago', 'Valentina', 'Vinícius'];
+
+let agentForm = null; // { id, options, profile, look, fields }
+
+async function loadForm(id) {
+  const [options, profile] = await Promise.all([api('/api/form'), id ? api(`/api/agents/${encodeURIComponent(id)}/profile`) : null]);
+  if (route.name !== 'form' || route.id !== id) return;
+  if (options.error || profile?.error) {
+    if (profile?.error === 'notFound') return go({ name: 'offices' });
+    return view.replaceChildren(el('div', { class: 'empty', text: t(`remote.err.${options.error || profile.error}`) }));
+  }
+  const look = profile?.appearance || (typeof HabblaudAvatar !== 'undefined' ? HabblaudAvatar.randomAppearance() : null);
+  agentForm = { id, options, profile, look };
+  renderForm();
+}
+
+function suggestName() {
+  const used = new Set((state?.agents || []).map((a) => a.name.toLowerCase()));
+  const free = SUGGESTED_NAMES.filter((n) => !used.has(n.toLowerCase()));
+  const pool = free.length ? free : SUGGESTED_NAMES;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+// O que o agente usa (ou usava) naquela ferramenta; num agente novo, os padrões do app.
+function levelFor(provider) {
+  const { profile, options } = agentForm;
+  if (profile?.provider === provider) return profile;
+  if (profile?.parked?.[provider]) return profile.parked[provider];
+  return { model: provider === 'claude' ? options.defaults.model : '', effort: options.defaults.effort };
+}
+
+const providerDefault = (provider) => t(provider === 'codex' ? 'form.codexDefault' : 'form.claudeDefault');
+
+function field(label, control, hint) {
+  return el('label', { class: 'field' }, el('span', { class: 'field-label', text: label }), control, hint ? el('span', { class: 'field-hint', text: hint }) : null);
+}
+
+function renderForm() {
+  if (route.name !== 'form' || !agentForm) return;
+  const { id, options, profile } = agentForm;
+  if (!id && !options.offices.length) return view.replaceChildren(el('div', { class: 'empty', text: t('remote.noOffices') }));
+
+  const photo = el('div', { class: 'form-look' });
+  const paintLook = () => fill(photo, avatar(agentForm.look, 'avatar look'));
+  paintLook();
+  const name = el('input', { type: 'text', maxlength: 80, placeholder: t('form.namePlaceholder'), autocomplete: 'off' });
+  name.value = profile?.name || '';
+  const profession = el('input', { type: 'text', maxlength: 120, placeholder: t('form.professionPlaceholder'), autocomplete: 'off' });
+  profession.value = profile?.profession || '';
+  const office = id
+    ? null
+    : el('select', {}, options.offices.map((o) => new Option(o.name, o.cwd)));
+  if (office && route.cwd && options.offices.some((o) => o.cwd === route.cwd)) office.value = route.cwd;
+
+  const provider = el('select', {}, options.providers.map((p) => new Option(PROVIDER_NAMES[p] || t(`provider.${p}`), p)));
+  provider.value = profile?.provider || options.defaults.provider;
+  const model = el('select');
+  const modelText = el('input', { type: 'text', maxlength: 80, placeholder: t('form.modelTextPlaceholder'), autocomplete: 'off', autocapitalize: 'off' });
+  const effort = el('select');
+  const command = el('input', { type: 'text', maxlength: 1000, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  command.value = profile?.command || '';
+  const modelBox = field(t('form.model'), el('div', { class: 'field-pair' }, model, modelText));
+  const effortBox = field(t('form.effort'), effort);
+  const commandBox = field(t('form.command'), command);
+
+  const paintProvider = () => {
+    const p = provider.value;
+    const level = levelFor(p);
+    const list = p === 'codex' ? options.models.codex : p === 'custom' ? [] : options.models.claude;
+    const names = level.model && !list.includes(level.model) ? [...list, level.model] : list;
+    model.replaceChildren(new Option(providerDefault(p), ''), ...names.map((m) => new Option(MODEL_NAMES[m] || m, m)));
+    model.value = p === 'custom' ? '' : level.model || '';
+    modelText.value = p === 'custom' ? level.model || '' : '';
+    model.classList.toggle('hidden', p === 'custom');
+    modelText.classList.toggle('hidden', p !== 'custom');
+    effort.replaceChildren(new Option(providerDefault(p), ''), ...options.efforts.map((e) => new Option(EFFORT_NAMES[e] || e, e)));
+    effort.value = level.effort || '';
+    commandBox.classList.toggle('hidden', p !== 'custom');
+  };
+  provider.addEventListener('change', paintProvider);
+  paintProvider();
+
+  const instructions = el('textarea', { rows: 6, placeholder: t('form.instructionsPlaceholder') });
+  instructions.value = profile?.instructions || '';
+
+  const save = el('button', { type: 'submit', class: 'primary', text: id ? t('form.save') : t('form.create') });
+  const form = el(
+    'form',
+    {
+      class: 'agent-form',
+      onsubmit: async (ev) => {
+        ev.preventDefault();
+        if (!name.value.trim()) {
+          name.focus();
+          return toast(t('remote.err.noName'), true);
+        }
+        const p = provider.value;
+        const body = {
+          name: name.value.trim(),
+          profession: profession.value.trim(),
+          instructions: instructions.value,
+          provider: p,
+          model: p === 'custom' ? modelText.value.trim() : model.value,
+          effort: effort.value,
+          command: command.value,
+          appearance: agentForm.look,
+        };
+        save.disabled = true;
+        const result = id ? await act(`/api/agents/${encodeURIComponent(id)}/profile`, body) : await act('/api/agents', { ...body, cwd: office.value });
+        save.disabled = false;
+        if (result.error) return;
+        if (id) {
+          toast(result.restarted ? t('remote.savedRestart', { name: body.name }) : t('remote.saved'));
+          history.back();
+        } else {
+          toast(t('remote.hired', { name: body.name }));
+          await loadState();
+          go({ name: 'agent', id: result.id }, { push: false });
+          history.replaceState(route, '');
+        }
+      },
+    },
+    el(
+      'div',
+      { class: 'form-head' },
+      photo,
+      el('button', {
+        type: 'button',
+        class: 'small',
+        text: t('form.random'),
+        onclick: () => {
+          if (typeof HabblaudAvatar === 'undefined') return;
+          agentForm.look = HabblaudAvatar.randomAppearance();
+          paintLook();
+        },
+      }),
+    ),
+    field(
+      t('form.name'),
+      el(
+        'div',
+        { class: 'field-pair' },
+        name,
+        id
+          ? null
+          : el('button', {
+              type: 'button',
+              class: 'small',
+              text: '🎲',
+              'aria-label': t('form.randomName'),
+              title: t('form.randomName'),
+              onclick: () => (name.value = suggestName()),
+            }),
+      ),
+    ),
+    field(t('form.profession'), profession),
+    office ? field(t('remote.office'), office) : field(t('remote.office'), el('div', { class: 'field-static', text: profile.office })),
+    field(t('form.provider'), provider, id ? t('form.providerHint') : null),
+    commandBox,
+    modelBox,
+    effortBox,
+    field(t('form.instructions'), instructions),
+    id ? el('p', { class: 'field-hint', text: t('form.editHint') }) : null,
+    el('div', { class: 'form-actions' }, el('button', { type: 'button', text: t('form.cancel'), onclick: () => history.back() }), save),
+  );
+  view.replaceChildren(form);
+}
+
 // Hora do build do app do Mac que mandou esta interface.
 function buildStamp() {
   const build = MoLoader.build;
@@ -872,11 +1391,12 @@ async function onReady() {
   strings = { ...strings, ...hello.i18n.strings };
   document.documentElement.lang = hello.i18n.lang;
   speechLang = hello.i18n.lang;
-  const [agentsTab, boardTab] = tabsEl.querySelectorAll('button');
+  const [agentsTab, boardTab, notesTab] = tabsEl.querySelectorAll('button');
   agentsTab.textContent = t('remote.agents');
-  boardTab.textContent = t('remote.board');
+  boardTab.textContent = t('remote.tasks');
+  notesTab.textContent = t('remote.notes');
   backBtn.setAttribute('aria-label', t('remote.back'));
-  tabsEl.classList.remove('hidden');
+  addBtn.setAttribute('aria-label', t('form.newTitle'));
   history.replaceState(route, '');
   go(route, { push: false });
   refreshAll();

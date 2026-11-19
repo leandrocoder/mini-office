@@ -117,15 +117,17 @@ function untrackedDiff(dir, file) {
 
 // As mudanças de um checkout. Com base (worktree), o que mudou desde o ponto em que o branch
 // saiu dela, commits e trabalho sem commit; sem base, só o que ainda não tem commit.
-async function changes({ dir, base }) {
+// Com only (caminhos relativos à raiz), só esses arquivos: os que o agente editou.
+async function changes({ dir, base, only }) {
   const root = await gitOut(dir, ['rev-parse', '--show-toplevel']);
   if (!root) return { error: 'notRepo' };
   const branch = await branchOf(root);
   const from = base ? await gitOut(root, ['merge-base', base, 'HEAD']) : 'HEAD';
   const hasHead = !!(await gitOut(root, ['rev-parse', '--verify', '-q', 'HEAD']));
   const against = from && hasHead ? [from] : [];
+  const paths = only ? ['--', ...only] : [];
 
-  const nameStatus = (await gitOut(root, ['diff', '--name-status', '-M', ...against])) || '';
+  const nameStatus = only && !only.length ? '' : (await gitOut(root, ['diff', '--name-status', '-M', ...against, ...paths])) || '';
   const files = nameStatus
     .split('\n')
     .filter(Boolean)
@@ -133,10 +135,11 @@ async function changes({ dir, base }) {
       const [code, ...names] = line.split('\t');
       return { status: STATUS[code[0]] || 'modified', path: names[names.length - 1], from: names.length > 1 ? names[0] : undefined };
     });
-  const untracked = ((await gitOut(root, ['ls-files', '--others', '--exclude-standard'])) || '').split('\n').filter(Boolean);
+  const untracked =
+    only && !only.length ? [] : ((await gitOut(root, ['ls-files', '--others', '--exclude-standard', ...paths])) || '').split('\n').filter(Boolean);
   for (const file of untracked) files.push({ status: 'untracked', path: file });
 
-  let diff = (await git(root, ['diff', '-M', '--no-color', ...against])).out;
+  let diff = files.length ? (await git(root, ['diff', '-M', '--no-color', ...against, ...paths])).out : '';
   for (const file of untracked) {
     if (diff.length > DIFF_MAX) break;
     diff += untrackedDiff(root, file);
@@ -150,19 +153,22 @@ async function changes({ dir, base }) {
         return { hash, subject: rest.join('\t') };
       })
     : [];
-  const dirty = !!(await gitOut(root, ['status', '--porcelain']));
+  const dirty = only ? files.length > 0 : !!(await gitOut(root, ['status', '--porcelain']));
   const upstream = await gitOut(root, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']);
   const unpushed = upstream ? Number(await gitOut(root, ['rev-list', '--count', '@{u}..HEAD'])) || 0 : null;
   return { root, branch, base: base || null, files, diff, truncated, commits, dirty, upstream, unpushed };
 }
 
-async function commitAll(dir, message) {
+// Commit de tudo, ou com only, só desses arquivos (o que já estava no index de outros fica lá).
+async function commitAll(dir, message, only) {
   const msg = String(message || '').trim();
   if (!msg) return { error: 'emptyMessage' };
-  const add = await git(dir, ['add', '-A']);
+  if (only && !only.length) return { error: 'nothingToCommit' };
+  const paths = only ? ['--', ...only] : [];
+  const add = await git(dir, ['add', '-A', ...paths]);
   if (!add.ok) return { error: 'failed', detail: add.err };
-  if ((await git(dir, ['diff', '--cached', '--quiet'])).ok) return { error: 'nothingToCommit' };
-  const r = await git(dir, ['commit', '-m', msg]);
+  if ((await git(dir, ['diff', '--cached', '--quiet', ...paths])).ok) return { error: 'nothingToCommit' };
+  const r = await git(dir, ['commit', '-m', msg, ...paths]);
   return r.ok ? { ok: true } : { error: 'failed', detail: r.err };
 }
 

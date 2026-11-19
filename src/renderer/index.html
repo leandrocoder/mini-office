@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src artifact:"
     />
     <title>Mini Office</title>
     <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css" />
@@ -13,6 +13,9 @@
   <body>
     <header id="topbar">
       <div class="tb-left">
+        <button id="sidebar-toggle" class="tb-button" type="button" data-i18n-title="sidebar.toggle" data-i18n-aria-label="sidebar.toggle" aria-pressed="true">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M6 3v10" /></svg>
+        </button>
         <button id="nav-back" class="tb-button" type="button" data-i18n-title="nav.back" disabled>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg>
         </button>
@@ -33,7 +36,11 @@
         <kbd class="tb-kbd">⌘K</kbd>
         <div id="search-panel" class="hidden" role="listbox"></div>
       </div>
-      <div></div>
+      <div class="tb-right">
+        <button id="side-toggle" class="tb-button" type="button" data-i18n-title="side.toggle" data-i18n-aria-label="side.toggle" aria-pressed="false">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M10 3v10" /></svg>
+        </button>
+      </div>
     </header>
 
     <div id="app">
@@ -68,35 +75,6 @@
             <ul></ul>
           </div>
         </div>
-        <div id="board" class="hidden">
-          <div class="board-head">
-            <h2 id="board-title"></h2>
-            <span id="board-path"></span>
-            <span class="spacer"></span>
-            <button id="board-close" type="button" data-i18n-title="board.close" data-i18n-aria-label="board.close">×</button>
-          </div>
-          <div id="board-filter"></div>
-          <div id="board-columns"></div>
-        </div>
-        <div id="notes" class="hidden">
-          <div class="notes-head">
-            <button id="notes-to-project" type="button" hidden></button>
-            <img id="notes-avatar" alt="" draggable="false" hidden />
-            <div class="notes-heading">
-              <h2 id="notes-title"></h2>
-              <span id="notes-sub"></span>
-            </div>
-            <span class="spacer"></span>
-            <span class="notes-autosave" data-i18n="notes.autosave"></span>
-            <button id="notes-close" type="button" data-i18n-title="notes.close" data-i18n-aria-label="notes.close">×</button>
-          </div>
-          <section id="notes-agents" hidden>
-            <h3 data-i18n="notes.agentsHeading"></h3>
-            <div id="notes-agent-list"></div>
-            <p id="notes-no-agents" class="hint" data-i18n="notes.noAgents"></p>
-          </section>
-          <textarea id="notes-text" spellcheck="false" data-i18n-placeholder="notes.placeholder"></textarea>
-        </div>
         <div id="memory" class="hidden">
           <div class="notes-head">
             <div class="notes-heading">
@@ -121,6 +99,67 @@
           <button id="empty-new" data-i18n="empty.create"></button>
         </div>
       </main>
+
+      <aside id="side-panel" hidden>
+        <div id="side-resizer" data-i18n-title="side.resize"></div>
+        <div class="side-body">
+          <div class="side-tabs" role="tablist">
+            <button type="button" role="tab" data-tab="page" data-i18n="side.page"></button>
+            <button type="button" role="tab" data-tab="board" data-i18n="side.board"></button>
+            <button type="button" role="tab" data-tab="notes" data-i18n="side.notes"></button>
+            <span class="spacer"></span>
+            <button id="side-close" class="side-close" type="button" data-i18n-title="side.close" data-i18n-aria-label="side.close">×</button>
+          </div>
+          <div id="side-page" class="side-view hidden">
+            <div class="page-head">
+              <span id="page-name"></span>
+              <span class="spacer"></span>
+              <button id="page-reload" type="button" data-i18n-title="page.reload" data-i18n-aria-label="page.reload">↻</button>
+              <button id="page-browser" type="button" data-i18n-title="page.openBrowser" data-i18n-aria-label="page.openBrowser">↗</button>
+              <button id="page-close" type="button" data-i18n-title="page.close" data-i18n-aria-label="page.close">×</button>
+            </div>
+            <iframe id="page-frame" sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-popups" referrerpolicy="no-referrer"></iframe>
+            <p id="page-empty" class="hint" data-i18n="page.empty"></p>
+          </div>
+          <div id="board" class="hidden">
+            <div class="board-head">
+              <h2 id="board-title"></h2>
+              <span id="board-path"></span>
+              <span class="spacer"></span>
+            </div>
+            <div id="board-filter"></div>
+            <div id="board-columns"></div>
+          </div>
+          <div id="notes" class="hidden">
+            <div class="notes-head">
+              <button id="notes-to-project" type="button" hidden></button>
+              <img id="notes-avatar" alt="" draggable="false" hidden />
+              <div class="notes-heading">
+                <h2 id="notes-title"></h2>
+                <span id="notes-sub"></span>
+              </div>
+              <span class="spacer"></span>
+              <span class="notes-autosave" data-i18n="notes.autosave"></span>
+            </div>
+            <section id="notes-agents" hidden>
+              <h3 data-i18n="notes.agentsHeading"></h3>
+              <div id="notes-agent-list"></div>
+              <p id="notes-no-agents" class="hint" data-i18n="notes.noAgents"></p>
+            </section>
+            <div id="notes-text"></div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Barra de ícones da direita: agente aberto, as mudanças dele e os PRs seus no escritório. -->
+      <nav id="rail" hidden>
+        <button id="rail-avatar" class="rail-button" type="button"><img alt="" draggable="false" /></button>
+        <button id="rail-changes" class="rail-button" type="button" data-i18n-title="rail.changes" data-i18n-aria-label="rail.changes">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 1.5h6l3 3v10h-9z" /><path d="M8 5v4M6 7h4M6 11.5h4" /></svg>
+        </button>
+        <div id="rail-sep" class="rail-sep" hidden></div>
+        <div id="rail-prs"></div>
+      </nav>
     </div>
 
     <footer id="statusbar">
@@ -433,6 +472,7 @@
       <div class="dialog changes-dialog" role="dialog" aria-labelledby="changes-title">
         <div class="changes-head">
           <h2 id="changes-title"></h2>
+          <select id="changes-repo" class="changes-repo" data-i18n-title="changes.repoPick" hidden></select>
           <span id="changes-branch" class="changes-branch"></span>
           <span class="spacer"></span>
           <button type="button" id="changes-refresh" class="link" data-i18n="changes.refresh"></button>
@@ -632,6 +672,7 @@
     <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
     <script src="../../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
     <script src="vendor/habblaud-avatar.js"></script>
+    <script src="vendor/notes-editor.js"></script>
     <script src="renderer.js"></script>
   </body>
 </html>

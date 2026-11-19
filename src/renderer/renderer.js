@@ -220,6 +220,7 @@ function renderItem(agent) {
       console.warn('falha ao desenhar avatar', err);
     }
   }
+  if (def.id === activeId) renderRail();
   paintOfficeLights();
 }
 
@@ -582,10 +583,13 @@ function ensureTerminal(agent) {
     allowProposedApi: true,
     macOptionClickForcesSelection: true,
     theme: THEME,
+    // Links OSC 8 (o Claude Code manda assim, com a URL inteira mesmo quando ela quebra de linha).
+    linkHandler: { activate: (_e, uri) => openUri(agent, uri), allowNonHttpProtocols: true },
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
-  term.loadAddon(new WebLinksAddon.WebLinksAddon((_e, uri) => window.api.openExternal(uri)));
+  term.loadAddon(new WebLinksAddon.WebLinksAddon((_e, uri) => openUri(agent, uri)));
+  term.registerLinkProvider(pageLinkProvider(term, agent));
   term.open(el);
 
   term.onData((data) => {
@@ -608,6 +612,230 @@ function ensureTerminal(agent) {
   setupDrop(el, agent);
   Object.assign(agent, { term, fit, el });
 }
+
+// Link clicado no terminal: HTML local abre no painel de páginas, web vai para o navegador.
+function openUri(agent, uri) {
+  if (/^file:\/\//i.test(uri) && HTML_PATH_RE.test(uri)) return openPageFile(agent, uri);
+  if (/^https?:\/\//i.test(uri)) window.api.openExternal(uri);
+}
+
+async function openPageFile(agent, file) {
+  const res = await window.api.openPage(agent.def.id, file);
+  if (res?.error) console.warn('page:', res.error);
+}
+
+const HTML_PATH_RE = /\.html?$/i;
+// Caminhos de arquivos .html no texto do terminal (absolutos, ~/, relativos ou file://).
+const PAGE_PATH_RE = /(?:file:\/\/)?[^\s'"`<>()[\]{}|,;]*\.html?(?![\w-])/gi;
+
+function pageLinkProvider(term, agent) {
+  return {
+    provideLinks(y, callback) {
+      const line = term.buffer.active.getLine(y - 1)?.translateToString(true) || '';
+      const links = [];
+      for (const m of line.matchAll(PAGE_PATH_RE)) {
+        const text = m[0];
+        // URLs da web ficam com o WebLinksAddon.
+        if (/^[a-z][\w+.-]*:\/\//i.test(text) && !/^file:\/\//i.test(text)) continue;
+        if (/^\.html?$/i.test(text)) continue;
+        links.push({
+          text,
+          range: { start: { x: m.index + 1, y }, end: { x: m.index + text.length, y } },
+          decorations: { underline: true, pointerCursor: true },
+          activate: () => openPageFile(agent, text),
+        });
+      }
+      callback(links.length ? links : undefined);
+    },
+  };
+}
+
+// ---------- Barra lateral esquerda (agentes) ----------
+// Recolhe pelo botão do topo; o estado fica salvo entre aberturas do app.
+
+const sidebarEl = document.getElementById('sidebar');
+const sidebarToggle = document.getElementById('sidebar-toggle');
+const SIDEBAR_HIDDEN_KEY = 'mini-office:sidebar-hidden';
+
+function setSidebarHidden(hidden) {
+  sidebarEl.classList.toggle('collapsed', hidden);
+  sidebarToggle.setAttribute('aria-pressed', String(!hidden));
+  try {
+    localStorage.setItem(SIDEBAR_HIDDEN_KEY, hidden ? '1' : '');
+  } catch {}
+}
+
+try {
+  if (localStorage.getItem(SIDEBAR_HIDDEN_KEY)) setSidebarHidden(true);
+} catch {}
+
+sidebarToggle.addEventListener('click', () => {
+  setSidebarHidden(!sidebarEl.classList.contains('collapsed'));
+  focusActive();
+});
+
+// ---------- Painel lateral (página, quadro de tarefas e notas) ----------
+// Abre pelo botão do topo. Fica ao lado do terminal, que continua usável.
+
+const sidePanel = document.getElementById('side-panel');
+const sideToggle = document.getElementById('side-toggle');
+const sidePageEl = document.getElementById('side-page');
+const pageFrame = document.getElementById('page-frame');
+const SIDE_WIDTH_KEY = 'mini-office:side-width';
+const SIDE_TAB_KEY = 'mini-office:side-tab';
+let sideTab = null; // 'page' | 'board' | 'notes' quando aberto
+
+const activeCwd = () => agents.get(activeId)?.def.cwd || null;
+
+function lastSideTab() {
+  try {
+    return localStorage.getItem(SIDE_TAB_KEY) || 'board';
+  } catch {
+    return 'board';
+  }
+}
+
+// Mostra o painel na aba pedida. Quem abre o quadro ou as notas já preparou o conteúdo.
+function showSide(tab) {
+  sideTab = tab;
+  try {
+    localStorage.setItem(SIDE_TAB_KEY, tab);
+  } catch {}
+  sidePanel.hidden = false;
+  sideToggle.setAttribute('aria-pressed', 'true');
+  sidePageEl.classList.toggle('hidden', tab !== 'page');
+  if (tab !== 'board') closeBoard();
+  if (tab !== 'notes') closeNotes();
+  renderSideTabs();
+  renderPage();
+}
+
+function closeSide() {
+  if (!sideTab) return;
+  sideTab = null;
+  closeBoard();
+  closeNotes();
+  sidePanel.hidden = true;
+  sideToggle.setAttribute('aria-pressed', 'false');
+  renderPage();
+  focusActive();
+}
+
+function focusActive() {
+  const agent = agents.get(activeId);
+  if (agent?.running) agent.term?.focus();
+  else if (agent) awayStart.focus();
+}
+
+// Abre uma aba pelo nome, com o conteúdo do agente ativo.
+function openSideTab(tab, { focus = true } = {}) {
+  const cwd = activeCwd() || [...officeEls.keys()][0];
+  if (tab === 'board' && cwd) return openBoard(cwd, { focus });
+  if (tab === 'notes' && cwd) return openNotes({ cwd }, { focus });
+  showSide('page');
+}
+
+function toggleSide() {
+  if (sideTab) closeSide();
+  else openSideTab(lastSideTab());
+}
+
+function renderSideTabs() {
+  const hasCwd = !!(activeCwd() || officeEls.size);
+  for (const btn of sidePanel.querySelectorAll('[role="tab"]')) {
+    btn.setAttribute('aria-selected', String(btn.dataset.tab === sideTab));
+    if (btn.dataset.tab !== 'page') btn.disabled = !hasCwd;
+  }
+}
+
+// Trocou de agente com o painel aberto: o quadro e as notas passam para o projeto dele.
+function followSidePanel(agent) {
+  const cwd = agent.def.cwd;
+  if (sideTab === 'board' && boardCwd !== cwd) openBoard(cwd, { focus: false });
+  else if (sideTab === 'notes' && notesView?.cwd && notesView.cwd !== cwd) openNotes({ cwd }, { focus: false });
+  else if (sideTab === 'notes' && notesView?.agentId && agents.get(notesView.agentId)?.def.cwd !== cwd) {
+    openNotes({ cwd }, { focus: false });
+  }
+  renderSideTabs();
+  renderPage();
+}
+
+sideToggle.addEventListener('click', toggleSide);
+document.getElementById('side-close').addEventListener('click', closeSide);
+for (const btn of sidePanel.querySelectorAll('[role="tab"]')) {
+  btn.addEventListener('click', () => {
+    if (btn.dataset.tab !== sideTab) openSideTab(btn.dataset.tab);
+  });
+}
+
+function renderPage(reload = false) {
+  const page = sideTab === 'page' ? agents.get(activeId)?.page : null;
+  sidePageEl.querySelector('.page-head').hidden = !page;
+  pageFrame.hidden = !page;
+  document.getElementById('page-empty').hidden = !!page || sideTab !== 'page';
+  if (!page) {
+    if (pageFrame.hasAttribute('src')) pageFrame.removeAttribute('src');
+    return;
+  }
+  document.getElementById('page-name').textContent = page.name;
+  document.getElementById('page-name').title = page.file;
+  if (reload || pageFrame.getAttribute('src') !== page.url) pageFrame.src = page.url;
+}
+
+// Um agente abriu uma página: se ele está na tela, o painel abre nela.
+window.api.onPageOpen((id, page) => {
+  const agent = agents.get(id);
+  if (!agent) return;
+  agent.page = page;
+  if (id !== activeId) return;
+  if (sideTab === 'page') renderPage(true);
+  else showSide('page');
+});
+
+window.api.onPageChanged((id) => {
+  if (id === activeId && sideTab === 'page' && agents.get(id)?.page) renderPage(true);
+});
+
+document.getElementById('page-reload').addEventListener('click', () => renderPage(true));
+document.getElementById('page-browser').addEventListener('click', () => {
+  const page = agents.get(activeId)?.page;
+  if (page) window.api.revealPage(page.url);
+});
+document.getElementById('page-close').addEventListener('click', () => {
+  const agent = agents.get(activeId);
+  if (!agent?.page) return;
+  delete agent.page;
+  window.api.closePage(agent.def.id);
+  renderPage();
+});
+
+try {
+  const w = parseInt(localStorage.getItem(SIDE_WIDTH_KEY), 10);
+  if (w > 0) sidePanel.style.setProperty('--side-w', `${w}px`);
+} catch {}
+
+document.getElementById('side-resizer').addEventListener('pointerdown', (ev) => {
+  ev.preventDefault();
+  const handle = ev.currentTarget;
+  handle.setPointerCapture(ev.pointerId);
+  sidePanel.classList.add('resizing');
+  const right = sidePanel.getBoundingClientRect().right;
+  let width = sidePanel.offsetWidth;
+  const move = (e) => {
+    width = Math.round(Math.min(window.innerWidth * 0.75, Math.max(300, right - e.clientX)));
+    sidePanel.style.setProperty('--side-w', `${width}px`);
+  };
+  const up = () => {
+    sidePanel.classList.remove('resizing');
+    handle.removeEventListener('pointermove', move);
+    handle.removeEventListener('pointerup', up);
+    try {
+      localStorage.setItem(SIDE_WIDTH_KEY, String(width));
+    } catch {}
+  };
+  handle.addEventListener('pointermove', move);
+  handle.addEventListener('pointerup', up);
+});
 
 function terminalOptions() {
   return {
@@ -653,8 +881,6 @@ function setupDrop(el, agent) {
 async function activate(id) {
   const agent = agents.get(id);
   if (!agent) return;
-  closeBoard();
-  closeNotes();
   activeId = id;
   pushNav(id);
   window.api.setViewing(id);
@@ -672,6 +898,9 @@ async function activate(id) {
 
   updateAway();
   renderStatusProject();
+  followSidePanel(agent);
+  renderRail();
+  loadRailPrs();
   await new Promise(requestAnimationFrame);
   agent.fit.fit();
   if (agent.running) agent.term.focus();
@@ -858,6 +1087,7 @@ function removeAgent(id) {
     else {
       updateAway();
       renderStatusProject();
+      renderRail();
       emptyEl.classList.remove('hidden');
     }
   }
@@ -1504,6 +1734,85 @@ modal.addEventListener('mousedown', (ev) => {
   if (ev.target === modal) closeForm();
 });
 
+// ---------- Barra de ícones da direita ----------
+// Avatar do agente aberto (abre a ficha dele), as mudanças dele e um ícone por PR aberto
+// em seu nome no repositório do escritório (clique abre o PR no navegador).
+
+const railEl = document.getElementById('rail');
+const railAvatar = document.getElementById('rail-avatar');
+const railSep = document.getElementById('rail-sep');
+const railPrs = document.getElementById('rail-prs');
+const PR_POLL_MS = 2 * 60 * 1000;
+const PR_REVIEWS = new Set(['approved', 'changes_requested', 'review_required']);
+const PR_SVG =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.5" /><circle cx="4.5" cy="12.5" r="1.5" /><circle cx="11.5" cy="12.5" r="1.5" /><path d="M4.5 5v6M11.5 11V6.5a2 2 0 0 0-2-2H8M9.5 3 8 4.5 9.5 6" /></svg>';
+let railPrsCwd = null; // escritório cujos PRs estão na tela
+let railLoad = 0;
+
+function renderRail() {
+  const agent = agents.get(activeId);
+  railEl.hidden = !agent;
+  if (!agent) return;
+  const src = agent.item.querySelector('.avatar img').src;
+  const img = railAvatar.querySelector('img');
+  if (img.src !== src) img.src = src;
+  const label = t('rail.avatar', { name: agent.def.name });
+  railAvatar.title = label;
+  railAvatar.setAttribute('aria-label', label);
+}
+
+function prStatus(pr) {
+  return [t(`rail.checks.${pr.checks}`), pr.draft && t('rail.draft'), PR_REVIEWS.has(pr.review) && t(`rail.review.${pr.review}`)]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+function paintRailPrs(list) {
+  railSep.hidden = !list.length;
+  railPrs.replaceChildren(
+    ...list.map((pr) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `rail-button rail-pr checks-${pr.checks}`;
+      btn.classList.toggle('draft', pr.draft);
+      btn.innerHTML = PR_SVG;
+      const num = document.createElement('span');
+      num.className = 'rail-pr-num';
+      num.textContent = pr.number;
+      const dot = document.createElement('span');
+      dot.className = 'rail-pr-dot';
+      btn.append(num, dot);
+      btn.title = [`#${pr.number} ${pr.title}`, pr.branch, prStatus(pr)].filter(Boolean).join('\n');
+      btn.setAttribute('aria-label', t('rail.pr', { number: pr.number, title: pr.title }));
+      btn.addEventListener('click', () => window.api.openExternal(pr.url));
+      return btn;
+    }),
+  );
+}
+
+// force: pula o cache do main (acabou de abrir um PR).
+async function loadRailPrs(force = false) {
+  const agent = agents.get(activeId);
+  if (!agent) return;
+  const { id, cwd } = agent.def;
+  if (railPrsCwd !== cwd) {
+    railPrsCwd = null;
+    paintRailPrs([]);
+  }
+  const seq = ++railLoad;
+  const result = await window.api.listPrs(id, force).catch(() => null);
+  if (seq !== railLoad || activeId !== id) return;
+  railPrsCwd = cwd;
+  paintRailPrs(result?.prs || []);
+}
+
+railAvatar.addEventListener('click', () => activeId && openForm(activeId));
+document.getElementById('rail-changes').addEventListener('click', () => activeId && openChanges(activeId));
+window.addEventListener('focus', () => loadRailPrs());
+setInterval(() => {
+  if (!document.hidden) loadRailPrs();
+}, PR_POLL_MS);
+
 // ---------- Mudanças do agente: diff, commit, push, PR e merge ----------
 
 const changesModal = document.getElementById('changes-modal');
@@ -1514,9 +1823,11 @@ const changesDiff = document.getElementById('changes-diff');
 const changesStatus = document.getElementById('changes-status');
 const changesMessage = document.getElementById('changes-message');
 const changesMerge = document.getElementById('changes-merge');
+const changesRepo = document.getElementById('changes-repo');
 const changesButtons = ['changes-commit', 'changes-push', 'changes-pr', 'changes-merge'].map((x) => document.getElementById(x));
 let changesFor = null;
 let changesData = null;
+let changesRoot = null; // repo escolhido no seletor (escritório com vários repos)
 
 const STATUS_LETTER = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R', copied: 'C', untracked: 'U', conflict: '!' };
 
@@ -1545,10 +1856,28 @@ function paintDiff(diff) {
   changesDiff.scrollTop = 0;
 }
 
+// Um item por repo em que o agente mexeu, com quantos arquivos dele ainda estão mudados.
+function renderChangesRepos(c) {
+  const repos = c?.repos || [];
+  changesRepo.hidden = repos.length < 2 && !c?.own;
+  changesRepo.replaceChildren(
+    ...repos.map((r) => {
+      const opt = document.createElement('option');
+      opt.value = r.root;
+      opt.textContent = t('changes.repoOption', { name: r.label, count: r.count });
+      opt.title = r.root;
+      return opt;
+    }),
+  );
+  if (c?.selected) changesRepo.value = c.selected;
+  changesRepo.title = c?.selected || t('changes.repoPick');
+}
+
 function renderChanges() {
   const c = changesData;
   const agent = agents.get(changesFor);
   changesTitle.textContent = t('changes.title', { name: agent?.def.name || '' });
+  renderChangesRepos(c);
   if (!c || c.error) {
     changesBranch.textContent = '';
     changesFiles.replaceChildren();
@@ -1587,7 +1916,8 @@ function renderChanges() {
       items.push(li);
     }
   }
-  items.push(...checkpointItems());
+  // Os checkpoints são da pasta do agente; não valem para os outros repos.
+  if (!c.own) items.push(...checkpointItems());
   changesFiles.replaceChildren(...items);
   paintDiff(c.diff || '');
   if (!c.files.length) changesDiff.textContent = t('changes.none');
@@ -1599,7 +1929,8 @@ function renderChanges() {
   changesMerge.hidden = !c.isolated;
   changesMerge.textContent = t('changes.merge', { base: c.base || '' });
   changesMerge.disabled = !c.isolated || c.dirty || !c.commits.length;
-  let status = c.truncated ? t('changes.truncated') : '';
+  commit.textContent = t(c.own ? 'changes.commitOwn' : 'changes.commit');
+  let status = [c.own ? t('changes.ownOnly') : '', c.truncated ? t('changes.truncated') : ''].filter(Boolean).join(' ');
   if (c.unpushed > 0) status = [status, t('changes.unpushed', { count: c.unpushed })].filter(Boolean).join(' ');
   setChangesStatus(status);
 }
@@ -1609,9 +1940,10 @@ let changesCheckpoints = [];
 async function loadChanges() {
   const id = changesFor;
   setChangesStatus(t('changes.loading'));
-  const [data, cps] = await Promise.all([window.api.getChanges(id), window.api.listCheckpoints(id)]);
+  const [data, cps] = await Promise.all([window.api.getChanges(id, changesRoot), window.api.listCheckpoints(id)]);
   if (changesFor !== id) return;
   changesData = data;
+  changesRoot = data?.selected || null;
   changesCheckpoints = cps || [];
   renderChanges();
 }
@@ -1670,6 +2002,7 @@ function openChanges(id) {
   if (!agents.has(id)) return;
   changesFor = id;
   changesData = null;
+  changesRoot = null;
   changesMessage.value = '';
   changesFiles.replaceChildren();
   changesDiff.textContent = '';
@@ -1687,7 +2020,7 @@ async function runChanges(action, arg, okKey) {
   const id = changesFor;
   changesButtons.forEach((b) => (b.disabled = true));
   setChangesStatus(t(`changes.running.${action}`));
-  const result = await window.api.runChanges(id, action, arg);
+  const result = await window.api.runChanges(id, action, arg, changesRoot);
   if (changesFor !== id) return;
   await loadChanges();
   if (result.error) {
@@ -1695,6 +2028,7 @@ async function runChanges(action, arg, okKey) {
   } else {
     setChangesStatus(t(okKey, { url: result.url || '' }));
     if (result.url) window.api.openExternal(result.url);
+    if (action === 'pr') loadRailPrs(true);
   }
   return result;
 }
@@ -1716,6 +2050,11 @@ changesMerge.addEventListener('click', () => {
   runChanges('merge', null, 'changes.done.merge');
 });
 document.getElementById('changes-refresh').addEventListener('click', loadChanges);
+changesRepo.addEventListener('change', () => {
+  changesRoot = changesRepo.value || null;
+  changesMessage.value = '';
+  loadChanges();
+});
 document.getElementById('changes-close').addEventListener('click', closeChanges);
 changesMessage.addEventListener('keydown', (ev) => {
   if (ev.key === 'Enter') document.getElementById('changes-commit').click();
@@ -2489,7 +2828,7 @@ const boardFilters = new Map(); // cwd -> ids dos agentes escolhidos no filtro (
 let draggingCard = null; // id do card sendo arrastado
 const startingCards = new Set(); // ids dos cards sendo entregues ao agente (pode levar até 45 s)
 
-// Terminal e tela de ausência ficam atrás do quadro; inert impede que peguem o foco e o teclado.
+// Terminal e tela de ausência ficam atrás da memória; inert impede que peguem o foco e o teclado.
 function setBackgroundInert(on) {
   termsEl.inert = on;
   awayEl.inert = on;
@@ -2500,19 +2839,18 @@ function paintBoardButtons() {
   for (const [cwd, section] of officeEls) section.classList.toggle('board-open', cwd === boardCwd);
 }
 
-async function openBoard(cwd) {
+async function openBoard(cwd, { focus = true } = {}) {
   closeMenu();
   closeNotes();
-  closeMemory();
   boardCwd = cwd;
   boardCards = [];
   boardAdd.value = '';
-  setBackgroundInert(true);
   boardEl.classList.remove('hidden');
+  if (sideTab !== 'board') showSide('board');
   if (!officeEls.has(cwd)) layoutSidebar();
   paintBoardButtons();
   renderBoard();
-  boardAdd.focus();
+  if (focus) boardAdd.focus();
   const cards = await window.api.listCards(cwd);
   if (boardCwd !== cwd) return;
   boardCards = cards;
@@ -2524,16 +2862,12 @@ function closeBoard() {
   boardCwd = null;
   boardFilterOpen = false;
   boardEl.classList.add('hidden');
-  setBackgroundInert(false);
   layoutSidebar(); // um escritório vazio pode ter ficado sem nada
   paintBoardButtons();
-  const agent = agents.get(activeId);
-  if (agent?.running) agent.term?.focus();
-  else if (agent) awayStart.focus();
 }
 
 function toggleBoard(cwd) {
-  if (boardCwd === cwd) closeBoard();
+  if (boardCwd === cwd) closeSide();
   else openBoard(cwd);
 }
 
@@ -3088,7 +3422,6 @@ boardAdd.addEventListener('keydown', async (ev) => {
   if (list) list.scrollTop = list.scrollHeight;
 });
 
-document.getElementById('board-close').addEventListener('click', closeBoard);
 
 // O agendador do app entregou ou está entregando um card recorrente.
 window.api.onBoardUpdated((cwd, cards, starting) => {
@@ -3108,7 +3441,8 @@ setInterval(() => {
 
 const NOTES_SAVE_DELAY_MS = 400;
 const notesEl = document.getElementById('notes');
-const notesText = document.getElementById('notes-text');
+// Editor com Markdown colorido (vendor/notes-editor, CodeMirror). Tem value, setValue e scrollTop.
+const notesText = NotesEditor.create(document.getElementById('notes-text'), { onChange: onNotesInput });
 const notesToProject = document.getElementById('notes-to-project');
 
 let notesView = null; // { cwd } = notas do projeto; { agentId } = notas do agente
@@ -3133,21 +3467,23 @@ function flushNotes() {
   else window.api.setAgentNotes(notesView.agentId, notesText.value);
 }
 
-function openNotes(view) {
+function openNotes(view, { focus = true } = {}) {
   closeMenu();
   closeBoard();
-  closeMemory();
   flushNotes();
   notesView = view;
-  setBackgroundInert(true);
   notesEl.classList.remove('hidden');
-  notesText.value = (view.cwd ? projectNotes[view.cwd] : agents.get(view.agentId)?.def.notes) || '';
+  if (sideTab !== 'notes') showSide('notes');
+  notesText.setValue((view.cwd ? projectNotes[view.cwd] : agents.get(view.agentId)?.def.notes) || '');
+  notesText.setPlaceholder(t('notes.placeholder'));
   if (view.cwd && !officeEls.has(view.cwd)) layoutSidebar();
   paintNotesButtons();
   renderNotes();
   notesText.scrollTop = 0;
-  notesText.focus();
-  notesText.setSelectionRange(notesText.value.length, notesText.value.length);
+  if (focus) {
+    notesText.focus();
+    notesText.toEnd();
+  }
 }
 
 function closeNotes() {
@@ -3155,23 +3491,19 @@ function closeNotes() {
   flushNotes();
   notesView = null;
   notesEl.classList.add('hidden');
-  setBackgroundInert(false);
   layoutSidebar(); // as notas podem ter mudado o que um escritório vazio mostra
   paintNotesButtons();
-  const agent = agents.get(activeId);
-  if (agent?.running) agent.term?.focus();
-  else if (agent) awayStart.focus();
 }
 
 function toggleProjectNotes(cwd) {
-  if (notesView?.cwd === cwd) closeNotes();
+  if (notesView?.cwd === cwd) closeSide();
   else openNotes({ cwd });
 }
 
 // Mudou algo fora das notas (agente, escritório, idioma): o texto em edição não muda.
 function refreshNotes() {
   if (!notesView) return;
-  if (notesView.agentId && !agents.has(notesView.agentId)) closeNotes();
+  if (notesView.agentId && !agents.has(notesView.agentId)) closeSide();
   else renderNotes();
 }
 
@@ -3209,15 +3541,35 @@ function renderNotes() {
   document.getElementById('notes-no-agents').hidden = withNotes.length > 0;
 }
 
-notesText.addEventListener('input', () => {
+function onNotesInput() {
+  if (!notesView) return;
   if (notesView.cwd) projectNotes[notesView.cwd] = notesText.value;
   else agents.get(notesView.agentId).def.notes = notesText.value;
   notesDirty = true;
   clearTimeout(notesTimer);
   notesTimer = setTimeout(flushNotes, NOTES_SAVE_DELAY_MS);
-});
+}
 
 // Um agente trocou a tarefa atual (a dele ou de outro) pelo MCP.
+// Contratado ou editado pelo celular. O main manda o autostart do agente novo logo depois.
+window.api.onAgentAdded((def) => {
+  if (agents.has(def.id)) return;
+  addAgent(def);
+  layoutSidebar();
+});
+
+window.api.onAgentUpdated((def, needsRestart) => {
+  const agent = agents.get(def.id);
+  if (!agent) return;
+  def.appearance = Avatar.normalizeAppearance(def.appearance);
+  agent.def = def;
+  renderItem(agent);
+  refreshBoard();
+  refreshNotes();
+  if (def.id === activeId) updateAway();
+  if (needsRestart) restart(def.id);
+});
+
 window.api.onTaskChanged((id, task) => {
   const agent = agents.get(id);
   if (!agent) return;
@@ -3241,7 +3593,7 @@ window.api.onNotesChanged((target, text) => {
     clearTimeout(notesTimer);
     notesDirty = false;
     const { scrollTop } = notesText;
-    notesText.value = text;
+    notesText.setValue(text);
     notesText.scrollTop = scrollTop;
   }
   if (notesView) renderNotes();
@@ -3249,7 +3601,6 @@ window.api.onNotesChanged((target, text) => {
 });
 
 notesToProject.addEventListener('click', () => openNotes({ cwd: notesCwd() }));
-document.getElementById('notes-close').addEventListener('click', closeNotes);
 window.addEventListener('blur', flushNotes);
 window.addEventListener('beforeunload', flushNotes);
 
@@ -3287,8 +3638,7 @@ document.addEventListener('keydown', (ev) => {
     setBoardFilterOpen(false);
     return document.querySelector('#board-filter .filter-button')?.focus();
   }
-  if (boardCwd && ev.key === 'Escape') return closeBoard();
-  if (notesView && ev.key === 'Escape') return closeNotes();
+  if (sideTab && ev.key === 'Escape' && sidePanel.contains(document.activeElement)) return closeSide();
   if (memoryCwd && ev.key === 'Escape') return closeMemory();
   if ((ev.metaKey || ev.ctrlKey) && ev.key === 'k') {
     ev.preventDefault();
@@ -3744,8 +4094,6 @@ async function loadMemory() {
 
 function openMemory(cwd) {
   closeMenu();
-  closeBoard();
-  closeNotes();
   memoryCwd = cwd;
   memoryData = null;
   memorySelected = null;

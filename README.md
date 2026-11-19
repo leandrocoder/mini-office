@@ -296,6 +296,11 @@ Na página:
   ao lado transforma a fala em texto no campo, ao vivo (reconhecimento de fala do navegador); você
   confere e toca em **Enviar**. Fora do escritório, dá para iniciar o trabalho ou continuar a
   última sessão.
+- **Contratar e editar**: o **+** na lista abre o formulário de agente novo e o ⋮ de um agente tem
+  **Editar agente**. Dá para mudar visual, nome, profissão, instruções, ferramenta, modelo, effort e
+  o comando de outro CLI. Pasta, worktree e bloqueios ficam só no app desktop: o agente novo entra num
+  escritório que já existe (o worktree segue o padrão dos ajustes) e já começa trabalhando, como no
+  app. Se a edição pedir reinício, o app reinicia a sessão sozinho.
 - **Quadro**: os cards pendentes de cada escritório, com **Iniciar tarefa** nos que estão na coluna
   de um agente.
 
@@ -509,17 +514,26 @@ npm install
 npm start
 ```
 
-Para gerar o `.app` e instalar em `/Applications` (fecha o app aberto e troca pelo novo):
+Para gerar o `.app` e instalar em `/Applications` (fecha o app aberto, troca pelo novo e reabre),
+numa janela separada do Terminal:
 
 ```sh
-npm run install:app
+./build.sh              # build de dev
+./build-production.sh   # build protegido
 ```
 
-O `npm run package` só gera o app em `dist/` (`scripts/package.js`). O `node-pty` fica fora do `app.asar` porque o `spawn-helper` precisa ser um arquivo de verdade.
+O build de dev não protege o código e grava um `dev.json` no app com a pasta `src/remote/ui`
+do repositório. O app lê a interface do celular de lá, então mudar o `app.js` ou o `styles.css`
+dela só pede recarregar a página no celular, sem build. O build de produção não tem esse arquivo
+e lê só a interface que vem no app.
+
+Por baixo eles chamam `npm run install:app` e `npm run install:app:production`. O `npm run package`
+e o `npm run package:production` só geram o app em `dist/` (`scripts/package.js`). O `node-pty`
+fica fora do `app.asar` porque o `spawn-helper` precisa ser um arquivo de verdade.
 
 ### Proteção do build
 
-O código é proprietário (ver `LICENSE`). O `npm run package` protege o app:
+O código é proprietário (ver `LICENSE`). O `npm run package:production` protege o app:
 
 - **Bytecode**: os arquivos do processo principal (`src/*.js`) viram bytecode V8 (`.jsc`, com o
   `bytenode`), compilado pelo próprio Electron. No app só ficam os `.jsc` e um stub que carrega cada um.

@@ -62,6 +62,8 @@ contextBridge.exposeInMainWorld('api', {
   onActivity: (cb) => ipcRenderer.on('agent:activity', (_e, id, act) => cb(id, act)),
   onAttention: (cb) => ipcRenderer.on('agent:attention', (_e, id, kind) => cb(id, kind)),
   onBackground: (cb) => ipcRenderer.on('agent:background', (_e, id, tasks) => cb(id, tasks)),
+  onAgentAdded: (cb) => ipcRenderer.on('agent:added', (_e, def) => cb(def)),
+  onAgentUpdated: (cb) => ipcRenderer.on('agent:updated', (_e, def, needsRestart) => cb(def, needsRestart)),
   onAutoStart: (cb) => ipcRenderer.on('agent:autostart', (_e, id, opts) => cb(id, opts || {})),
   onFocusAgent: (cb) => ipcRenderer.on('agent:focus', (_e, id) => cb(id)),
   setViewing: (id) => ipcRenderer.send('agents:viewing', id),
@@ -74,8 +76,15 @@ contextBridge.exposeInMainWorld('api', {
 
   openExternal: (url) => ipcRenderer.send('open:external', url),
 
-  getChanges: (id) => ipcRenderer.invoke('changes:get', id),
-  runChanges: (id, action, arg) => ipcRenderer.invoke('changes:run', id, action, arg),
+  openPage: (id, file) => ipcRenderer.invoke('page:openFile', id, file),
+  closePage: (id) => ipcRenderer.send('page:close', id),
+  revealPage: (url) => ipcRenderer.send('page:reveal', url),
+  onPageOpen: (cb) => ipcRenderer.on('page:open', (_e, id, page) => cb(id, page)),
+  onPageChanged: (cb) => ipcRenderer.on('page:changed', (_e, id) => cb(id)),
+
+  getChanges: (id, root) => ipcRenderer.invoke('changes:get', id, root || null),
+  runChanges: (id, action, arg, root) => ipcRenderer.invoke('changes:run', id, action, arg, root || null),
+  listPrs: (id, force) => ipcRenderer.invoke('prs:list', id, force),
   listCheckpoints: (id) => ipcRenderer.invoke('checkpoints:list', id),
   restoreCheckpoint: (id, checkpointId) => ipcRenderer.invoke('checkpoints:restore', id, checkpointId),
 

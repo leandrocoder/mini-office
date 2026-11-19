@@ -20,6 +20,12 @@ function setup() {
     stop: () => ({ ok: true }),
     boards: () => ({ offices: [] }),
     startCard: () => ({ ok: true }),
+    form: () => ({ offices: [] }),
+    create: (b) => (calls.push(['create', b]), { ok: true, id: 'a2' }),
+    profile: (id) => (id === 'a1' ? { name: 'Ana' } : null),
+    update: (id, b) => (calls.push(['update', id, b]), { ok: true }),
+    notes: (cwd) => (cwd === '/p' ? { cwd, text: 'oi' } : null),
+    setNotes: (cwd, text) => (calls.push(['setNotes', cwd, text]), cwd === '/p' ? { ok: true } : null),
   };
   const remote = createRemote({ api, send: (key, text) => sent.push([key, JSON.parse(text)]), drop: (key) => dropped.push(key) });
   const token = newToken();
@@ -94,6 +100,34 @@ test('rotas chamam a API com os parâmetros certos', async () => {
   assert.equal(bad.status, 400);
   assert.deepEqual(bad.data, { error: 'empty' });
   assert.equal((await request('p1', 'GET', '/api/agents/a1/choose')).status, 405);
+});
+
+test('contratar e editar agente: GET e POST no mesmo caminho', async () => {
+  const { pairPhone, request, calls } = setup();
+  pairPhone('p1');
+  assert.equal((await request('p1', 'GET', '/api/form')).status, 200);
+  assert.deepEqual((await request('p1', 'GET', '/api/agents/a1/profile')).data, { name: 'Ana' });
+  assert.equal((await request('p1', 'POST', '/api/agents/a1/profile', { name: 'Bia' })).status, 200);
+  assert.deepEqual((await request('p1', 'POST', '/api/agents', { name: 'Caio', cwd: '/x' })).data, { ok: true, id: 'a2' });
+  assert.deepEqual(calls, [
+    ['update', 'a1', { name: 'Bia' }],
+    ['create', { name: 'Caio', cwd: '/x' }],
+  ]);
+  assert.equal((await request('p1', 'GET', '/api/agents/nope/profile')).status, 404);
+  assert.equal((await request('p1', 'POST', '/api/form')).status, 405);
+});
+
+test('notas do escritório: ler e salvar', async () => {
+  const { pairPhone, request, calls } = setup();
+  pairPhone('p1');
+  assert.deepEqual((await request('p1', 'POST', '/api/notes/get', { cwd: '/p' })).data, { cwd: '/p', text: 'oi' });
+  assert.equal((await request('p1', 'POST', '/api/notes/get', { cwd: '/x' })).status, 404);
+  assert.equal((await request('p1', 'POST', '/api/notes', { cwd: '/p', text: 'novo' })).status, 200);
+  assert.equal((await request('p1', 'POST', '/api/notes', { cwd: '/x', text: '' })).status, 404);
+  assert.deepEqual(calls, [
+    ['setNotes', '/p', 'novo'],
+    ['setNotes', '/x', ''],
+  ]);
 });
 
 test('trocar o token derruba quem estava conectado', () => {

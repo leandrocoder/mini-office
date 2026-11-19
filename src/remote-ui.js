@@ -9,7 +9,19 @@ const path = require('path');
 // Carregador mais velho que ainda entende o MoLoader desta interface (ver LOADER_VERSION).
 const MIN_LOADER = 1;
 
-const UI_DIR = path.join(__dirname, 'remote', 'ui');
+// O build de dev (npm run package, sem --production) grava dev.json na raiz do app com a
+// pasta src/remote/ui do repositório: aí a interface sai de lá e mudar o app.js ou o
+// styles.css só pede recarregar a página no celular. O build de produção não tem esse arquivo.
+function devUiDir() {
+  try {
+    const dir = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'dev.json'), 'utf8')).uiDir;
+    return typeof dir === 'string' && fs.existsSync(path.join(dir, 'app.js')) ? dir : null;
+  } catch {
+    return null;
+  }
+}
+
+const UI_DIR = devUiDir() || path.join(__dirname, 'remote', 'ui');
 const AVATAR = path.join(__dirname, 'renderer', 'vendor', 'habblaud-avatar.js');
 
 const read = (file) => fs.readFileSync(file, 'utf8');

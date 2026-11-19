@@ -1,11 +1,13 @@
-// Gera o Mini Office.app em dist/ com o código protegido:
+// Gera o Mini Office.app em dist/. Com --production, o código vai protegido:
 // - processo principal (src/*.js) compilado em bytecode V8, sem o código-fonte;
 // - renderer, preloads e a janela do celular ofuscados;
 // - Electron Fuses: sem rodar como Node, sem NODE_OPTIONS nem --inspect, e o app só abre
 //   se o app.asar estiver intacto (o digest dele vai no binário);
 // - assinatura ad-hoc no fim (sem Developer ID por enquanto).
+// Sem --production (build de dev) nada disso, a não ser a assinatura: o app lê a interface do
+// celular direto do src/remote/ui do repositório (ver dev.json abaixo e src/remote-ui.js).
 // Depois confere o app abrindo ele num perfil temporário (MINI_OFFICE_SMOKE).
-// Uso: npm run package
+// Uso: npm run package (dev) ou npm run package:production
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -14,6 +16,7 @@ const JavaScriptObfuscator = require('javascript-obfuscator');
 const { flipFuses, FuseVersion, FuseV1Options } = require('@electron/fuses');
 
 const root = path.join(__dirname, '..');
+const PRODUCTION = process.argv.includes('--production');
 const electronBin = require('electron'); // caminho do Electron de desenvolvimento (mesma versão do app)
 const electronVersion = require('electron/package.json').version;
 
@@ -61,11 +64,16 @@ function writeUiBuild(file) {
   fs.writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), commit }));
 }
 
-async function protect({ buildPath }) {
+async function prepare({ buildPath }) {
   const at = (p) => path.join(buildPath, p);
   for (const f of DROP) fs.rmSync(at(f), { force: true });
-  for (const f of OBFUSCATE) obfuscate(at(f));
   writeUiBuild(at('src/remote/ui/build.json'));
+  if (!PRODUCTION) {
+    // Build de dev: diz ao app onde fica o repositório (só o build de dev tem este arquivo).
+    fs.writeFileSync(at('dev.json'), JSON.stringify({ uiDir: path.join(root, 'src', 'remote', 'ui') }));
+    return;
+  }
+  for (const f of OBFUSCATE) obfuscate(at(f));
   const mainFiles = fs
     .readdirSync(at('src'))
     .filter((f) => f.endsWith('.js') && f !== 'preload.js')
@@ -107,27 +115,29 @@ function smokeTest(appPath) {
     electronVersion,
     asar: { unpackDir: 'node_modules/node-pty' },
     ignore: [/^\/dist/, /^\/docs/, /^\/vendor/, /^\/scripts/, /^\/test/, /^\/site/, /^\/\.github/, /^\/README\.md$/],
-    afterCopy: [protect],
+    afterCopy: [prepare],
   });
   const appPath = path.join(appDir, 'Mini Office.app');
 
-  await flipFuses(appPath, {
-    version: FuseVersion.V1,
-    resetAdHocDarwinSignature: true,
-    [FuseV1Options.RunAsNode]: false,
-    [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
-    [FuseV1Options.EnableNodeCliInspectArguments]: false,
-    [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
-    [FuseV1Options.OnlyLoadAppFromAsar]: true,
-    [FuseV1Options.EnableCookieEncryption]: true,
-  });
+  if (PRODUCTION)
+    await flipFuses(appPath, {
+      version: FuseVersion.V1,
+      resetAdHocDarwinSignature: true,
+      [FuseV1Options.RunAsNode]: false,
+      [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
+      [FuseV1Options.EnableNodeCliInspectArguments]: false,
+      [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
+      [FuseV1Options.OnlyLoadAppFromAsar]: true,
+      [FuseV1Options.EnableCookieEncryption]: true,
+    });
 
   // Assinatura ad-hoc do pacote inteiro: o Apple Silicon não abre binário sem assinatura válida.
   execFileSync('codesign', ['--force', '--deep', '--sign', '-', appPath], { stdio: 'inherit' });
   execFileSync('codesign', ['--verify', '--deep', '--strict', appPath], { stdio: 'inherit' });
 
   smokeTest(appPath);
-  console.log(`OK: ${path.relative(root, appPath)} (protegido, Fuses ligados, teste de abertura passou)`);
+  const kind = PRODUCTION ? 'produção: protegido, Fuses ligados' : 'dev: sem proteção, interface do celular lida do repositório';
+  console.log(`OK: ${path.relative(root, appPath)} (${kind}, teste de abertura passou)`);
 })().catch((err) => {
   console.error(err.message || err);
   process.exit(1);

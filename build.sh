@@ -1,19 +1,37 @@
 #!/bin/bash
 # Builds and installs Mini Office in a separate Terminal window, so the build
 # keeps running even when the app (and the agent that started it) is closed.
-#   ./build.sh        opens a new Terminal window and runs the build there
-#   ./build.sh --run  runs the build in the current shell (used by that window)
+# This is the dev build: no code protection, and the phone UI is read straight from
+# src/remote/ui in this repo. For the protected build, use ./build-production.sh.
+#   ./build.sh               opens a new Terminal window and runs the dev build there
+#   ./build.sh --production  same, with the protected build (used by build-production.sh)
+#   ./build.sh --run [...]   runs the build in the current shell (used by that window)
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 
-if [ "$1" != "--run" ]; then
+RUN=0
+PRODUCTION=0
+for arg in "$@"; do
+  case "$arg" in
+    --run) RUN=1 ;;
+    --production) PRODUCTION=1 ;;
+  esac
+done
+
+if [ "$RUN" = 0 ]; then
+  EXTRA=""
+  [ "$PRODUCTION" = 1 ] && EXTRA=" --production"
   osascript <<EOF >/dev/null
 tell application "Terminal"
-  do script "'$DIR/build.sh' --run"
+  do script "'$DIR/build.sh' --run$EXTRA"
   activate
 end tell
 EOF
-  echo "Build started in a new Terminal window."
+  if [ "$PRODUCTION" = 1 ]; then
+    echo "Production build started in a new Terminal window."
+  else
+    echo "Dev build started in a new Terminal window."
+  fi
   exit 0
 fi
 
@@ -38,6 +56,10 @@ if app_running; then
   fi
 fi
 
-npm run install:app || { echo "Build failed."; exit 1; }
+if [ "$PRODUCTION" = 1 ]; then
+  npm run install:app:production || { echo "Build failed."; exit 1; }
+else
+  npm run install:app || { echo "Build failed."; exit 1; }
+fi
 open "/Applications/Mini Office.app"
 echo "Mini Office installed and reopened."

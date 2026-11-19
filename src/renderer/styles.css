@@ -1339,10 +1339,6 @@ button.sb-item[aria-expanded='true'] {
   border-top: 1px solid var(--border);
 }
 
-#agent-form {
-  --page-w: 1080px;
-}
-
 #office-form .page-body textarea,
 .dialog .rules-box {
   resize: vertical;
@@ -2166,10 +2162,10 @@ button.sb-item[aria-expanded='true'] {
   color: var(--accent);
 }
 
+/* Fica no painel lateral, como uma das abas. */
 #board {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--bg);
@@ -2638,9 +2634,8 @@ button.sb-item[aria-expanded='true'] {
 }
 
 #notes {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--bg);
@@ -2792,23 +2787,24 @@ button.sb-item[aria-expanded='true'] {
 #notes-text {
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   margin: 0 16px 16px;
   padding: 12px 14px;
-  font: 14px/1.5 -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+  font-size: 14px;
   color: var(--text);
   background: var(--sidebar-bg);
   border: 1px solid var(--border);
   border-radius: 9px;
-  outline: none;
-  resize: none;
 }
 
-#notes-text:focus {
+#notes-text:focus-within {
   border-color: #3d414b;
 }
 
-#notes-text::placeholder {
-  color: var(--muted);
+#notes-text .cm-editor {
+  flex: 1;
+  min-height: 0;
 }
 
 /* Memória do Claude Code (por escritório, só leitura) */
@@ -3176,6 +3172,13 @@ button.sb-item[aria-expanded='true'] {
 
 .changes-head h2 {
   margin: 0;
+}
+
+.changes-repo {
+  max-width: 280px;
+  font-family: Menlo, monospace;
+  font-size: 12px;
+  align-self: center;
 }
 
 .changes-branch {
@@ -3613,3 +3616,299 @@ button.sb-item[aria-expanded='true'] {
     transition: none;
   }
 }
+
+/* ---------- Topo: botão do painel lateral ---------- */
+.tb-right {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+#side-toggle[aria-pressed='true'] {
+  background: var(--active);
+  color: var(--accent);
+}
+
+/* ---------- Painel lateral (página, quadro de tarefas e notas) ---------- */
+#side-panel {
+  position: relative;
+  flex-shrink: 0;
+  width: var(--side-w, 520px);
+  min-width: 300px;
+  max-width: 75vw;
+  display: flex;
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+}
+
+#side-panel[hidden] {
+  display: none;
+}
+
+#side-resizer {
+  position: absolute;
+  left: -3px;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 3;
+}
+
+#side-resizer:hover,
+#side-panel.resizing #side-resizer {
+  background: var(--accent);
+  opacity: 0.5;
+}
+
+/* Durante o arraste o iframe não pode engolir o mouse. */
+#side-panel.resizing #page-frame {
+  pointer-events: none;
+}
+
+.side-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.side-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 38px;
+  flex-shrink: 0;
+  padding: 0 6px 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.side-tabs .spacer,
+.page-head .spacer {
+  flex: 1;
+}
+
+.side-tabs [role='tab'] {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.side-tabs [role='tab']:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.side-tabs [role='tab'][aria-selected='true'] {
+  background: var(--active);
+  color: var(--text);
+}
+
+.side-tabs [role='tab']:disabled {
+  color: var(--off);
+  cursor: default;
+}
+
+.side-close,
+.page-head button {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.side-close {
+  font-size: 18px;
+}
+
+.side-close:hover,
+.page-head button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.side-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.side-view.hidden {
+  display: none;
+}
+
+.page-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 34px;
+  flex-shrink: 0;
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.page-head[hidden],
+#page-frame[hidden],
+#page-empty[hidden] {
+  display: none;
+}
+
+#page-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#page-frame {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  /* As páginas costumam assumir fundo branco; sem isso, texto escuro some no tema do app. */
+  background: #fff;
+}
+
+#page-empty {
+  margin: 0;
+  padding: 24px 20px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* ---------- Barra lateral esquerda retrátil ---------- */
+#sidebar.collapsed {
+  display: none;
+}
+
+#sidebar-toggle[aria-pressed='true'] {
+  color: var(--text);
+}
+
+/* ---------- Barra de ícones da direita (agente, mudanças e PRs) ---------- */
+#rail {
+  flex-shrink: 0;
+  width: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 0;
+  border-left: 1px solid var(--border);
+  background: var(--sidebar-bg);
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+#rail[hidden] {
+  display: none;
+}
+
+.rail-button {
+  position: relative;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+}
+
+.rail-button:hover {
+  background: var(--active);
+}
+
+.rail-button svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#rail-avatar {
+  overflow: hidden;
+}
+
+#rail-avatar img {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+
+.rail-sep {
+  flex-shrink: 0;
+  width: 24px;
+  height: 1px;
+  margin: 4px 0;
+  background: var(--border);
+}
+
+.rail-sep[hidden] {
+  display: none;
+}
+
+#rail-prs {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.rail-pr {
+  height: 40px;
+  --pr: var(--muted);
+}
+
+.rail-pr svg {
+  width: 15px;
+  height: 15px;
+}
+
+.rail-pr-num {
+  font-size: 9.5px;
+  line-height: 1;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  max-width: 34px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rail-pr-dot {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--pr);
+  box-shadow: 0 0 0 2px var(--sidebar-bg);
+}
+
+.rail-pr.checks-pass { --pr: var(--ok); }
+.rail-pr.checks-fail { --pr: #e5534b; }
+.rail-pr.checks-pending { --pr: #f2cf5b; }
+.rail-pr.checks-none .rail-pr-dot { display: none; }
+.rail-pr.draft { color: var(--muted); }

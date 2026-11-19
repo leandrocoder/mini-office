@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Notification, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification, powerSaveBlocker, protocol, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -28,6 +28,7 @@ const worktrees = require('./worktrees');
 const tokens = require('./tokens');
 const checkpoints = require('./checkpoints');
 const triggers = require('./triggers');
+const prs = require('./prs');
 const search = require('./search');
 const mcpAccess = require('./mcp-access');
 const toolRules = require('./tool-rules');
@@ -37,6 +38,10 @@ const remote = require('./remote');
 const { createUploads } = require('./uploads');
 const { createRemoteUi } = require('./remote-ui');
 const QRCode = require('qrcode');
+const pages = require('./pages');
+
+// O protocolo das páginas locais precisa ser registrado antes do app ficar pronto.
+pages.registerScheme(protocol);
 const { t } = i18n;
 
 let settings = null; // carregado no app.whenReady (precisa do userData)
@@ -367,6 +372,7 @@ const TEAM_TOOLS = [
   'read_notes',
   'edit_notes',
   'set_current_task',
+  'open_page',
 ];
 
 const mcpUrl = (agent) => `http://127.0.0.1:${hookPort}/mcp/${hookToken}/${agent.id}`;
@@ -583,6 +589,9 @@ function shellEnv() {
   env.TERM = 'xterm-256color';
   env.COLORTERM = 'truecolor';
   env.TERM_PROGRAM = 'MiniOffice';
+  // O Claude Code não conhece o MiniOffice e escreveria os links como texto puro; links longos
+  // quebram em várias linhas e o clique abre a URL cortada. Com OSC 8 a URL vai inteira.
+  env.FORCE_HYPERLINK = '1';
   if (!env.LANG) env.LANG = 'en_US.UTF-8';
   return env;
 }
@@ -847,6 +856,7 @@ function onHook(agentId, rawEvent) {
   checkBackground(agent);
   trackTeamState(agentId, event);
   trackWorkRepo(agent, event);
+  trackTouched(agent, event);
   // Subagente terminou (inclusive parado pela interface, se o Claude disparar o hook nesse caso).
   if (event.hook_event_name === 'SubagentStop' && background.close(agentId, event.agent_id)) sendBackground(agentId);
 
@@ -1344,8 +1354,51 @@ function teamTools(me) {
       },
       run: (args) => setCurrentTask(me, args),
     },
+    {
+      name: 'open_page',
+      description:
+        "Open a local HTML file in the page panel on the right side of your terminal in Mini Office, so the user can see it next to your session. Use it for small HTML pages you made to report on a task (a summary, a table, a chart). The panel reloads by itself when the file or the files next to it change, so you can keep updating it. Scripts and styles work, links to the web open in the browser. Relative paths are resolved from your project folder.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'Path of the .html file (absolute, relative to your project folder, or ~/...).' },
+        },
+        required: ['path'],
+        additionalProperties: false,
+      },
+      run: ({ path: file }) => openPage(me, file),
+    },
   ];
 }
+
+// ---------- Páginas no painel da direita ----------
+
+function openPage(agent, input) {
+  const file = pages.resolvePage(input, agent.cwd, os.homedir());
+  const url = pages.allow(file);
+  pages.watch(agent.id, file, (id) => send('page:changed', id));
+  send('page:open', agent.id, { url, file, name: path.basename(file) });
+  return `Opened ${file} in the page panel.`;
+}
+
+ipcMain.handle('page:openFile', (_e, id, input) => {
+  const agent = agents.find((a) => a.id === id);
+  if (!agent) return { error: 'agent not found' };
+  try {
+    return { message: openPage(agent, input) };
+  } catch (err) {
+    return { error: err.message };
+  }
+});
+
+ipcMain.on('page:close', (_e, id) => pages.unwatch(id));
+
+ipcMain.on('page:reveal', (_e, url) => {
+  try {
+    const file = pages.fromUrl(url);
+    if (file && /\.html?$/i.test(file)) shell.openPath(file);
+  } catch {}
+});
 
 function setCurrentTask(caller, { agent_id, text, url }) {
   const id = String(agent_id || '').trim();
@@ -1649,13 +1702,24 @@ function createWindow() {
 
   // Links nunca abrem dentro do app; vão para o navegador padrão.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
 
+  // Links dentro de uma página do painel: http(s) vai para o navegador; outra página
+  // local continua no painel.
+  win.webContents.on('will-frame-navigate', (e) => {
+    if (e.isMainFrame || e.url.startsWith(`${pages.SCHEME}:`) || e.url === 'about:blank') return;
+    e.preventDefault();
+    if (/^https?:\/\//i.test(e.url)) shell.openExternal(e.url);
+  });
+
   // Recarregar a janela (⌘R) recria a interface: encerra os processos
-  // para não deixar sessões do Claude rodando escondidas.
-  win.webContents.on('did-start-loading', killAll);
+  // para não deixar sessões do Claude rodando escondidas. Só o frame principal:
+  // o iframe do painel de páginas também carrega e não pode derrubar os agentes.
+  win.webContents.on('did-start-navigation', (e) => {
+    if (e.isMainFrame && !e.isSameDocument) killAll();
+  });
 
   // Voltou para a janela: o agente aberto já foi visto.
   win.on('focus', () => {
@@ -1728,6 +1792,34 @@ async function trackWorkRepo(agent, event) {
 }
 
 ipcMain.handle('git:repo', (_e, id) => workRepos.get(id) || null);
+
+// Arquivos que cada agente editou, por repositório, para as mudanças mostrarem só o que é
+// dele num escritório com vários repos: agent.touched = { [raiz]: { files: { rel: ms }, at } }.
+async function trackTouched(agent, event) {
+  if (event.hook_event_name !== 'PreToolUse') return;
+  const files = workdir.filesFromTool(event.tool_name, event.tool_input, event.cwd || agent.cwd);
+  let changed = false;
+  for (const file of files) {
+    const dir = workdir.existingDir(path.dirname(file));
+    const root = dir && (await repoRoot(dir));
+    if (!root) continue;
+    // A raiz vem do git sem links simbólicos (/tmp -> /private/tmp); o arquivo também.
+    const rel = path.relative(realPath(root), path.join(realPath(dir), path.relative(dir, file)));
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
+    const entry = ((agent.touched ||= {})[root] ||= { files: {} });
+    entry.files[rel.split(path.sep).join('/')] = entry.at = Date.now();
+    changed = true;
+  }
+  if (changed) saveAgents();
+}
+
+function realPath(p) {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return p;
+  }
+}
 
 // Repositório e branch de uma pasta. Fora de um repo, devolve só a pasta.
 ipcMain.handle('git:info', async (_e, dir) => {
@@ -1906,7 +1998,9 @@ ipcMain.handle('agents:reorder', (_e, ids) => {
 
 ipcMain.handle('agents:codexModels', () => providers.codexModels(codexHomes()));
 
-ipcMain.handle('agents:create', async (_e, { name, cwd, profession, instructions, appearance, provider, model, effort, isolated, command, toolRules: rules, removeFromProject }) => {
+ipcMain.handle('agents:create', (_e, def) => createAgent(def));
+
+async function createAgent({ name, cwd, profession, instructions, appearance, provider, model, effort, isolated, command, toolRules: rules, removeFromProject }) {
   const chosen = pick(provider, PROVIDERS) || 'claude';
   const agent = {
     id: crypto.randomUUID(),
@@ -1930,12 +2024,14 @@ ipcMain.handle('agents:create', async (_e, { name, cwd, profession, instructions
   saveAgents();
   const affected = project.changed ? runningClaudeIn(cwd, agent.id) : [];
   return { ...publicAgent(agent), worktreeError, affected, projectError: project.error };
-});
+}
 
 // Retorna a definição atualizada e se é preciso reiniciar a sessão
 // para as mudanças valerem.
 // O visual não exige reinício; nome, instruções, ferramenta, modelo e effort sim.
-ipcMain.handle('agents:update', async (_e, id, patch) => {
+ipcMain.handle('agents:update', (_e, id, patch) => updateAgent(id, patch));
+
+async function updateAgent(id, patch) {
   const agent = findAgent(id);
   if (!agent) return null;
   const name = patch.name !== undefined ? patch.name.trim() || agent.name : agent.name;
@@ -1979,7 +2075,7 @@ ipcMain.handle('agents:update', async (_e, id, patch) => {
   saveAgents();
   const affected = project.changed ? runningClaudeIn(agent.cwd, id) : [];
   return { agent: publicAgent(agent), needsRestart, worktreeError, affected, projectError: project.error };
-});
+}
 
 // ---------- Worktree por agente e mudanças ----------
 
@@ -2061,17 +2157,100 @@ async function toolEnv() {
   return { ...env, PATH: toolPath || env.PATH, GIT_TERMINAL_PROMPT: '0' };
 }
 
-async function agentChanges(id) {
+const TOUCH_GRACE_MS = 60 * 1000; // arquivo recém-editado pode ainda não ter mudado no disco
+const TOUCH_KEEP_MS = 12 * 60 * 60 * 1000; // repo sem nada pendente fica um tempo, para o push
+
+// Mudanças só nos arquivos que o agente editou num repo (outro que não o da pasta dele).
+// Arquivo que voltou a ficar igual sai da lista; o repo sai quando não sobra nada a fazer.
+async function touchedChanges(agent, root) {
+  const entry = agent.touched?.[root];
+  if (!entry || folderMissing(root)) return { error: 'notRepo' };
+  const result = await worktrees.changes({ dir: root, only: Object.keys(entry.files) });
+  if (result.error) return result;
+  const pending = new Set(result.files.flatMap((f) => [f.path, f.from].filter(Boolean)));
+  const now = Date.now();
+  for (const [file, at] of Object.entries(entry.files)) if (!pending.has(file) && now - at > TOUCH_GRACE_MS) delete entry.files[file];
+  result.gone =
+    !Object.keys(entry.files).length && !result.unpushed && (result.upstream || now - (entry.at || 0) > TOUCH_KEEP_MS);
+  return result;
+}
+
+// Repositórios com mudanças do agente: o da pasta dele (tudo, como sempre) e os outros em
+// que ele editou arquivos (só esses arquivos). root escolhe qual mostrar.
+async function agentRepos(agent) {
+  const dir = workDir(agent);
+  const mainRoot = folderMissing(dir) ? null : await repoRoot(dir);
+  const repos = mainRoot ? [{ root: mainRoot, main: true }] : [];
+  for (const root of Object.keys(agent.touched || {})) {
+    // O repo da pasta dele já aparece inteiro: não precisa guardar os arquivos.
+    if (root === mainRoot) delete agent.touched[root];
+    else repos.push({ root, main: false });
+  }
+  return repos;
+}
+
+function repoLabel(agent, root) {
+  const rel = path.relative(agent.cwd, root);
+  if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return rel;
+  return root.startsWith(os.homedir() + path.sep) ? '~' + root.slice(os.homedir().length) : root;
+}
+
+async function agentChanges(id, wanted) {
   const agent = findAgent(id);
   if (!agent) return null;
   const base = agent.isolated ? agent.worktree?.base : null;
-  const result = await worktrees.changes({ dir: workDir(agent), base });
-  return { ...result, isolated: !!agent.isolated, name: agent.name };
+  const repos = await agentRepos(agent);
+  const results = await Promise.all(
+    repos.map((r) => (r.main ? worktrees.changes({ dir: workDir(agent), base }) : touchedChanges(agent, r.root))),
+  );
+  const list = [];
+  let touchedChanged = false;
+  repos.forEach((r, i) => {
+    const res = results[i];
+    if (!r.main && (res.error || res.gone)) {
+      delete agent.touched[r.root];
+      touchedChanged = true;
+      return;
+    }
+    const label = r.main ? path.basename((agent.isolated && agent.worktree?.root) || r.root) : repoLabel(agent, r.root);
+    list.push({ ...r, result: res, label, count: res.files?.length || 0 });
+  });
+  if (touchedChanged || repos.some((r) => !r.main)) saveAgents();
+  if (!list.length) return { error: 'noRepoChanges', repos: [], name: agent.name };
+  const pick =
+    list.find((r) => r.root === wanted) || list.find((r) => r.main && (r.count || list.length === 1)) || list.find((r) => r.count) || list[0];
+  const { gone, ...result } = pick.result;
+  return {
+    ...result,
+    isolated: pick.main && !!agent.isolated,
+    own: !pick.main,
+    name: agent.name,
+    selected: pick.root,
+    repos: list.map(({ root, label, count, main }) => ({ root, label, count, main })),
+  };
 }
 
-async function changesAction(id, action, arg) {
+async function changesAction(id, action, arg, root) {
   const agent = findAgent(id);
   if (!agent) return { error: 'notFound' };
+  const main = (await agentRepos(agent)).find((r) => r.main);
+  if (root && root !== main?.root) {
+    // Outro repo do escritório: só os arquivos do agente entram no commit.
+    if (!agent.touched?.[root]) return { error: 'notFound' };
+    switch (action) {
+      case 'commit': {
+        const c = await touchedChanges(agent, root);
+        if (c.error) return c;
+        saveAgents();
+        return worktrees.commitAll(root, arg, [...new Set(c.files.flatMap((f) => [f.path, f.from].filter(Boolean)))]);
+      }
+      case 'push':
+        return worktrees.push(root, await toolEnv());
+      case 'pr':
+        return worktrees.createPr(root, { base: null, env: await toolEnv(), draft: settings.prDraft });
+    }
+    return { error: 'notWorktree' };
+  }
   const dir = workDir(agent);
   switch (action) {
     case 'commit':
@@ -2086,7 +2265,14 @@ async function changesAction(id, action, arg) {
   return { error: 'failed' };
 }
 
-ipcMain.handle('changes:get', (_e, id) => agentChanges(id));
+ipcMain.handle('changes:get', (_e, id, root) => agentChanges(id, root));
+
+// PRs abertos em seu nome no repositório do escritório do agente (barra da direita).
+ipcMain.handle('prs:list', async (_e, id, force) => {
+  const agent = findAgent(id);
+  if (!agent?.cwd) return { error: 'notFound', prs: [] };
+  return prs.list(agent.cwd, await toolEnv(), { force: !!force });
+});
 
 // ---------- Checkpoints: foto da pasta de trabalho a cada pedido ----------
 
@@ -2117,7 +2303,7 @@ ipcMain.handle('checkpoints:restore', async (_e, id, checkpointId) => {
   await checkpointing.get(id);
   return checkpoints.restore(workDir(agent), id, checkpointId, t('checkpoints.beforeRestore'), settings.checkpointsKeep);
 });
-ipcMain.handle('changes:run', (_e, id, action, arg) => changesAction(id, action, arg));
+ipcMain.handle('changes:run', (_e, id, action, arg, root) => changesAction(id, action, arg, root));
 
 // ---------- Memória do Claude Code (só leitura) ----------
 
@@ -2182,6 +2368,7 @@ ipcMain.handle('notes:setProject', (_e, cwd, text) => {
   if (text) projectNotes[cwd] = String(text);
   else delete projectNotes[cwd];
   saveAgents();
+  remoteNotify('notes:changed', [{ cwd }]);
 });
 
 ipcMain.handle('notes:setAgent', (_e, id, text) => {
@@ -2786,6 +2973,9 @@ function remoteNotify(channel, args) {
     case 'boards:updated':
     case 'boards:pending':
       return remoteHub.broadcast('boards');
+    case 'notes:changed':
+      if (args[0]?.cwd) remoteHub.broadcast('notes', { cwd: args[0].cwd });
+      return;
   }
 }
 
@@ -2798,6 +2988,8 @@ function remoteAgent(a) {
     cwd: a.cwd,
     office: officeName(a.cwd),
     provider: providerOf(a),
+    model: a.model || '',
+    effort: a.effort || '',
     appearance: a.appearance || null,
     running: on,
     activity: on ? activity.get(a.id) || null : null,
@@ -2836,6 +3028,29 @@ const uploads = () => (uploadsHub ||= createUploads(path.join(app.getPath('userD
 // Interface da página do celular, que o carregador no GitHub Pages baixa daqui.
 const remoteUi = createRemoteUi();
 
+// Escritórios onde o celular pode contratar: os que existem no app e ainda têm a pasta.
+function phoneOffices() {
+  const all = [...officeOrder, ...agents.map((a) => a.cwd), ...Object.keys(offices)];
+  return [...new Set(all)].filter((cwd) => typeof cwd === 'string' && cwd && !folderMissing(cwd));
+}
+
+// Campos do formulário do celular, já limpos (o resto da validação é do createAgent/updateAgent).
+function phoneAgentFields(body) {
+  const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+  const look = body.appearance;
+  const appearance = look && typeof look === 'object' && !Array.isArray(look) && JSON.stringify(look).length < 4000 ? look : null;
+  return {
+    name: text(body.name, 80).trim(),
+    profession: text(body.profession, 120),
+    instructions: text(body.instructions, 20000),
+    provider: text(body.provider, 20),
+    model: text(body.model, 80),
+    effort: text(body.effort, 20),
+    command: text(body.command, 1000),
+    ...(appearance ? { appearance } : {}),
+  };
+}
+
 function remoteApi() {
   const runningAgent = (id) => (running.has(id) ? findAgent(id) : null);
   return {
@@ -2846,7 +3061,7 @@ function remoteApi() {
     state: () => ({
       me: { name: me.name, appearance: me.appearance || null },
       offices: officeOrder,
-      officeNames: Object.fromEntries([...new Set(agents.map((a) => a.cwd))].map((cwd) => [cwd, officeName(cwd)])),
+      officeNames: Object.fromEntries([...new Set([...officeOrder, ...agents.map((a) => a.cwd)])].map((cwd) => [cwd, officeName(cwd)])),
       agents: agents.map(remoteAgent),
     }),
 
@@ -2948,6 +3163,49 @@ function remoteApi() {
       return { ok: true };
     },
 
+    // Opções do formulário de contratar e editar. A pasta não se escolhe no celular: o
+    // agente novo entra num escritório que já existe.
+    form: () => ({
+      offices: phoneOffices().map((cwd) => ({ cwd, name: officeName(cwd) })),
+      providers: PROVIDERS,
+      models: { claude: MODELS, codex: providers.codexModels(codexHomes()) },
+      efforts: EFFORTS,
+      defaults: { provider: settings.defaultProvider || 'claude', model: settings.defaultModel || '', effort: settings.defaultEffort || '' },
+    }),
+
+    profile(id) {
+      const agent = findAgent(id);
+      if (!agent) return null;
+      const a = publicAgent(agent);
+      const fields = ['name', 'cwd', 'profession', 'instructions', 'appearance', 'provider', 'model', 'effort', 'command', 'parked'];
+      return { ...Object.fromEntries(fields.map((k) => [k, a[k]])), office: officeName(a.cwd) };
+    },
+
+    // Contrata pelo celular. Como no app, o agente novo já começa trabalhando.
+    async create(body) {
+      const cwd = String(body.cwd || '');
+      if (!phoneOffices().includes(cwd)) return { error: 'noOffice' };
+      const fields = phoneAgentFields(body);
+      if (!fields.name) return { error: 'noName' };
+      if (!win) return { error: 'noWindow' };
+      const def = await createAgent({ ...fields, cwd, isolated: !!settings.worktreeDefault });
+      send('agent:added', def);
+      send('agent:autostart', def.id);
+      remoteAgentsChanged();
+      return { ok: true, id: def.id };
+    },
+
+    // Só mexe no que o formulário do celular mostra: worktree e bloqueios ficam como estão.
+    async update(id, body) {
+      if (!findAgent(id)) return null;
+      const fields = phoneAgentFields(body);
+      if (!fields.name) return { error: 'noName' };
+      const result = await updateAgent(id, fields);
+      send('agent:updated', result.agent, result.needsRestart);
+      remoteAgentsChanged();
+      return { ok: true, restarted: result.needsRestart };
+    },
+
     boards: () => ({
       offices: Object.keys(boards).map((cwd) => {
         const columns = boardColumns(cwd);
@@ -2967,6 +3225,22 @@ function remoteApi() {
         return { cwd, name: officeName(cwd), columns, cards };
       }),
     }),
+
+    // Notas do escritório (as mesmas do painel de notas do app).
+    notes(cwd) {
+      if (!offices[cwd]) return null;
+      return { cwd, text: projectNotes[cwd] || '' };
+    },
+
+    setNotes(cwd, rawText) {
+      if (!offices[cwd]) return null;
+      const text = cleanNotes(rawText);
+      if (text) projectNotes[cwd] = text;
+      else delete projectNotes[cwd];
+      saveAgents();
+      send('notes:changed', { cwd }, text);
+      return { ok: true };
+    },
 
     async startCard(cwd, id) {
       if (!boards[cwd]?.some((c) => c.id === id)) return null;
@@ -3025,6 +3299,7 @@ app.whenReady().then(async () => {
   if (process.platform === 'darwin' && fs.existsSync(APP_ICON)) app.dock?.setIcon(APP_ICON);
   loadSettings();
   loadUsage();
+  pages.handleProtocol(protocol, net);
   await startHookServer();
   loadAgents();
   loadRemoteToken();

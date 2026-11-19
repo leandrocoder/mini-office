@@ -29,7 +29,7 @@ body {
 
 body {
   min-height: 100vh;
-  padding-bottom: calc(64px + var(--safe-bottom));
+  padding-bottom: calc(16px + var(--safe-bottom));
 }
 
 button {
@@ -121,30 +121,33 @@ button.link.danger {
   background: var(--danger);
 }
 
+/* Menu do escritório, logo abaixo da barra de cima: agentes, tarefas e notas. */
 .tabs {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 10;
+  position: sticky;
+  top: var(--top-h, 52px);
+  z-index: 9;
   display: flex;
-  background: var(--panel);
-  border-top: 1px solid var(--border);
-  padding-bottom: var(--safe-bottom);
+  gap: 4px;
+  padding: 8px 16px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
 }
 
 .tabs button {
   flex: 1;
   background: none;
-  border: none;
-  border-radius: 0;
-  padding: 16px 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 7px 0;
+  font-size: 14px;
   color: var(--muted);
   font-weight: 600;
 }
 
 .tabs button.on {
-  color: var(--accent);
+  color: var(--text);
+  background: var(--active);
+  border-color: var(--border);
 }
 
 main {
@@ -266,6 +269,204 @@ main {
   50% {
     transform: scale(1.2);
   }
+}
+
+/* ---------- Lista de escritórios ---------- */
+
+.hero {
+  padding: 14px 2px 4px;
+}
+
+.hero-hi {
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.hero-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  color: var(--muted);
+}
+
+.pill {
+  flex: none;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--active);
+}
+
+.pill.urgent {
+  color: #fff;
+  background: var(--accent);
+}
+
+.office-card {
+  display: block;
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 14px 14px 12px;
+  text-align: left;
+  background: var(--panel);
+  border-radius: 16px;
+}
+
+.office-card.urgent {
+  border-color: var(--accent);
+}
+
+.office-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.office-name {
+  font-size: 17px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* O time que está no escritório: rola para o lado se não couber. */
+.team {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.team::-webkit-scrollbar {
+  display: none;
+}
+
+.member {
+  flex: none;
+  width: 66px;
+  text-align: center;
+}
+
+.member-face {
+  position: relative;
+  width: 52px;
+  margin: 0 auto;
+}
+
+.member .avatar {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+}
+
+.member.working .avatar {
+  border-color: var(--ok);
+}
+
+.member.urgent .avatar {
+  border-color: var(--accent);
+}
+
+.member-dot {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 2px solid var(--panel);
+  background: var(--muted);
+}
+
+.member.working .member-dot {
+  background: var(--ok);
+}
+
+.member.urgent .member-dot {
+  background: var(--accent);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.member-name {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.member.working .member-name,
+.member.urgent .member-name {
+  color: var(--text);
+}
+
+.office {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 12px;
+  text-align: left;
+  background: var(--panel);
+  border-radius: 12px;
+}
+
+.office-icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: var(--active);
+  font-size: 18px;
+}
+
+.chevron {
+  flex: none;
+  font-size: 22px;
+  color: var(--muted);
+}
+
+/* ---------- Notas do escritório ---------- */
+
+.notes {
+  padding-top: 8px;
+}
+
+.notes-text {
+  display: block;
+  width: 100%;
+  min-height: calc(100vh - var(--top-h, 52px) - 140px);
+  padding: 12px;
+  font: 15px/1.5 -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  resize: vertical;
+}
+
+.notes-text:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.notes-status {
+  min-height: 18px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: right;
 }
 
 /* ---------- Um agente ---------- */
@@ -406,17 +607,125 @@ main {
 /* ---------- Chat ---------- */
 
 body.with-composer {
-  padding-bottom: calc(72px + var(--safe-bottom));
+  padding-bottom: calc(var(--composer-h, 64px) + var(--kb, 0px) + 8px);
 }
 
-.agent-head .term-toggle {
+/* No chat, o cabeçalho do agente fica dentro da barra de cima, ao lado do voltar. */
+.top .agent-head {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  gap: 10px;
+}
+
+.top .agent-head .avatar {
+  width: 40px;
+  height: 40px;
+}
+
+.top .agent-name {
+  display: block;
+  font-size: 16px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-role {
+  font-size: 13px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.top .agent-head .agent-status,
+.top .agent-head .agent-task {
+  margin-top: 1px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* Bolinha da conexão flutuando no canto de baixo da foto. */
+.top .agent-head .avatar {
+  position: relative;
+  overflow: visible;
+}
+
+.top .agent-head .avatar img {
+  border-radius: 10px;
+}
+
+.top .agent-head .conn {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--panel);
+}
+
+.menu-btn {
   flex: none;
-  align-self: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: none;
+  border: none;
+  color: var(--text);
+  border-radius: 50%;
 }
 
-.agent-head .term-toggle.on {
-  border-color: var(--accent);
-  color: var(--accent);
+.menu-btn svg {
+  width: 22px;
+  height: 22px;
+}
+
+.menu-btn.on {
+  background: var(--active);
+}
+
+.agent-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  min-width: 190px;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.agent-menu button {
+  padding: 12px;
+  text-align: left;
+  font-size: 15px;
+  background: none;
+  border: none;
+  border-radius: 8px;
+  color: var(--text);
+}
+
+.agent-menu button.danger {
+  color: var(--danger);
+}
+
+/* No modo terminal, o terminal ocupa o lugar do chat. */
+.terminal-mode .chat,
+.terminal-mode .prompt {
+  display: none;
+}
+
+.terminal-mode .terminal:not(:empty) {
+  margin-top: 0;
 }
 
 .chat {
@@ -539,7 +848,7 @@ body.with-composer {
   position: fixed;
   left: 0;
   right: 0;
-  bottom: 0;
+  bottom: var(--kb, 0px);
   z-index: 10;
   display: flex;
   align-items: flex-end;
@@ -549,33 +858,78 @@ body.with-composer {
   border-top: 1px solid var(--border);
 }
 
+/* Com o teclado aberto a barra já está acima dele, sem a margem do fim da tela. */
+body.keyboard .composer-bar {
+  padding-bottom: 8px;
+}
+
+.composer-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+/* O clipe fica dentro do campo, no canto direito, como no WhatsApp. */
 .composer-bar textarea {
   flex: 1;
   min-width: 0;
   max-height: 140px;
-  padding: 10px 14px;
+  padding: 10px 44px 10px 14px;
   font: 16px/1.3 -apple-system, sans-serif; /* 16px: o iPhone não dá zoom no campo */
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 20px;
   resize: none;
+  scrollbar-width: none; /* rola, mas sem a barra aparecendo */
 }
 
-.composer-bar .send,
-.composer-bar .mic {
+.composer-bar textarea::-webkit-scrollbar {
+  display: none;
+}
+
+.field-icons {
+  position: absolute;
+  right: 4px;
+  bottom: 3px;
+  display: flex;
+}
+
+/* Com o microfone pequeno aparecendo, o texto deixa espaço para os dois ícones. */
+.composer-bar.more-voice-on textarea {
+  padding-right: 78px;
+}
+
+.composer-bar .attach,
+.composer-bar .more-voice {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: none;
+  border: none;
+  border-radius: 50%;
+}
+
+.composer-bar .action {
   flex: none;
   width: 42px;
   height: 42px;
   padding: 0;
+  display: grid;
+  place-items: center;
   border-radius: 50%;
-  font-size: 18px;
-}
-
-.composer-bar .send {
+  color: #fff;
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+}
+
+.composer-bar svg {
+  width: 22px;
+  height: 22px;
 }
 
 /* Vermelho pulsando enquanto escuta. */
@@ -680,15 +1034,6 @@ body.with-composer {
 
 /* ---------- Anexos ---------- */
 
-.composer-bar .attach {
-  flex: none;
-  width: 42px;
-  height: 42px;
-  padding: 0;
-  border-radius: 50%;
-  font-size: 18px;
-}
-
 /* Arquivos escolhidos, logo acima da barra de digitar. */
 .attach-tray {
   position: absolute;
@@ -779,4 +1124,95 @@ body.with-composer {
   background: rgba(0, 0, 0, 0.18);
   border-radius: 8px;
   overflow-wrap: anywhere;
+}
+
+/* ---------- Contratar e editar agente ---------- */
+
+.add-btn {
+  padding: 0 4px 4px;
+}
+
+.agent-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 24px;
+}
+
+.form-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-top: 8px;
+}
+
+.avatar.look {
+  width: 84px;
+  height: 84px;
+  border-radius: 16px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.field-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.field-pair {
+  display: flex;
+  gap: 8px;
+}
+
+.field-pair > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.agent-form input,
+.agent-form select,
+.agent-form textarea {
+  width: 100%;
+  font: inherit;
+  font-size: 16px; /* menos que 16px faz o iPhone dar zoom no campo */
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.agent-form textarea {
+  resize: vertical;
+  line-height: 1.4;
+}
+
+.agent-form input:focus,
+.agent-form select:focus,
+.agent-form textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.field-static {
+  padding: 10px 0;
+}
+
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 4px;
 }

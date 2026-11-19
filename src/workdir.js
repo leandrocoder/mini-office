@@ -28,6 +28,25 @@ function pathFromTool(tool, input = {}, cwd) {
   return path.resolve(cwd || '/', target);
 }
 
+// Arquivos que uma ferramenta de escrita vai mexer (absolutos), para as mudanças do agente.
+// O Bash fica de fora: não dá para saber com certeza o que um comando muda.
+function filesFromTool(tool, input = {}, cwd) {
+  let targets = [];
+  if (WRITE_TOOLS.has(tool)) targets = [input.file_path || input.notebook_path];
+  else if (tool === 'apply_patch' || tool === 'ApplyPatch') {
+    const patch = String(input.command || input.patch || input.input || '');
+    targets = [...patch.matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm)].map((m) => m[1]);
+  }
+  const home = require('os').homedir();
+  return [
+    ...new Set(
+      targets
+        .filter((x) => typeof x === 'string' && x.trim())
+        .map((x) => path.resolve(cwd || '/', x.trim().replace(/^~(?=\/|$)/, home))),
+    ),
+  ];
+}
+
 // Pasta existente mais próxima: um arquivo novo pode estar numa pasta que ainda não existe.
 function existingDir(p) {
   let dir = p;
@@ -41,4 +60,4 @@ function existingDir(p) {
   }
 }
 
-module.exports = { pathFromTool, existingDir };
+module.exports = { pathFromTool, filesFromTool, existingDir };

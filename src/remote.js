@@ -49,7 +49,11 @@ function createRemote({ api, send, drop }) {
     ['GET', /^\/api\/hello$/, () => api.hello()],
     ['POST', /^\/api\/ui$/, (_m, b) => api.ui(b)],
     ['GET', /^\/api\/state$/, () => api.state()],
+    ['GET', /^\/api\/form$/, () => api.form()],
+    ['POST', /^\/api\/agents$/, (_m, b) => api.create(b)],
     ['GET', /^\/api\/agents\/([\w-]+)$/, (m) => api.agent(m[1])],
+    ['GET', /^\/api\/agents\/([\w-]+)\/profile$/, (m) => api.profile(m[1])],
+    ['POST', /^\/api\/agents\/([\w-]+)\/profile$/, (m, b) => api.update(m[1], b)],
     ['POST', /^\/api\/agents\/([\w-]+)\/choose$/, (m, b) => api.choose(m[1], Number(b.option))],
     ['POST', /^\/api\/agents\/([\w-]+)\/keys$/, (m, b) => api.keys(m[1], b)],
     ['POST', /^\/api\/agents\/([\w-]+)\/message$/, (m, b) => api.message(m[1], String(b.text || ''))],
@@ -57,14 +61,20 @@ function createRemote({ api, send, drop }) {
     ['POST', /^\/api\/agents\/([\w-]+)\/start$/, (m, b) => api.start(m[1], !!b.resume)],
     ['POST', /^\/api\/agents\/([\w-]+)\/stop$/, (m) => api.stop(m[1])],
     ['GET', /^\/api\/boards$/, () => api.boards()],
+    ['POST', /^\/api\/notes\/get$/, (_m, b) => api.notes(String(b.cwd || ''))],
+    ['POST', /^\/api\/notes$/, (_m, b) => api.setNotes(String(b.cwd || ''), String(b.text ?? ''))],
     ['POST', /^\/api\/boards\/start$/, (_m, b) => api.startCard(String(b.cwd || ''), String(b.id || ''))],
   ];
 
   async function dispatch(method, pathname, body) {
+    let wrongMethod = false; // o mesmo caminho pode ter GET e POST
     for (const [verb, pattern, run] of routes) {
       const m = String(pathname).match(pattern);
       if (!m) continue;
-      if (method !== verb) return { status: 405, data: { error: 'failed' } };
+      if (method !== verb) {
+        wrongMethod = true;
+        continue;
+      }
       try {
         const result = await run(m, body && typeof body === 'object' ? body : {});
         if (result === null || result === undefined) return { status: 404, data: { error: 'notFound' } };
@@ -74,6 +84,7 @@ function createRemote({ api, send, drop }) {
         return { status: 500, data: { error: 'failed' } };
       }
     }
+    if (wrongMethod) return { status: 405, data: { error: 'failed' } };
     return { status: 404, data: { error: 'notFound' } };
   }
 

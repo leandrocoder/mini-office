@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const os = require('os');
 const path = require('path');
-const { pathFromTool, existingDir } = require('../src/workdir');
+const { pathFromTool, filesFromTool, existingDir } = require('../src/workdir');
 
 const CWD = '/work/acme';
 
@@ -32,4 +32,12 @@ test('codex patches and workdir', () => {
 
 test('existingDir walks up to a folder that exists', () => {
   assert.equal(existingDir(path.join(__dirname, 'nope', 'new.js')), __dirname);
+});
+
+test('filesFromTool lists every file a write touches', () => {
+  assert.deepEqual(filesFromTool('Edit', { file_path: 'api/a.js' }, CWD), ['/work/acme/api/a.js']);
+  const patch = '*** Begin Patch\n*** Update File: web/a.ts\n*** Move to: web/b.ts\n@@\n*** Add File: api/c.js\n+x\n*** Delete File: web/a.ts\n';
+  assert.deepEqual(filesFromTool('apply_patch', { command: patch }, CWD), ['/work/acme/web/a.ts', '/work/acme/web/b.ts', '/work/acme/api/c.js']);
+  assert.deepEqual(filesFromTool('Bash', { command: 'cd api && sed -i x a.js' }, CWD), []);
+  assert.deepEqual(filesFromTool('Read', { file_path: 'a.js' }, CWD), []);
 });

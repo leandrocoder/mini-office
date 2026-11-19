@@ -118,3 +118,24 @@ test('usa o prefixo escolhido no branch novo', async () => {
   const made = await wt.ensure({ baseDir, agent: { id: 'bbbb0000', name: 'Eva', cwd: root }, prefix: 'feature/' });
   assert.equal(made.branch, 'feature/eva-bbbb');
 });
+
+test('changes e commit só nos arquivos do agente (only)', async () => {
+  const { root } = repo();
+  fs.writeFileSync(path.join(root, 'web', 'a.txt'), 'agent\n');
+  fs.writeFileSync(path.join(root, 'web', 'mine.txt'), 'new\n');
+  fs.writeFileSync(path.join(root, 'other.txt'), 'someone else\n');
+  let c = await wt.changes({ dir: root, only: ['web/a.txt', 'web/mine.txt'] });
+  assert.deepEqual(c.files.map((f) => f.path).sort(), ['web/a.txt', 'web/mine.txt']);
+  assert.ok(!c.diff.includes('other.txt'));
+  assert.equal(c.dirty, true);
+
+  assert.deepEqual(await wt.commitAll(root, 'agent work', ['web/a.txt', 'web/mine.txt']), { ok: true });
+  assert.equal(sh(root, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort().join(','), 'web/a.txt,web/mine.txt');
+  assert.equal(sh(root, 'status', '--porcelain'), '?? other.txt');
+
+  c = await wt.changes({ dir: root, only: ['web/a.txt', 'web/mine.txt'] });
+  assert.equal(c.files.length, 0);
+  assert.equal(c.dirty, false);
+  assert.deepEqual((await wt.changes({ dir: root, only: [] })).files, []);
+  assert.deepEqual(await wt.commitAll(root, 'x', []), { error: 'nothingToCommit' });
+});
