@@ -1,16 +1,16 @@
 // Guarda os dados em arquivos pequenos, para uma alteração só regravar o que mudou
 // e um arquivo com problema não levar os outros junto.
 //
-// <userData>/store/
+// <data>/
 //   app.json                    me, officeOrder, agentOrder
 //   agents/<id>.json            um agente
 //   offices/<hash>/office.json  nome, descrição e notas do escritório
 //   offices/<hash>/board.json   cards do quadro (sem o texto longo)
 //   corrupt/                    arquivos que não deu para ler
-// <userData>/task-details/<cardId>.md   texto longo de um card
+//   task-details/<cardId>.md    texto longo de um card
 //
-// task-details fica fora de store/ porque store/ só passa a existir quando a migração
-// termina, e os cards não mudam de id quando a pasta do escritório é renomeada.
+// <data> é a pasta de dados do app (ver data-dir.js), que guarda também os ajustes e o resto.
+// O app.json marca que os dados já estão nesse formato: sem ele, vem do agents.json antigo.
 
 const fs = require('fs');
 const path = require('path');
@@ -214,19 +214,26 @@ function migrate(root, legacyFile, problems) {
   const check = readTree(tmp);
   if (check.problems.length) throw new Error(`migration: ${check.problems[0].file}: ${check.problems[0].reason}`);
   if (JSON.stringify(canonical(check.data)) !== JSON.stringify(canonical(source))) throw new Error('migration: data does not match');
-  fs.renameSync(tmp, root);
+  // app.json por último: até ele chegar, a próxima abertura refaz a migração.
+  const names = fs.readdirSync(tmp).sort((a, b) => (a === 'app.json') - (b === 'app.json'));
+  for (const name of names) {
+    fs.rmSync(path.join(root, name), { recursive: true, force: true });
+    fs.renameSync(path.join(tmp, name), path.join(root, name));
+  }
+  fs.rmSync(tmp, { recursive: true, force: true });
   keepLegacyFile(legacyFile, 'v1.bak');
 }
 
-function openStore(userData) {
-  const root = path.join(userData, 'store');
-  const detailsDir = path.join(userData, 'task-details');
-  const legacyFile = path.join(userData, 'agents.json');
+function openStore(root) {
+  const detailsDir = path.join(root, 'task-details');
+  const legacyFile = path.join(root, 'agents.json');
+  const activated = () => fs.existsSync(path.join(root, 'app.json'));
   const detailsFile = (cardId) => path.join(detailsDir, `${encodeURIComponent(cardId)}.md`);
   const problems = [];
   let legacyMode = false;
 
-  if (!fs.existsSync(root)) {
+  fs.mkdirSync(root, { recursive: true });
+  if (!activated()) {
     try {
       migrate(root, legacyFile, problems);
     } catch (err) {

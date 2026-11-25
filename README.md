@@ -10,7 +10,7 @@ pasta). Clicar no cabeçalho recolhe/expande o escritório. Escritórios e agent
 são reordenados arrastando (agentes só dentro do próprio escritório). A ordem e
 o estado recolhido ficam salvos.
 
-Agentes e escritórios ficam salvos em `~/Library/Application Support/mini-office/store/`
+Agentes e escritórios ficam salvos em `~/Library/Application Support/mini-office/data/`
 e voltam quando o app reabre (veja [Onde os dados ficam](#onde-os-dados-ficam)). As instruções vão para o Claude via
 `--append-system-prompt`, junto com o nome e a profissão.
 
@@ -33,6 +33,65 @@ roupa, sapatos e acessório), editado no formulário e mostrado na lista lateral
 A arte vem do [Habblaud](https://github.com/marmottajr/habblaud) (MIT), copiada
 em `vendor/habblaud/` e compilada pelo `npm run build:avatar` (roda sozinho
 antes do `npm start`).
+
+## Painel do escritório
+
+Clicar no nome do escritório na lista lateral abre o painel dele no centro, com a conversa na
+direita (a setinha ▾ continua recolhendo o escritório). Tudo do escritório fica ali: tarefas, notas,
+artefatos, memória do Claude, ajustes e "contratar". Esc ou × fecha o painel.
+
+A conversa tem uma barra em cima com o avatar e o nome do funcionário (clique abre a ficha dele) e
+um × que fecha a conversa, deixando o painel na tela toda. Clicar num funcionário traz a conversa de
+volta. A borda entre os dois arrasta para mudar a largura. Abrir outro funcionário com o painel
+aberto troca o painel para o escritório dele.
+
+- **Topo**: a sala desenhada com as cores do escritório, saudação, nome, descrição e pasta. Clicar
+  na sala abre o mapa dos escritórios já com esse escritório em foco.
+- **Números**: quem está trabalhando, tarefas abertas e concluídas hoje, PRs abertos (avisa se o CI
+  falha) e horas trabalhadas hoje com os tokens do dia.
+- **Visão geral**: um card por funcionário com status, o que está fazendo, horas do dia e tokens.
+  **Recado** manda um texto direto para ele sem abrir a conversa (entra como um pedido seu).
+  Ao lado, resumo do quadro, das últimas notas e dos PRs. **Mudanças** abre o diff do funcionário.
+- **Tarefas**: o quadro do escritório.
+- **Notas**: a lista de notas do escritório (veja [Notas](#notas)).
+- **Artefatos**: as páginas HTML de todos os funcionários do escritório, com o avatar de quem fez.
+  Clique abre a página ali mesmo; 📁 abre a pasta. Quando um funcionário usa `open_page`, o painel
+  abre nessa aba.
+- **Linha do tempo**: o que cada funcionário fez, com hora, agrupado por dia (chegou, ferramentas,
+  terminou, pediu aprovação, concluiu card, recebeu recado, saiu). Fica no aparelho, últimas 500.
+- **Funcionário do mês**: pódio e ranking do mês (10 pontos por card concluído, 1 ponto a cada 15
+  min trabalhados). O primeiro de cada escritório ganha uma 👑 na lista lateral.
+
+O relógio de ponto conta 10 s a cada 10 s em que o funcionário está trabalhando (mesmo critério do
+mapa) e guarda 70 dias no `data/ui.json`. O card ganha `doneAt` quando vai para Concluído.
+
+Outros recursos ligados ao painel:
+
+- **Paleta de comandos (⌘P)**: abre painel, quadro, notas, linha do tempo, ranking ou memória
+  de qualquer escritório, fala com ou inicia um funcionário, liga o modo foco, o som e mais.
+- **Modo foco**: o 🌙 na barra de baixo silencia o pulo no Dock e as notificações por 30 min, 1 h ou
+  2 h (cada clique avança). A bolinha na lista e o número no Dock continuam.
+- **Som**: um toque curto quando alguém termina ou chama você (Ajustes > Avisos, ou pela paleta).
+- **Confete** quando um card vai para Concluído.
+
+## Trabalho no automático
+
+- **Fila automática** (Ajustes do escritório): quem está no escritório e livre pega sozinho o próximo
+  card da coluna dele, de cima para baixo. Recorrentes e com gatilho seguem a agenda própria.
+- **Aprovar sem abrir a conversa**: quando alguém pede aprovação, o card dele no painel do
+  escritório e no mapa mostra o que ele quer rodar, com **Aprovar** e **Negar**. No macOS a
+  notificação também traz os dois botões. Aprovar escolhe o "Yes" do menu na tela; negar escolhe o
+  "No" (ele para e espera você dizer o que fazer). Pergunta comum continua pedindo a conversa.
+- **Alerta de travado**: ⚠️ na lista, no painel e no mapa quando o funcionário chama a mesma
+  ferramenta com a mesma coisa 5 vezes seguidas, ou passa 20 min sem nenhum sinal com a tela ainda
+  mostrando que está trabalhando. Avisa uma vez por notificação e some quando ele avança.
+- **Passagem de bastão** (no card, "Ao terminar"): até 4 etapas, por exemplo Ana e depois Você.
+  Quando quem está com o card termina, ele vai para a coluna do próximo com a última mensagem de
+  quem terminou e começa assim que o próximo ficar livre (inicia ele se estiver fora). "Você"
+  encerra a sequência.
+- **Expediente** (Ajustes do escritório): horário e dias da semana. No começo, quem está fora entra.
+  No fim, quem está livre sai e quem está no meio de um pedido sai quando terminar. Cada ponta vale
+  uma vez por dia, então dá para iniciar alguém fora do horário. Só funciona com o app aberto.
 
 ## Claude ou Codex
 
@@ -140,7 +199,7 @@ você já tem uma status line própria no `settings.json` (de qualquer perfil ou
 app não mexe nela e o agente não manda esses dados.
 
 O ✎ ao lado do nome (aparece ao passar o mouse) define uma label para a conta. Labels e
-últimos valores ficam em `~/Library/Application Support/mini-office/usage.json`.
+últimos valores ficam em `~/Library/Application Support/mini-office/data/usage.json`.
 
 ## Avisos
 
@@ -171,7 +230,7 @@ libere o Editor de Scripts em Ajustes do Sistema → Notificações.
 
 No formulário do agente, **Trabalhar num branch separado (git worktree)** dá ao agente uma cópia
 própria do repositório, num branch `mini-office/<nome>-<id>` criado a partir do branch em que a
-pasta estava. Ela fica em `~/Library/Application Support/mini-office/worktrees/`. Se a pasta do
+pasta estava. Ela fica em `~/Library/Application Support/mini-office/data/worktrees/`. Se a pasta do
 agente é uma subpasta do repositório, ele trabalha na mesma subpasta dentro da cópia. Assim dois
 agentes na mesma pasta não brigam por arquivos, index e branch. Ligar ou desligar começa uma
 conversa nova, porque a sessão fica ligada à pasta. Na primeira vez numa cópia nova o Claude
@@ -318,7 +377,7 @@ Segurança:
   HMAC dele. Sem o token não entra, e o celular só manda pedidos depois de conferir a prova do Mac.
   Se o signaling trocasse os SDPs para ficar no meio, os fingerprints vistos de cada lado seriam
   outros e as provas não bateriam.
-- O token e o id do Mac ficam em `~/Library/Application Support/mini-office/remote.json`.
+- O token e o id do Mac ficam em `~/Library/Application Support/mini-office/data/remote.json`.
   **Gerar código novo** troca o token e derruba na hora quem estava conectado.
 - Depende dos servidores gratuitos do PeerJS para os dois se encontrarem (e do relay quando a rede
   bloqueia a conexão direta). Se eles caírem, o celular não conecta até voltarem.
@@ -338,7 +397,7 @@ não reinicia a sessão.
 
 Você também tem um avatar, no rodapé da lista lateral. Clicar nele abre o editor de nome e
 aparência. Na primeira vez o nome é o primeiro nome da sua conta do macOS e a aparência é sorteada.
-Os dados ficam no `store/app.json` e valem para todos os escritórios.
+Os dados ficam no `data/app.json` e valem para todos os escritórios.
 
 ## Quadro de tarefas
 
@@ -420,36 +479,52 @@ A agenda fica no próprio card, no `board.json`.
 
 ## Onde os dados ficam
 
-Tudo fica em `~/Library/Application Support/mini-office/`, dividido em arquivos pequenos:
+Tudo que o app grava fica numa pasta só, `~/Library/Application Support/mini-office/data/`
+(no Windows, `%APPDATA%\mini-office\data\`; no Linux, `~/.config/mini-office/data/`), em JSON e
+Markdown que dá para abrir em qualquer editor:
 
 ```
-store/
+data/
+  settings.json               ajustes
   app.json                    seu perfil e a ordem dos agentes e escritórios
   agents/<id>.json            um agente
   offices/<hash>/office.json  nome, descrição e notas do escritório
   offices/<hash>/board.json   cards do quadro
+  task-details/<cardId>.md    texto longo de cada tarefa, em texto puro
+  ui.json                     painel: timeline, horas trabalhadas, larguras, aba aberta
+  usage.json                  consumo das contas
+  remote.json                 token do acesso pelo celular
+  artifacts/<agentId>/        páginas que os agentes geram
+  uploads/<agentId>/          arquivos mandados pelo celular
+  personas/<agentId>.md       persona da "Outra CLI"
+  worktrees/                  worktrees dos agentes
   corrupt/                    arquivos que não deu para ler
-task-details/<cardId>.md      texto longo de cada tarefa, em texto puro
 ```
 
-Salvar regrava só os arquivos que mudaram. Um arquivo ilegível vai para `store/corrupt/`, o app avisa
+O resto da pasta `mini-office/` (Cache, Local Storage, GPUCache...) é do Electron e não guarda dados
+seus. Para fazer backup, basta copiar a `data/`. As conversas com os agentes ficam no Claude Code
+(`~/.claude/projects/`), fora do app.
+
+Versões antigas guardavam esses arquivos soltos em `mini-office/` e os agentes em `mini-office/store/`.
+Na primeira abertura o app move tudo para `data/`. Worktrees antigas ficam onde estão, porque o git
+guarda o caminho delas; as novas já vão para `data/worktrees/`.
+
+Salvar regrava só os arquivos que mudaram. Um arquivo ilegível vai para `data/corrupt/`, o app avisa
 e carrega todo o resto. Na primeira abertura, o antigo `agents.json` é convertido e fica guardado como
 `agents.json.v1.bak`. Se a conversão falhar, o app continua usando o `agents.json` e tenta de novo na
 próxima abertura.
 
 ## Notas
 
-Texto livre, com um espaço para cada projeto e um para cada agente. Salva sozinho enquanto
-você digita.
+Cada escritório tem uma lista de notas, na aba **Notas** do painel do escritório. Cada nota mostra
+o avatar de quem escreveu (você ou um funcionário); a primeira linha vira o título. **+ Nova nota**
+cria uma nota sua, e uma nota nova deixada vazia some. As bolinhas em cima da lista filtram por
+autor. `⋯` → **Notas…** no card do funcionário abre a lista já filtrada nas notas dele. Salva
+sozinho enquanto você digita.
 
-- **Notas do projeto:** ícone de folha no cabeçalho do escritório. Em cima do texto fica a
-  lista, com a carinha, dos agentes que têm notas próprias. Clicar em um abre as notas dele.
-- **Notas do agente:** `⋯` → **Notas…** no card do agente. O botão **← Notas do projeto**
-  volta para as notas da pasta dele.
-
-As notas do projeto ficam no `office.json` e as do agente no arquivo dele. As do projeto acompanham a pasta se ela for renomeada, e as
-do agente são apagadas se ele for demitido, com um aviso na confirmação. Os agentes não leem
-as notas.
+As notas ficam no `office.json` do escritório, acompanham a pasta se ela for renomeada e continuam
+lá se o autor for demitido. As notas antigas (um texto por projeto e um por agente) viram notas da
+lista na primeira abertura, com o autor certo.
 
 ## Memória do Claude
 
@@ -489,9 +564,11 @@ Cada agente recebe estas ferramentas do Mini Office (MCP, sem pedir aprovação)
 - `move_task`: move um card para To-do, Feito, a coluna do humano ou a de um agente.
   Mover para a coluna de um agente não começa a tarefa;
 - `delete_task`: apaga um card e os detalhes dele;
-- `read_notes` / `edit_notes`: leem e editam notas (as do próprio agente, as do
-  projeto, as de outro agente pelo id ou as de outro projeto pela pasta). A edição
-  troca o texto todo ou acrescenta no fim, e a tela de notas atualiza na hora.
+- `read_notes` / `edit_notes`: leem e escrevem as notas do escritório (ou de outro
+  escritório pela pasta). Sem `note_id`, `edit_notes` cria uma nota nova com o agente
+  como autor; com `note_id` troca o texto todo, acrescenta no fim ou apaga (texto
+  vazio). Em Ajustes → Agentes você escolhe se o agente mexe só nas notas que ele
+  escreveu, em todas do escritório dele ou nas de qualquer escritório.
 - `set_current_task`: define a tarefa atual (texto curto + link opcional) que aparece
   embaixo do nome de um agente. Sem `agent_id` é a do próprio agente; com o id, a de
   um colega. Texto e link vazios limpam.
@@ -607,7 +684,7 @@ O ⚙︎ no topo da lista (ou `⌘,`) abre os ajustes do app:
 - **Avisos**: liga ou desliga o número no Dock, o ícone pulando e a notificação
   do sistema. O balão 💬 no avatar e o ícone no card aparecem sempre.
 
-Os ajustes ficam em `~/Library/Application Support/mini-office/settings.json`.
+Os ajustes ficam em `~/Library/Application Support/mini-office/data/settings.json`.
 **Restaurar padrões** volta para os valores do `config.json`.
 
 ### `config.json`

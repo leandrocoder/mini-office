@@ -5,7 +5,7 @@ const Avatar = HabblaudAvatar;
 // id -> { def, running, term?, fit?, el?, item }
 const agents = new Map();
 let offices = {}; // cwd -> { name, description, collapsed }
-let projectNotes = {}; // cwd -> notas do projeto
+let projectNotes = {}; // cwd -> lista de notas [{ id, author, authorName, text, createdAt, updatedAt }]
 let officeOrder = []; // ordem dos escritórios (cwds)
 let pendingOffices = new Set(); // pastas com tarefa ainda não concluída
 let missingFolders = new Set(); // cwds que não existem mais: os agentes deles não iniciam
@@ -41,7 +41,7 @@ const THEME = {
   brightWhite: '#ffffff',
 };
 
-const LAST_ACTIVE_KEY = 'mini-office:lastActive';
+const LAST_ACTIVE_KEY = 'lastActive';
 
 // ---------- Idioma ----------
 
@@ -157,7 +157,7 @@ function renderItem(agent) {
     item.innerHTML = `
       <span class="avatar"><img alt="" draggable="false" /><span class="coffee" data-i18n-title="agent.idle">${COFFEE_SVG}</span></span>
       <div class="info">
-        <div class="name-row"><span class="name"></span><span class="provider-tag" hidden>Codex</span><span class="bg-tasks" hidden></span></div>
+        <div class="name-row"><span class="name"></span><span class="provider-tag" hidden>Codex</span><span class="bg-tasks" hidden></span><span class="stuck-tag" hidden>⚠️</span></div>
         <div class="profession"><span class="level"></span><span class="role"></span></div>
         <div class="activity"></div>
         <a class="task-tag" hidden></a>
@@ -209,6 +209,10 @@ function renderItem(agent) {
   item.classList.toggle('running', agent.running);
   item.classList.toggle('attention', !!agent.attention);
   paintNews(item.querySelector('.news'), agent.attention);
+  const stuckTag = item.querySelector('.stuck-tag');
+  stuckTag.hidden = !(agent.running && agent.stuck);
+  stuckTag.title = agent.stuck ? t(`stuck.title.${agent.stuck}`) : '';
+  item.classList.toggle('stuck', !stuckTag.hidden);
   paintBackground(item.querySelector('.bg-tasks'), agent.running ? agent.background : []);
 
   const sig = JSON.stringify(def.appearance);
@@ -220,8 +224,9 @@ function renderItem(agent) {
       console.warn('falha ao desenhar avatar', err);
     }
   }
-  if (def.id === activeId) renderRail();
+  if (def.id === activeId) paintConvoBar();
   paintOfficeLights();
+  OfficeMap.refresh();
 }
 
 // Ícone do lado do card quando o agente tem algo novo para você.
@@ -266,12 +271,12 @@ function officeOf(cwd) {
   return offices[cwd] || { name: basename(cwd), description: '' };
 }
 
-const hasProjectNotes = (cwd) => !!projectNotes[cwd]?.trim();
+const hasProjectNotes = (cwd) => !!projectNotes[cwd]?.length;
 
 // Sem agentes, o escritório fica enquanto tiver tarefa pendente ou nota. O que está
 // aberto também fica, para não sumir na sua frente: ele sai ao fechar, se não sobrar nada.
 function keepsEmptyOffice(cwd) {
-  return pendingOffices.has(cwd) || hasProjectNotes(cwd) || boardCwd === cwd || notesView?.cwd === cwd;
+  return pendingOffices.has(cwd) || hasProjectNotes(cwd) || boardCwd === cwd || notesCwdOpen === cwd || OfficeHubOpenCwd() === cwd;
 }
 
 // Escritórios na ordem em que apareceram, cada um com seus agentes.
@@ -283,7 +288,7 @@ function groupedAgents() {
     if (!groups.has(cwd)) groups.set(cwd, []);
     groups.get(cwd).push(agent);
   }
-  for (const cwd of [...pendingOffices, ...Object.keys(projectNotes), boardCwd, notesView?.cwd]) {
+  for (const cwd of [...pendingOffices, ...Object.keys(projectNotes), boardCwd, notesCwdOpen, OfficeHubOpenCwd()]) {
     if (cwd && !groups.has(cwd)) groups.set(cwd, []);
   }
   for (const [cwd, list] of groups) if (!list.length && !keepsEmptyOffice(cwd)) groups.delete(cwd);
@@ -319,7 +324,7 @@ function renderOfficeLeftovers(cwd) {
   link.type = 'button';
   link.className = 'office-leftovers';
   link.textContent = label;
-  link.addEventListener('click', () => (tasks ? toggleBoard(cwd) : toggleProjectNotes(cwd)));
+  link.addEventListener('click', () => (tasks ? openBoard(cwd) : openNotes({ cwd })));
   row.append(link);
   return [row];
 }
@@ -361,7 +366,7 @@ function layoutSidebar() {
       });
       section.querySelector('.o-notes').addEventListener('click', (ev) => {
         ev.stopPropagation();
-        toggleProjectNotes(cwd);
+        openNotes({ cwd });
       });
       section.querySelector('.o-memory').addEventListener('click', (ev) => {
         ev.stopPropagation();
@@ -369,13 +374,18 @@ function layoutSidebar() {
       });
       section.querySelector('.o-board').addEventListener('click', (ev) => {
         ev.stopPropagation();
-        toggleBoard(cwd);
+        openBoard(cwd);
       });
       section.querySelector('.o-edit').addEventListener('click', (ev) => {
         ev.stopPropagation();
         openOfficeForm(cwd);
       });
-      section.querySelector('.office-head').addEventListener('click', () => toggleOffice(cwd));
+      // O nome abre o painel do escritório; a setinha recolhe e expande.
+      section.querySelector('.o-toggle').addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        toggleOffice(cwd);
+      });
+      section.querySelector('.office-head').addEventListener('click', () => OfficeHub.toggle(cwd));
       setupOfficeDrag(section, cwd);
       officeEls.set(cwd, section);
     }
@@ -391,7 +401,7 @@ function layoutSidebar() {
     const warn = section.querySelector('.o-warn');
     warn.hidden = !missing;
     warn.setAttribute('aria-label', t('office.folderMissing'));
-    section.querySelector('.office-head').title = [office.name, office.description, cwd, missing && t('office.folderMissing')]
+    section.querySelector('.office-head').title = [office.name, office.description, cwd, missing && t('office.folderMissing'), t('office.openHub')]
       .filter(Boolean)
       .join('\n\n');
     section.querySelector('ul').replaceChildren(...(list.length ? list.map((a) => a.item) : renderOfficeLeftovers(cwd)));
@@ -400,6 +410,7 @@ function layoutSidebar() {
   paintOfficeLights();
   refreshBoard();
   refreshNotes();
+  if (typeof OfficeHub !== 'undefined') OfficeHub.refresh();
 }
 
 function setMissingFolders(folders) {
@@ -599,7 +610,7 @@ function ensureTerminal(agent) {
 
   term.attachCustomKeyEventHandler((ev) => {
     // Atalhos do app não vão para o terminal.
-    if (ev.metaKey && ['t', ',', '[', ']', 'k'].includes(ev.key)) return false;
+    if (ev.metaKey && ['t', ',', '[', ']', 'k', 'p'].includes(ev.key)) return false;
     if (ev.ctrlKey && ev.key === 'k') return false; // abre a busca de agentes
     // Shift+Enter = nova linha no Claude Code (envia ESC + CR).
     if (ev.key === 'Enter' && ev.shiftKey && !ev.metaKey && !ev.ctrlKey) {
@@ -655,18 +666,18 @@ function pageLinkProvider(term, agent) {
 
 const sidebarEl = document.getElementById('sidebar');
 const sidebarToggle = document.getElementById('sidebar-toggle');
-const SIDEBAR_HIDDEN_KEY = 'mini-office:sidebar-hidden';
+const SIDEBAR_HIDDEN_KEY = 'sidebar-hidden';
 
 function setSidebarHidden(hidden) {
   sidebarEl.classList.toggle('collapsed', hidden);
   sidebarToggle.setAttribute('aria-pressed', String(!hidden));
   try {
-    localStorage.setItem(SIDEBAR_HIDDEN_KEY, hidden ? '1' : '');
+    window.api.ui.set(SIDEBAR_HIDDEN_KEY, hidden || null);
   } catch {}
 }
 
 try {
-  if (localStorage.getItem(SIDEBAR_HIDDEN_KEY)) setSidebarHidden(true);
+  if (window.api.ui.get(SIDEBAR_HIDDEN_KEY)) setSidebarHidden(true);
 } catch {}
 
 sidebarToggle.addEventListener('click', () => {
@@ -674,167 +685,323 @@ sidebarToggle.addEventListener('click', () => {
   focusActive();
 });
 
-// ---------- Painel lateral (página, quadro de tarefas e notas) ----------
-// Abre pelo botão do topo. Fica ao lado do terminal, que continua usável.
+// ---------- Conversa (direita) e painel do escritório (centro) ----------
+// Com o painel do escritório aberto, a conversa fica na direita. Os dois fecham: a conversa
+// pelo × da barra dela, o painel pelo × dele. Clicar num funcionário traz a conversa de volta.
 
-const sidePanel = document.getElementById('side-panel');
-const sideToggle = document.getElementById('side-toggle');
-const sidePageEl = document.getElementById('side-page');
-const pageFrame = document.getElementById('page-frame');
-const SIDE_WIDTH_KEY = 'mini-office:side-width';
-const SIDE_TAB_KEY = 'mini-office:side-tab';
-let sideTab = null; // 'page' | 'board' | 'notes' quando aberto
+const mainEl = document.getElementById('main');
+const convoEl = document.getElementById('convo');
+const nothingEl = document.getElementById('nothing-open');
+const MAP_WIDTH_KEY = 'map-width';
+const HUB_WIDTH_KEY = 'hub-width';
+let convoOpen = true;
 
 const activeCwd = () => agents.get(activeId)?.def.cwd || null;
+// O painel é carregado depois deste arquivo.
+const OfficeHubOpenCwd = () => (typeof OfficeHub !== 'undefined' ? OfficeHub.current() : null);
 
-function lastSideTab() {
-  try {
-    return localStorage.getItem(SIDE_TAB_KEY) || 'board';
-  } catch {
-    return 'board';
-  }
+function paintLayout() {
+  const hub = !!OfficeHubOpenCwd();
+  mainEl.classList.toggle('hub-split', hub && convoOpen);
+  mainEl.classList.toggle('hub-full', hub && !convoOpen);
+  mainEl.classList.toggle('convo-off', !convoOpen);
+  convoEl.hidden = !convoOpen;
+  nothingEl.hidden = convoOpen || hub || OfficeMap.isOpen();
+  window.api.setViewing(convoOpen ? activeId : null);
+  paintConvoBar();
+  requestAnimationFrame(() => agents.get(activeId)?.fit?.fit());
 }
 
-// Mostra o painel na aba pedida. Quem abre o quadro ou as notas já preparou o conteúdo.
-function showSide(tab) {
-  sideTab = tab;
-  try {
-    localStorage.setItem(SIDE_TAB_KEY, tab);
-  } catch {}
-  sidePanel.hidden = false;
-  sideToggle.setAttribute('aria-pressed', 'true');
-  sidePageEl.classList.toggle('hidden', tab !== 'page');
-  if (tab !== 'board') closeBoard();
-  if (tab !== 'notes') closeNotes();
-  renderSideTabs();
-  renderPage();
+function setConvoOpen(on) {
+  if (convoOpen === on) return;
+  convoOpen = on;
+  paintLayout();
+  if (on) focusActive();
 }
 
-function closeSide() {
-  if (!sideTab) return;
-  sideTab = null;
-  closeBoard();
-  closeNotes();
-  sidePanel.hidden = true;
-  sideToggle.setAttribute('aria-pressed', 'false');
-  renderPage();
-  focusActive();
+function paintConvoBar() {
+  const agent = agents.get(activeId);
+  document.getElementById('convo-bar').hidden = !agent;
+  if (!agent) return;
+  const img = document.getElementById('convo-avatar');
+  const src = agent.item.querySelector('.avatar img').src;
+  if (img.src !== src) img.src = src;
+  document.getElementById('convo-name').textContent = agent.def.name;
+  document.getElementById('convo-office').textContent = officeOf(agent.def.cwd).name;
 }
+
+document.getElementById('convo-office').addEventListener('click', () => {
+  const cwd = activeCwd();
+  if (cwd) OfficeHub.open(cwd);
+});
+document.getElementById('convo-close').addEventListener('click', () => setConvoOpen(false));
 
 function focusActive() {
+  if (!convoOpen) return;
   const agent = agents.get(activeId);
   if (agent?.running) agent.term?.focus();
   else if (agent) awayStart.focus();
 }
 
-// Abre uma aba pelo nome, com o conteúdo do agente ativo.
-function openSideTab(tab, { focus = true } = {}) {
-  const cwd = activeCwd() || [...officeEls.keys()][0];
-  if (tab === 'board' && cwd) return openBoard(cwd, { focus });
-  if (tab === 'notes' && cwd) return openNotes({ cwd }, { focus });
-  showSide('page');
+try {
+  const w = parseInt(window.api.ui.get(HUB_WIDTH_KEY), 10);
+  if (w > 0) mainEl.style.setProperty('--hub-w', `${w}px`);
+} catch {}
+
+document.getElementById('hub-resizer').addEventListener('pointerdown', (ev) => {
+  ev.preventDefault();
+  const handle = ev.currentTarget;
+  handle.setPointerCapture(ev.pointerId);
+  mainEl.classList.add('hub-resizing');
+  const box = mainEl.getBoundingClientRect();
+  let width = document.getElementById('hub').offsetWidth;
+  const move = (e) => {
+    width = Math.round(Math.min(box.width - 320, Math.max(360, e.clientX - box.left)));
+    mainEl.style.setProperty('--hub-w', `${width}px`);
+  };
+  const up = () => {
+    mainEl.classList.remove('hub-resizing');
+    handle.removeEventListener('pointermove', move);
+    handle.removeEventListener('pointerup', up);
+    try {
+      window.api.ui.set(HUB_WIDTH_KEY, width);
+    } catch {}
+    agents.get(activeId)?.fit?.fit();
+  };
+  handle.addEventListener('pointermove', move);
+  handle.addEventListener('pointerup', up);
+});
+
+// Partes do painel (quadro, notas, artefatos): ficam guardadas aqui quando a aba não está aberta.
+const hubPartsEl = document.getElementById('hub-parts');
+
+function unmountHubParts() {
+  closeBoard();
+  closeNotes();
+  closeArtifacts();
 }
 
-function toggleSide() {
-  if (sideTab) closeSide();
-  else openSideTab(lastSideTab());
+// ---------- Mapa dos escritórios ----------
+
+const mapToggle = document.getElementById('map-toggle');
+
+// Mesmo critério dos cards: fora, chamando (pedido de aprovação ou aviso), livre ou trabalhando.
+function mapStatus(agent) {
+  if (!agent.running) return 'away';
+  const key = agent.activity?.key;
+  if (key === 'approval' || key === 'calling' || agent.attention === 'approval' || agent.attention === 'question') return 'calling';
+  if ((!key || IDLE_KEYS.has(key)) && !agent.background?.length) return 'idle';
+  return 'working';
 }
 
-function renderSideTabs() {
-  const hasCwd = !!(activeCwd() || officeEls.size);
-  for (const btn of sidePanel.querySelectorAll('[role="tab"]')) {
-    btn.setAttribute('aria-selected', String(btn.dataset.tab === sideTab));
-    if (btn.dataset.tab !== 'page') btn.disabled = !hasCwd;
-  }
+function mapDoing(agent) {
+  if (!agent.running || !agent.activity) return '';
+  if (IDLE_KEYS.has(agent.activity.key) && !agent.background?.length) return '';
+  return `${agent.activity.emoji} ${agent.activity.text}`;
 }
 
-// Trocou de agente com o painel aberto: o quadro e as notas passam para o projeto dele.
-function followSidePanel(agent) {
-  const cwd = agent.def.cwd;
-  if (sideTab === 'board' && boardCwd !== cwd) openBoard(cwd, { focus: false });
-  else if (sideTab === 'notes' && notesView?.cwd && notesView.cwd !== cwd) openNotes({ cwd }, { focus: false });
-  else if (sideTab === 'notes' && notesView?.agentId && agents.get(notesView.agentId)?.def.cwd !== cwd) {
-    openNotes({ cwd }, { focus: false });
-  }
-  renderSideTabs();
-  renderPage();
+OfficeMap.init({
+  root: document.getElementById('office-map'),
+  t,
+  getRooms: () =>
+    [...groupedAgents()].map(([cwd, list]) => ({
+      key: cwd,
+      name: officeOf(cwd).name,
+      look: officeOf(cwd).look,
+      agents: list.map((agent) => ({
+        id: agent.def.id,
+        name: agent.def.name,
+        profession: agent.def.profession || '',
+        appearance: agent.def.appearance,
+        status: mapStatus(agent),
+        doing: mapDoing(agent),
+        approval: agent.running && agent.attention === 'approval',
+        stuck: (agent.running && agent.stuck) || null,
+      })),
+    })),
+  onOpen: (id) => activate(id),
+  onAnswer: (id, allow) => answerApproval(id, allow),
+  onToggle: (on) => {
+    mapToggle.setAttribute('aria-pressed', String(on));
+    mainEl.classList.toggle('map-split', on);
+    paintLayout();
+    if (!on && !memoryCwd) focusActive();
+  },
+});
+
+// Aprovar ou negar pelo painel ou pelo mapa, sem abrir a conversa. Devolve a mensagem de erro, se houver.
+async function answerApproval(id, allow) {
+  const { error } = await window.api.answerApproval(id, allow).catch(() => ({ error: 'failed' }));
+  return error ? t(`approve.error.${error === 'notRunning' ? 'notRunning' : error === 'noMenu' ? 'noMenu' : 'failed'}`) : null;
 }
 
-sideToggle.addEventListener('click', toggleSide);
-document.getElementById('side-close').addEventListener('click', closeSide);
-for (const btn of sidePanel.querySelectorAll('[role="tab"]')) {
-  btn.addEventListener('click', () => {
-    if (btn.dataset.tab !== sideTab) openSideTab(btn.dataset.tab);
-  });
+// O mapa divide a tela principal: mapa na esquerda, conversa do funcionário na direita.
+try {
+  const w = parseInt(window.api.ui.get(MAP_WIDTH_KEY), 10);
+  if (w > 0) mainEl.style.setProperty('--map-w', `${w}px`);
+} catch {}
+
+document.getElementById('map-resizer').addEventListener('pointerdown', (ev) => {
+  ev.preventDefault();
+  const handle = ev.currentTarget;
+  handle.setPointerCapture(ev.pointerId);
+  mainEl.classList.add('map-resizing');
+  const box = mainEl.getBoundingClientRect();
+  let width = document.getElementById('office-map').offsetWidth;
+  const move = (e) => {
+    width = Math.round(Math.min(box.width - 280, Math.max(280, e.clientX - box.left)));
+    mainEl.style.setProperty('--map-w', `${width}px`);
+  };
+  const up = () => {
+    mainEl.classList.remove('map-resizing');
+    handle.removeEventListener('pointermove', move);
+    handle.removeEventListener('pointerup', up);
+    try {
+      window.api.ui.set(MAP_WIDTH_KEY, width);
+    } catch {}
+  };
+  handle.addEventListener('pointermove', move);
+  handle.addEventListener('pointerup', up);
+});
+
+mapToggle.addEventListener('click', () => {
+  if (OfficeMap.isOpen()) return OfficeMap.close();
+  OfficeHub.close({ focus: false });
+  OfficeMap.open();
+});
+// ---------- Artefatos: as páginas HTML que os funcionários do escritório salvaram ----------
+// Aba do painel do escritório. Um clique abre a página ali mesmo; o funcionário também abre
+// uma página com a ferramenta open_page.
+
+const artifactsEl = document.getElementById('artifacts');
+const pageFrame = document.getElementById('page-frame');
+const pageView = document.getElementById('page-view');
+const pageEmpty = document.getElementById('page-empty');
+let artifactsCwd = null; // escritório com a aba aberta
+let pageAgent = null; // funcionário cuja página está na tela
+let artifactsLoad = 0;
+
+function mountArtifacts(container, cwd) {
+  if (artifactsEl.parentElement !== container) container.replaceChildren(artifactsEl);
+  artifactsEl.classList.remove('hidden');
+  if (pageAgent && agents.get(pageAgent)?.def.cwd !== cwd) pageAgent = null;
+  if (artifactsCwd === cwd) return;
+  artifactsCwd = cwd;
+  renderPage(true);
+}
+
+function closeArtifacts() {
+  if (!artifactsCwd) return;
+  artifactsCwd = null;
+  artifactsEl.classList.add('hidden');
+  hubPartsEl.append(artifactsEl);
 }
 
 function renderPage(reload = false) {
-  const page = sideTab === 'page' ? agents.get(activeId)?.page : null;
-  sidePageEl.querySelector('.page-head').hidden = !page;
-  pageFrame.hidden = !page;
-  document.getElementById('page-empty').hidden = !!page || sideTab !== 'page';
+  if (!artifactsCwd) return;
+  const agent = agents.get(pageAgent);
+  const page = agent?.page || null;
+  pageView.hidden = !page;
+  pageEmpty.hidden = !!page;
   if (!page) {
     if (pageFrame.hasAttribute('src')) pageFrame.removeAttribute('src');
-    return;
+    return loadArtifacts();
   }
+  const avatar = document.getElementById('page-avatar');
+  avatar.src = agent.item.querySelector('.avatar img').src;
+  avatar.title = agent.def.name;
   document.getElementById('page-name').textContent = page.name;
   document.getElementById('page-name').title = page.file;
   if (reload || pageFrame.getAttribute('src') !== page.url) pageFrame.src = page.url;
 }
 
-// Um agente abriu uma página: se ele está na tela, o painel abre nela.
+// Um agente abriu uma página: se ele está na tela (ou a página dele já estava aberta),
+// o painel do escritório abre nela.
 window.api.onPageOpen((id, page) => {
   const agent = agents.get(id);
   if (!agent) return;
   agent.page = page;
-  if (id !== activeId) return;
-  if (sideTab === 'page') renderPage(true);
-  else showSide('page');
+  if (id !== activeId && id !== pageAgent) return;
+  pageAgent = id;
+  if (artifactsCwd === agent.def.cwd) renderPage(true);
+  else OfficeHub.open(agent.def.cwd, 'artifacts');
 });
 
 window.api.onPageChanged((id) => {
-  if (id === activeId && sideTab === 'page' && agents.get(id)?.page) renderPage(true);
+  if (id === pageAgent && artifactsCwd && agents.get(id)?.page) renderPage(true);
 });
 
+async function loadArtifacts() {
+  const cwd = artifactsCwd;
+  const list = document.getElementById('artifacts-list');
+  const none = document.getElementById('artifacts-none');
+  document.getElementById('artifacts-title').textContent = t('artifacts.officeTitle', { office: officeOf(cwd).name });
+  const team = groupedAgents().get(cwd) || [];
+  const seq = ++artifactsLoad;
+  const results = await Promise.all(team.map((a) => window.api.listArtifacts(a.def.id).catch(() => null)));
+  if (seq !== artifactsLoad || artifactsCwd !== cwd || pageView.hidden === false) return;
+  const files = team
+    .flatMap((agent, i) => (results[i]?.files || []).map((f) => ({ ...f, agent })))
+    .sort((a, b) => b.mtime - a.mtime);
+  none.hidden = files.length > 0;
+  list.replaceChildren(
+    ...files.map((f) => {
+      const row = document.createElement('div');
+      row.className = 'artifact-item';
+      row.title = f.file;
+      const img = document.createElement('img');
+      img.className = 'artifact-avatar';
+      img.alt = '';
+      img.draggable = false;
+      img.src = f.agent.item.querySelector('.avatar img').src;
+      img.title = f.agent.def.name;
+      const name = document.createElement('span');
+      name.className = 'artifact-name';
+      name.textContent = f.name;
+      const when = document.createElement('span');
+      when.className = 'artifact-when';
+      when.textContent = whenLabel(new Date(f.mtime).toISOString());
+      const folder = document.createElement('button');
+      folder.type = 'button';
+      folder.className = 'artifact-folder';
+      folder.textContent = '📁';
+      folder.title = t('artifacts.openFolder');
+      folder.setAttribute('aria-label', folder.title);
+      folder.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        window.api.revealArtifacts(f.agent.def.id);
+      });
+      row.append(img, name, when, folder);
+      row.addEventListener('click', async () => {
+        pageAgent = f.agent.def.id;
+        const res = await window.api.openPage(f.agent.def.id, f.file);
+        if (res?.error) {
+          pageAgent = null;
+          loadArtifacts();
+        }
+      });
+      return row;
+    }),
+  );
+}
+
+document.getElementById('page-back').addEventListener('click', () => {
+  pageAgent = null;
+  renderPage();
+});
 document.getElementById('page-reload').addEventListener('click', () => renderPage(true));
 document.getElementById('page-browser').addEventListener('click', () => {
-  const page = agents.get(activeId)?.page;
+  const page = agents.get(pageAgent)?.page;
   if (page) window.api.revealPage(page.url);
 });
 document.getElementById('page-close').addEventListener('click', () => {
-  const agent = agents.get(activeId);
-  if (!agent?.page) return;
-  delete agent.page;
-  window.api.closePage(agent.def.id);
+  const agent = agents.get(pageAgent);
+  if (agent?.page) {
+    delete agent.page;
+    window.api.closePage(agent.def.id);
+  }
+  pageAgent = null;
   renderPage();
-});
-
-try {
-  const w = parseInt(localStorage.getItem(SIDE_WIDTH_KEY), 10);
-  if (w > 0) sidePanel.style.setProperty('--side-w', `${w}px`);
-} catch {}
-
-document.getElementById('side-resizer').addEventListener('pointerdown', (ev) => {
-  ev.preventDefault();
-  const handle = ev.currentTarget;
-  handle.setPointerCapture(ev.pointerId);
-  sidePanel.classList.add('resizing');
-  const right = sidePanel.getBoundingClientRect().right;
-  let width = sidePanel.offsetWidth;
-  const move = (e) => {
-    width = Math.round(Math.min(window.innerWidth * 0.75, Math.max(300, right - e.clientX)));
-    sidePanel.style.setProperty('--side-w', `${width}px`);
-  };
-  const up = () => {
-    sidePanel.classList.remove('resizing');
-    handle.removeEventListener('pointermove', move);
-    handle.removeEventListener('pointerup', up);
-    try {
-      localStorage.setItem(SIDE_WIDTH_KEY, String(width));
-    } catch {}
-  };
-  handle.addEventListener('pointermove', move);
-  handle.addEventListener('pointerup', up);
 });
 
 function terminalOptions() {
@@ -881,11 +1048,12 @@ function setupDrop(el, agent) {
 async function activate(id) {
   const agent = agents.get(id);
   if (!agent) return;
+  // Com o mapa ou o painel do escritório abertos a conversa aparece na direita, então eles ficam.
   activeId = id;
+  convoOpen = true;
   pushNav(id);
-  window.api.setViewing(id);
   try {
-    localStorage.setItem(LAST_ACTIVE_KEY, id);
+    window.api.ui.set(LAST_ACTIVE_KEY, id);
   } catch {}
 
   ensureTerminal(agent);
@@ -898,9 +1066,9 @@ async function activate(id) {
 
   updateAway();
   renderStatusProject();
-  followSidePanel(agent);
-  renderRail();
-  loadRailPrs();
+  // O painel aberto passa para o escritório de quem está na conversa.
+  if (OfficeHubOpenCwd() && OfficeHubOpenCwd() !== agent.def.cwd) OfficeHub.open(agent.def.cwd);
+  paintLayout();
   await new Promise(requestAnimationFrame);
   agent.fit.fit();
   if (agent.running) agent.term.focus();
@@ -1078,6 +1246,7 @@ function removeAgent(id) {
   agent.el?.remove();
   agent.item.remove();
   agents.delete(id);
+  OfficeMap.refresh();
   layoutSidebar();
   if (activeId === id) {
     activeId = null;
@@ -1087,7 +1256,7 @@ function removeAgent(id) {
     else {
       updateAway();
       renderStatusProject();
-      renderRail();
+      paintLayout();
       emptyEl.classList.remove('hidden');
     }
   }
@@ -1107,6 +1276,25 @@ window.api.onAttention((id, kind) => {
   if (!agent) return;
   agent.attention = kind || null;
   renderItem(agent);
+});
+
+// Alerta de travado: repetindo a mesma ferramenta ou muito tempo sem dar sinal.
+window.api.onStuck((id, kind) => {
+  const agent = agents.get(id);
+  if (!agent) return;
+  agent.stuck = kind || null;
+  renderItem(agent);
+});
+
+// O expediente do escritório acabou e ele estava livre: saiu como no "Finalizar expediente".
+window.api.onShiftEnded((id) => {
+  const agent = agents.get(id);
+  if (!agent) return;
+  agent.running = false;
+  agent.stuck = null;
+  renderItem(agent);
+  agent.term?.write(`\r\n\x1b[90m${t('term.shiftEnded')}\x1b[0m\r\n`);
+  if (id === activeId) updateAway();
 });
 
 window.api.onBackground((id, tasks) => {
@@ -1207,7 +1395,7 @@ async function endShift(id) {
 async function confirmDelete(id) {
   const agent = agents.get(id);
   if (!agent) return false;
-  let warning = agent.def.notes.trim() ? `\n\n${t('confirm.fireNotes')}` : '';
+  let warning = '';
   if (agent.def.worktree) warning += `\n\n${t('confirm.fireWorktree', { branch: agent.def.worktree.branch })}`;
   if (!confirm(t('confirm.fire', { name: agent.def.name }) + warning)) return false;
   await window.api.deleteAgent(id);
@@ -1734,84 +1922,14 @@ modal.addEventListener('mousedown', (ev) => {
   if (ev.target === modal) closeForm();
 });
 
-// ---------- Barra de ícones da direita ----------
-// Avatar do agente aberto (abre a ficha dele), as mudanças dele e um ícone por PR aberto
-// em seu nome no repositório do escritório (clique abre o PR no navegador).
-
-const railEl = document.getElementById('rail');
-const railAvatar = document.getElementById('rail-avatar');
-const railSep = document.getElementById('rail-sep');
-const railPrs = document.getElementById('rail-prs');
-const PR_POLL_MS = 2 * 60 * 1000;
+// Situação de um PR em palavras (checks, rascunho, revisão), usada no painel do escritório.
 const PR_REVIEWS = new Set(['approved', 'changes_requested', 'review_required']);
-const PR_SVG =
-  '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.5" /><circle cx="4.5" cy="12.5" r="1.5" /><circle cx="11.5" cy="12.5" r="1.5" /><path d="M4.5 5v6M11.5 11V6.5a2 2 0 0 0-2-2H8M9.5 3 8 4.5 9.5 6" /></svg>';
-let railPrsCwd = null; // escritório cujos PRs estão na tela
-let railLoad = 0;
-
-function renderRail() {
-  const agent = agents.get(activeId);
-  railEl.hidden = !agent;
-  if (!agent) return;
-  const src = agent.item.querySelector('.avatar img').src;
-  const img = railAvatar.querySelector('img');
-  if (img.src !== src) img.src = src;
-  const label = t('rail.avatar', { name: agent.def.name });
-  railAvatar.title = label;
-  railAvatar.setAttribute('aria-label', label);
-}
 
 function prStatus(pr) {
   return [t(`rail.checks.${pr.checks}`), pr.draft && t('rail.draft'), PR_REVIEWS.has(pr.review) && t(`rail.review.${pr.review}`)]
     .filter(Boolean)
     .join(' · ');
 }
-
-function paintRailPrs(list) {
-  railSep.hidden = !list.length;
-  railPrs.replaceChildren(
-    ...list.map((pr) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `rail-button rail-pr checks-${pr.checks}`;
-      btn.classList.toggle('draft', pr.draft);
-      btn.innerHTML = PR_SVG;
-      const num = document.createElement('span');
-      num.className = 'rail-pr-num';
-      num.textContent = pr.number;
-      const dot = document.createElement('span');
-      dot.className = 'rail-pr-dot';
-      btn.append(num, dot);
-      btn.title = [`#${pr.number} ${pr.title}`, pr.branch, prStatus(pr)].filter(Boolean).join('\n');
-      btn.setAttribute('aria-label', t('rail.pr', { number: pr.number, title: pr.title }));
-      btn.addEventListener('click', () => window.api.openExternal(pr.url));
-      return btn;
-    }),
-  );
-}
-
-// force: pula o cache do main (acabou de abrir um PR).
-async function loadRailPrs(force = false) {
-  const agent = agents.get(activeId);
-  if (!agent) return;
-  const { id, cwd } = agent.def;
-  if (railPrsCwd !== cwd) {
-    railPrsCwd = null;
-    paintRailPrs([]);
-  }
-  const seq = ++railLoad;
-  const result = await window.api.listPrs(id, force).catch(() => null);
-  if (seq !== railLoad || activeId !== id) return;
-  railPrsCwd = cwd;
-  paintRailPrs(result?.prs || []);
-}
-
-railAvatar.addEventListener('click', () => activeId && openForm(activeId));
-document.getElementById('rail-changes').addEventListener('click', () => activeId && openChanges(activeId));
-window.addEventListener('focus', () => loadRailPrs());
-setInterval(() => {
-  if (!document.hidden) loadRailPrs();
-}, PR_POLL_MS);
 
 // ---------- Mudanças do agente: diff, commit, push, PR e merge ----------
 
@@ -2028,7 +2146,7 @@ async function runChanges(action, arg, okKey) {
   } else {
     setChangesStatus(t(okKey, { url: result.url || '' }));
     if (result.url) window.api.openExternal(result.url);
-    if (action === 'pr') loadRailPrs(true);
+    if (action === 'pr' && typeof OfficeHub !== 'undefined') OfficeHub.refreshPrs();
   }
   return result;
 }
@@ -2141,9 +2259,84 @@ const oCwd = document.getElementById('o-cwd');
 const oSetup = document.getElementById('o-setup');
 const oRun = document.getElementById('o-run');
 const oMcp = document.getElementById('o-mcp');
+const oAutoQueue = document.getElementById('o-autoqueue');
+const oHoursOn = document.getElementById('o-hours-on');
+const oHoursBox = document.getElementById('o-hours');
+const oHoursStart = document.getElementById('o-hours-start');
+const oHoursEnd = document.getElementById('o-hours-end');
+const oHoursDays = document.getElementById('o-hours-days');
+const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0]; // segunda a domingo
+let draftDays = new Set();
+
+// Expediente: um botão por dia da semana, com o nome curto no idioma do app.
+function renderHoursDays() {
+  const ref = new Date(2024, 0, 7); // um domingo
+  oHoursDays.replaceChildren(
+    ...WEEK_ORDER.map((d) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'hours-day';
+      const day = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate() + d);
+      b.textContent = day.toLocaleDateString(i18n.locale, { weekday: 'short' }).replace('.', '');
+      b.setAttribute('aria-pressed', String(draftDays.has(d)));
+      b.addEventListener('click', () => {
+        if (draftDays.has(d)) draftDays.delete(d);
+        else draftDays.add(d);
+        b.setAttribute('aria-pressed', String(draftDays.has(d)));
+      });
+      return b;
+    }),
+  );
+}
+
+oHoursOn.addEventListener('change', () => {
+  oHoursBox.hidden = !oHoursOn.checked;
+});
+
+function formHours() {
+  const hours = { on: oHoursOn.checked, start: oHoursStart.value, end: oHoursEnd.value, days: [...draftDays] };
+  const valid = hours.start && hours.end && hours.end > hours.start && hours.days.length;
+  if (!valid) return hours.on ? { invalid: true } : null;
+  return hours;
+}
 let draftMcp = {}; // servidor -> ids com acesso (só os restritos)
 const oRules = document.getElementById('o-rules');
 let editingOffice = null;
+let draftRoom = {}; // { wall, floor, sofa }: índice na paleta do mapa, ausente = automático
+
+// Visual do escritório no mapa: uma fileira de amostras por parte da sala, com uma prévia.
+function renderLook() {
+  const { walls, floors, sofas } = OfficeMap.palette;
+  const parts = [
+    ['wall', walls.map((w) => `linear-gradient(${w.wall} 55%, ${w.trim} 55%)`)],
+    ['floor', floors.map((f) => `repeating-linear-gradient(${f.style === 'tile' ? '45deg' : '0deg'}, ${f.fa} 0 5px, ${f.fb} 5px 10px)`)],
+    ['sofa', sofas],
+  ];
+  for (const [part, colors] of parts) {
+    const box = document.getElementById(`o-look-${part}`);
+    const pick = (value) => {
+      if (value === null) delete draftRoom[part];
+      else draftRoom[part] = value;
+      renderLook();
+    };
+    const swatch = (value, bg) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = value === null ? 'look-swatch auto' : 'look-swatch';
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', String((draftRoom[part] ?? null) === value));
+      if (value === null) {
+        b.textContent = 'A';
+        b.title = t('officeForm.lookAuto');
+      } else b.style.background = bg;
+      b.setAttribute('aria-label', value === null ? t('officeForm.lookAuto') : `${t(`officeForm.look${part[0].toUpperCase()}${part.slice(1)}`)} ${value + 1}`);
+      b.addEventListener('click', () => pick(value));
+      return b;
+    };
+    box.replaceChildren(swatch(null), ...colors.map((bg, i) => swatch(i, bg)));
+  }
+  if (editingOffice) OfficeMap.preview(document.getElementById('o-look-preview'), editingOffice, OfficeMap.autoIndex(editingOffice), draftRoom);
+}
 
 function openOfficeForm(cwd) {
   editingOffice = cwd;
@@ -2154,6 +2347,16 @@ function openOfficeForm(cwd) {
   oCwd.title = cwd;
   oSetup.value = office.setupScript || '';
   oRun.value = office.runScript || '';
+  oAutoQueue.checked = !!office.autoQueue;
+  const hours = office.hours;
+  oHoursOn.checked = !!hours?.on;
+  oHoursBox.hidden = !oHoursOn.checked;
+  oHoursStart.value = hours?.start || '09:00';
+  oHoursEnd.value = hours?.end || '18:00';
+  draftDays = new Set(hours?.days || [1, 2, 3, 4, 5]);
+  renderHoursDays();
+  draftRoom = { ...(office.look || {}) };
+  renderLook();
   draftMcp = JSON.parse(JSON.stringify(office.mcpAccess || {}));
   loadMcpServers(cwd);
   oRules.value = (office.toolRules || []).join('\n');
@@ -2273,6 +2476,11 @@ officeForm.addEventListener('submit', async (ev) => {
   ev.preventDefault();
   if (!editingOffice) return;
   const cwd = editingOffice;
+  const hours = formHours();
+  if (hours?.invalid) {
+    alert(t('officeForm.hoursInvalid'));
+    return oHoursStart.focus();
+  }
   const importedRules = officeRulesImport.imported();
   if (importedRules.length && !confirm(t('officeForm.rulesImportConfirm', { count: importedRules.length }))) return;
   const { office, affected, projectError } = await window.api.updateOffice(cwd, {
@@ -2280,6 +2488,9 @@ officeForm.addEventListener('submit', async (ev) => {
     description: oDesc.value,
     setupScript: oSetup.value,
     runScript: oRun.value,
+    autoQueue: oAutoQueue.checked,
+    hours,
+    look: draftRoom,
     mcpAccess: draftMcp,
     toolRules: oRules.value,
     removeFromProject: importedRules,
@@ -2287,6 +2498,7 @@ officeForm.addEventListener('submit', async (ev) => {
   offices[cwd] = office;
   closeOfficeForm();
   layoutSidebar();
+  OfficeMap.refresh();
   if (projectError) alert(t('officeForm.rulesProjectError'));
   // Quem está no escritório só pega a mudança ao reiniciar (a conversa continua).
   offerRestart(affected);
@@ -2823,6 +3035,7 @@ boardAdd.maxLength = 300;
 boardAdd.autocomplete = 'off';
 
 let boardCwd = null; // pasta do quadro aberto
+let boardAgent = null; // id do funcionário quando o quadro mostra só as tarefas dele
 let boardCards = [];
 const boardFilters = new Map(); // cwd -> ids dos agentes escolhidos no filtro (vazio = todos)
 let draggingCard = null; // id do card sendo arrastado
@@ -2839,18 +3052,23 @@ function paintBoardButtons() {
   for (const [cwd, section] of officeEls) section.classList.toggle('board-open', cwd === boardCwd);
 }
 
-async function openBoard(cwd, { focus = true } = {}) {
+// O quadro fica na aba Tarefas do painel do escritório.
+function openBoard(cwd) {
   closeMenu();
-  closeNotes();
+  OfficeHub.open(cwd, 'tasks');
+}
+
+async function mountBoard(container, cwd) {
+  if (boardEl.parentElement !== container) container.replaceChildren(boardEl);
+  if (boardCwd === cwd) return refreshBoard();
   boardCwd = cwd;
+  boardAgent = null;
   boardCards = [];
   boardAdd.value = '';
   boardEl.classList.remove('hidden');
-  if (sideTab !== 'board') showSide('board');
   if (!officeEls.has(cwd)) layoutSidebar();
   paintBoardButtons();
   renderBoard();
-  if (focus) boardAdd.focus();
   const cards = await window.api.listCards(cwd);
   if (boardCwd !== cwd) return;
   boardCards = cards;
@@ -2860,15 +3078,12 @@ async function openBoard(cwd, { focus = true } = {}) {
 function closeBoard() {
   if (!boardCwd) return;
   boardCwd = null;
+  boardAgent = null;
   boardFilterOpen = false;
   boardEl.classList.add('hidden');
+  hubPartsEl.append(boardEl);
   layoutSidebar(); // um escritório vazio pode ter ficado sem nada
   paintBoardButtons();
-}
-
-function toggleBoard(cwd) {
-  if (boardCwd === cwd) closeSide();
-  else openBoard(cwd);
 }
 
 // Mudou algo fora do quadro (agente, escritório, idioma). Um card em edição se repinta ao terminar.
@@ -2930,6 +3145,37 @@ const cSchedule = document.getElementById('c-schedule');
 const cEvery = document.getElementById('c-every');
 const cUnit = document.getElementById('c-unit');
 const cNext = document.getElementById('c-next');
+const cHandoff = document.getElementById('c-handoff');
+let draftHandoff = []; // ids dos próximos (ou 'me'), na ordem
+
+// Passagem de bastão: uma lista de "e depois para", cada etapa um seletor. A última vazia
+// acrescenta mais uma; "Você" encerra a lista.
+function renderHandoff() {
+  const cwd = openedCard?.cwd || boardCwd;
+  const team = [...agents.values()].filter((a) => a.def.cwd === cwd);
+  const steps = [...draftHandoff];
+  if (steps.length < 4 && steps[steps.length - 1] !== 'me') steps.push('');
+  cHandoff.replaceChildren(
+    ...steps.map((value, i) => {
+      const row = document.createElement('div');
+      row.className = 'handoff-step';
+      const lead = document.createElement('span');
+      lead.className = 'handoff-arrow';
+      lead.textContent = i === 0 ? t('board.handoffFirst') : t('board.handoffThen');
+      const select = document.createElement('select');
+      select.append(new Option(i === 0 ? t('board.handoffNone') : t('board.handoffStop'), ''));
+      for (const a of team) select.append(new Option(a.def.name, a.def.id));
+      select.append(new Option(t('board.handoffMe', { name: meName() }), 'me'));
+      select.value = value;
+      select.addEventListener('change', () => {
+        draftHandoff = select.value ? [...draftHandoff.slice(0, i), select.value] : draftHandoff.slice(0, i);
+        renderHandoff();
+      });
+      row.append(lead, select);
+      return row;
+    }),
+  );
+}
 let openedCard = null; // { cwd, id, title, details, recurrence, repeat, nextInput } como estava ao abrir
 let autoNext = false; // a próxima execução acompanha o intervalo até você escolher uma
 
@@ -2940,7 +3186,7 @@ function localInput(ms) {
   return new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
-const repeatSnapshot = () => JSON.stringify([cRepeat.checked, cEvery.value, cUnit.value, cNext.value, cTrigger.value]);
+const repeatSnapshot = () => JSON.stringify([cRepeat.checked, cEvery.value, cUnit.value, cNext.value, cTrigger.value, draftHandoff]);
 
 function suggestNext() {
   const every = Number(cEvery.value);
@@ -2979,8 +3225,10 @@ async function openCardForm(card) {
   cUnit.value = rec?.unit ?? 'days';
   cNext.value = rec ? localInput(new Date(rec.nextRunAt).getTime()) : '';
   cTrigger.value = card.trigger?.type || '';
+  draftHandoff = [...(card.handoff || [])];
   autoNext = !rec;
   openedCard = { cwd, id: card.id, title: card.title, details, recurrence: rec, repeat: repeatSnapshot(), nextInput: cNext.value };
+  renderHandoff();
   cardModal.classList.remove('hidden');
   cDetails.focus();
 }
@@ -3008,6 +3256,7 @@ cardForm.addEventListener('submit', async (ev) => {
       details: cDetails.value,
       recurrence: formRecurrence(),
       trigger: cTrigger.value ? { type: cTrigger.value } : null,
+      handoff: draftHandoff,
     });
     if (boardCwd === cwd) {
       boardCards = cards;
@@ -3084,6 +3333,19 @@ function renderCardRun(card) {
 }
 
 // Gatilho do GitHub: o tipo e como está (esperando evento, eventos na fila, erro).
+// Passagem de bastão no card: "depois → Ana → Você", ou a entrega esperando o próximo ficar livre.
+function renderCardHandoff(card) {
+  const box = document.createElement('div');
+  box.className = 'card-handoff';
+  const nameOf = (step) => (step === 'me' ? meName() : agents.get(step)?.def.name || '?');
+  const parts = [];
+  if (card.handoffNote) parts.push(t('board.handoffWaiting'));
+  if (card.handoff?.length) parts.push(`${t('board.handoffNext')} ${card.handoff.map(nameOf).join(' → ')}`);
+  box.textContent = `🔁 ${parts.join(' · ')}`;
+  box.title = t('board.handoffHint');
+  return box;
+}
+
 function renderCardTrigger(card, agent) {
   const tr = card.trigger;
   const box = document.createElement('div');
@@ -3158,6 +3420,7 @@ function renderCard(card, agent) {
     from.textContent = t('board.from', { name: card.from });
     el.appendChild(from);
   }
+  if (card.handoff?.length || card.handoffNote) el.appendChild(renderCardHandoff(card));
   if (card.recurrence) el.appendChild(renderCardRepeat(card, agent));
   if (card.trigger) el.appendChild(renderCardTrigger(card, agent));
   if (agent) el.appendChild(renderCardStart(card, agent));
@@ -3370,10 +3633,19 @@ document.addEventListener('mousedown', (ev) => {
 
 function renderBoard() {
   const office = officeOf(boardCwd);
-  document.getElementById('board-title').textContent = office.name;
+  const owner = boardAgent ? agents.get(boardAgent) : null;
+  if (boardAgent && owner?.def.cwd !== boardCwd) boardAgent = null; // saiu do escritório
+  document.getElementById('board-title').textContent = owner ? owner.def.name : office.name;
   const boardPath = document.getElementById('board-path');
-  boardPath.textContent = tildify(boardCwd);
-  boardPath.title = boardCwd;
+  boardPath.textContent = owner ? t('board.agentTasks') : tildify(boardCwd);
+  boardPath.title = owner ? '' : boardCwd;
+  const toOffice = document.getElementById('board-to-office');
+  toOffice.hidden = !owner;
+  toOffice.textContent = `← ${t('board.toOffice')}`;
+  const ownerAvatar = document.getElementById('board-avatar');
+  ownerAvatar.hidden = !owner;
+  if (owner) ownerAvatar.src = owner.item.querySelector('.avatar img').src;
+  if (owner) return renderAgentBoard(owner);
 
   // Quem pode receber tarefas: os agentes da pasta e o humano, que não pertence a
   // nenhuma pasta e por isso aparece em todos os quadros.
@@ -3411,14 +3683,45 @@ function renderBoard() {
   if (hadFocus) boardAdd.focus();
 }
 
+// Só as tarefas de um funcionário: a coluna dele e as concluídas por ele.
+function renderAgentBoard(owner) {
+  setBoardFilterOpen(false);
+  document.getElementById('board-filter').replaceChildren();
+  const id = owner.def.id;
+  const column = { id, title: owner.def.name, agent: owner, role: owner.def.profession, avatar: owner.item.querySelector('.avatar img').src };
+  const done = { id: 'done', title: t('board.done') };
+  const scroll = new Map([...boardColumnsEl.querySelectorAll('.board-column')].map((c) => [c.dataset.column, c.querySelector('.cards').scrollTop]));
+  const hadFocus = document.activeElement === boardAdd;
+  boardColumnsEl.replaceChildren(
+    renderColumn(column, boardCards.filter((card) => card.column === id)),
+    renderColumn(done, boardCards.filter((card) => card.column === 'done' && card.doneBy === id)),
+  );
+  for (const col of boardColumnsEl.children) col.querySelector('.cards').scrollTop = scroll.get(col.dataset.column) || 0;
+  boardAdd.placeholder = t('board.add');
+  boardColumnsEl.querySelector(`[data-column="${CSS.escape(id)}"]`).appendChild(boardAdd);
+  if (hadFocus) boardAdd.focus();
+}
+
+document.getElementById('board-to-office').addEventListener('click', () => boardCwd && openBoard(boardCwd));
+
 boardAdd.addEventListener('keydown', async (ev) => {
   if (ev.key !== 'Enter' || ev.isComposing) return;
   ev.preventDefault();
   const title = boardAdd.value.trim();
   if (!title) return;
   boardAdd.value = '';
-  await boardDo(window.api.addCard(boardCwd, title));
-  const list = boardColumnsEl.querySelector('[data-column="todo"] .cards');
+  const cwd = boardCwd;
+  const owner = boardAgent;
+  if (owner) {
+    // Nas tarefas do funcionário, o card novo já entra na coluna dele (sem iniciar).
+    const cards = await window.api.addCard(cwd, title);
+    const card = cards[cards.length - 1]; // o card novo entra no fim
+    if (card && card.column !== 'todo') return boardDo(Promise.resolve(cards));
+    await boardDo(card ? window.api.moveCard(cwd, card.id, owner) : Promise.resolve(cards));
+  } else {
+    await boardDo(window.api.addCard(cwd, title));
+  }
+  const list = boardColumnsEl.querySelector(`[data-column="${CSS.escape(owner || 'todo')}"] .cards`);
   if (list) list.scrollTop = list.scrollHeight;
 });
 
@@ -3437,118 +3740,278 @@ setInterval(() => {
   if (boardCards.some((card) => card.recurrence)) refreshBoard();
 }, 30000);
 
-// ---------- Notas (texto livre, por projeto e por agente) ----------
+// ---------- Notas (uma lista por escritório, cada nota com quem escreveu) ----------
+// Aba Notas do painel do escritório: lista na esquerda, a nota aberta na direita.
 
 const NOTES_SAVE_DELAY_MS = 400;
 const notesEl = document.getElementById('notes');
 // Editor com Markdown colorido (vendor/notes-editor, CodeMirror). Tem value, setValue e scrollTop.
 const notesText = NotesEditor.create(document.getElementById('notes-text'), { onChange: onNotesInput });
-const notesToProject = document.getElementById('notes-to-project');
+const notesListEl = document.getElementById('notes-list');
 
-let notesView = null; // { cwd } = notas do projeto; { agentId } = notas do agente
+let notesCwdOpen = null; // escritório com a aba aberta
+let notesSelected = null; // id da nota aberta
+let notesAuthor = null; // filtro: só as notas deste autor ('me' ou id do agente)
 let notesTimer = null;
 let notesDirty = false;
 
-// A pasta do que está aberto: a do projeto ou a do agente.
-function notesCwd() {
-  return notesView && (notesView.cwd || agents.get(notesView.agentId)?.def.cwd);
-}
+const notesOfOffice = (cwd) => projectNotes[cwd] || [];
+const openNote = () => notesOfOffice(notesCwdOpen).find((n) => n.id === notesSelected) || null;
+const noteTitle = (note) => note.text.split('\n').find((l) => l.trim())?.replace(/^#+\s*/, '').trim() || t('notes.untitled');
 
-function paintNotesButtons() {
-  const open = notesView?.cwd;
-  for (const [cwd, section] of officeEls) section.classList.toggle('notes-open', cwd === open);
+function noteAuthor(note) {
+  if (note.author === 'me') return { name: meName(), avatar: meAvatarSrc };
+  const agent = agents.get(note.author);
+  if (agent) return { name: agent.def.name, avatar: agent.item.querySelector('.avatar img').src };
+  return { name: note.authorName || '?', avatar: '' };
 }
 
 function flushNotes() {
   clearTimeout(notesTimer);
   if (!notesDirty) return;
   notesDirty = false;
-  if (notesView.cwd) window.api.setProjectNotes(notesView.cwd, notesText.value);
-  else window.api.setAgentNotes(notesView.agentId, notesText.value);
+  const note = openNote();
+  if (note) window.api.updateNote(notesCwdOpen, note.id, note.text);
 }
 
-function openNotes(view, { focus = true } = {}) {
-  closeMenu();
-  closeBoard();
+// Saiu de uma nota nova sem escrever nada: ela some.
+function dropEmptyNote() {
+  const note = openNote();
+  if (!note || note.text.trim()) return;
+  projectNotes[notesCwdOpen] = notesOfOffice(notesCwdOpen).filter((n) => n !== note);
+  if (!projectNotes[notesCwdOpen].length) delete projectNotes[notesCwdOpen];
+  window.api.deleteNote(notesCwdOpen, note.id);
+  notesSelected = null;
+}
+
+function leaveNote() {
   flushNotes();
-  notesView = view;
+  if (notesCwdOpen) dropEmptyNote();
+}
+
+// Abre a aba Notas do escritório. Com agentId, só as notas daquele funcionário.
+function openNotes({ cwd, agentId } = {}) {
+  closeMenu();
+  const target = cwd || agents.get(agentId)?.def.cwd;
+  if (!target) return;
+  if (agentId !== undefined || notesCwdOpen !== target) notesAuthor = agentId || null;
+  OfficeHub.open(target, 'notes');
+}
+
+function mountNotes(container, cwd) {
+  if (notesEl.parentElement !== container) container.replaceChildren(notesEl);
   notesEl.classList.remove('hidden');
-  if (sideTab !== 'notes') showSide('notes');
-  notesText.setValue((view.cwd ? projectNotes[view.cwd] : agents.get(view.agentId)?.def.notes) || '');
+  // Já aberta neste escritório: só a lista se repinta, o editor fica como está.
+  if (notesCwdOpen === cwd) return renderNotes();
+  const want = notesSelected; // quem abriu pode ter escolhido a nota
+  leaveNote();
+  notesCwdOpen = cwd;
+  notesSelected = null;
+  const pick = notesOfOffice(cwd).some((n) => n.id === want) ? want : null;
+  if (pick && !visibleNotes().some((n) => n.id === pick)) notesAuthor = null;
+  selectNote(pick || visibleNotes()[0]?.id || null, { focus: false });
+}
+
+function closeNotes() {
+  if (!notesCwdOpen) return;
+  leaveNote();
+  notesCwdOpen = null;
+  notesSelected = null;
+  notesEl.classList.add('hidden');
+  hubPartsEl.append(notesEl);
+  layoutSidebar(); // um escritório vazio pode ter ficado sem nada
+}
+
+function visibleNotes() {
+  const list = [...notesOfOffice(notesCwdOpen)].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  return notesAuthor ? list.filter((n) => n.author === notesAuthor) : list;
+}
+
+function selectNote(id, { focus = true } = {}) {
+  if (id !== notesSelected) leaveNote();
+  notesSelected = id;
+  const note = openNote();
+  notesText.setValue(note?.text || '');
   notesText.setPlaceholder(t('notes.placeholder'));
-  if (view.cwd && !officeEls.has(view.cwd)) layoutSidebar();
-  paintNotesButtons();
-  renderNotes();
   notesText.scrollTop = 0;
-  if (focus) {
+  renderNotes();
+  if (note && focus) {
     notesText.focus();
     notesText.toEnd();
   }
 }
 
-function closeNotes() {
-  if (!notesView) return;
-  flushNotes();
-  notesView = null;
-  notesEl.classList.add('hidden');
-  layoutSidebar(); // as notas podem ter mudado o que um escritório vazio mostra
-  paintNotesButtons();
-}
-
-function toggleProjectNotes(cwd) {
-  if (notesView?.cwd === cwd) closeSide();
-  else openNotes({ cwd });
-}
-
 // Mudou algo fora das notas (agente, escritório, idioma): o texto em edição não muda.
 function refreshNotes() {
-  if (!notesView) return;
-  if (notesView.agentId && !agents.has(notesView.agentId)) closeSide();
-  else renderNotes();
+  if (notesCwdOpen) renderNotes();
 }
 
-function renderNoteAgent(agent) {
-  const row = document.createElement('button');
-  row.type = 'button';
-  row.className = 'note-agent';
-  const img = document.createElement('img');
-  img.alt = agent.def.name;
-  img.draggable = false;
-  img.src = agent.item.querySelector('.avatar img').src;
-  row.append(img);
-  row.title = agent.def.name;
-  row.addEventListener('click', () => openNotes({ agentId: agent.def.id }));
-  return row;
+function noteAvatar(note, cls) {
+  const who = noteAuthor(note);
+  if (who.avatar) {
+    const img = document.createElement('img');
+    img.className = cls;
+    img.alt = '';
+    img.draggable = false;
+    img.src = who.avatar;
+    img.title = who.name;
+    return img;
+  }
+  const letter = document.createElement('span');
+  letter.className = `${cls} letter`;
+  letter.textContent = who.name.slice(0, 1).toUpperCase();
+  letter.title = who.name;
+  return letter;
 }
 
 function renderNotes() {
-  const agent = notesView.agentId ? agents.get(notesView.agentId) : null;
-  const avatar = document.getElementById('notes-avatar');
-  avatar.hidden = !agent;
-  if (agent) avatar.src = agent.item.querySelector('.avatar img').src;
-  notesToProject.hidden = !agent;
-  notesToProject.textContent = `← ${t('notes.toProject')}`;
-  document.getElementById('notes-title').textContent = agent ? agent.def.name : officeOf(notesView.cwd).name;
-  document.getElementById('notes-sub').textContent = agent
-    ? [t('notes.agent'), agent.def.profession].filter(Boolean).join(' · ')
-    : t('office.notes');
+  const all = notesOfOffice(notesCwdOpen);
+  // Filtro por autor: uma bolinha para cada um que já escreveu aqui.
+  const authors = [...new Map(all.map((n) => [n.author, n])).values()];
+  if (notesAuthor && !authors.some((n) => n.author === notesAuthor) && !agents.has(notesAuthor)) notesAuthor = null;
+  const filter = document.getElementById('notes-authors');
+  const allBtn = document.createElement('button');
+  allBtn.type = 'button';
+  allBtn.className = 'notes-author all';
+  allBtn.textContent = t('notes.all');
+  allBtn.setAttribute('aria-pressed', String(!notesAuthor));
+  allBtn.addEventListener('click', () => setNotesAuthor(null));
+  filter.replaceChildren(
+    allBtn,
+    ...authors.map((n) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'notes-author';
+      b.setAttribute('aria-pressed', String(notesAuthor === n.author));
+      b.setAttribute('aria-label', t('notes.byAuthor', { name: noteAuthor(n).name }));
+      b.append(noteAvatar(n, 'notes-author-img'));
+      b.addEventListener('click', () => setNotesAuthor(notesAuthor === n.author ? null : n.author));
+      return b;
+    }),
+  );
+  filter.hidden = authors.length < 2 && !notesAuthor;
 
-  const section = document.getElementById('notes-agents');
-  section.hidden = !!agent;
-  if (agent) return;
-  const withNotes = (groupedAgents().get(notesView.cwd) || []).filter((a) => a.def.notes.trim());
-  document.getElementById('notes-agent-list').replaceChildren(...withNotes.map(renderNoteAgent));
-  document.getElementById('notes-no-agents').hidden = withNotes.length > 0;
+  const list = visibleNotes();
+  notesListEl.replaceChildren(
+    ...list.map((note) => {
+      const li = document.createElement('li');
+      li.className = 'note-row';
+      li.dataset.id = note.id;
+      li.setAttribute('aria-selected', String(note.id === notesSelected));
+      const who = noteAuthor(note);
+      const text = document.createElement('div');
+      text.className = 'note-row-text';
+      const title = document.createElement('div');
+      title.className = 'note-row-title';
+      title.textContent = noteTitle(note);
+      const when = document.createElement('div');
+      when.className = 'note-row-when';
+      when.textContent = whenLabel(note.updatedAt);
+      text.append(title, when);
+      li.title = `${noteTitle(note)}\n${who.name}`;
+      li.append(noteAvatar(note, 'note-row-avatar'), text);
+      li.addEventListener('click', () => note.id !== notesSelected && selectNote(note.id));
+      return li;
+    }),
+  );
+  const none = document.getElementById('notes-none');
+  none.hidden = list.length > 0;
+  none.textContent = notesAuthor ? t('notes.noneBy', { name: noteAuthor({ author: notesAuthor }).name }) : t('notes.none');
+  document.getElementById('notes-new').textContent = `+ ${t('notes.new')}`;
+
+  const note = openNote();
+  const avatar = document.getElementById('notes-avatar');
+  avatar.hidden = !note || !noteAuthor(note).avatar;
+  if (note) {
+    avatar.src = noteAuthor(note).avatar;
+    avatar.title = noteAuthor(note).name;
+  }
+  document.getElementById('notes-title').textContent = note ? noteTitle(note) : '';
+  document.getElementById('notes-sub').textContent = note ? `· ${t('notes.createdWhen', { when: whenLabel(note.createdAt) })}` : '';
+  renderNoteOwner(note);
+  notesEl.classList.toggle('no-note', !note);
+  document.getElementById('notes-pick').hidden = !!note;
+}
+
+// Seletor do responsável: você e os agentes do escritório (e quem já era, se saiu ou é de outro).
+function renderNoteOwner(note) {
+  const select = document.getElementById('notes-owner');
+  if (!note) return select.replaceChildren();
+  const option = (value, label) => {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = label;
+    return o;
+  };
+  const team = [...agents.values()].filter((a) => a.def.cwd === notesCwdOpen);
+  const options = [option('me', meName()), ...team.map((a) => option(a.def.id, a.def.name))];
+  if (!options.some((o) => o.value === note.author)) options.push(option(note.author, noteAuthor(note).name));
+  select.replaceChildren(...options);
+  select.value = note.author;
+}
+
+document.getElementById('notes-owner').addEventListener('change', async (ev) => {
+  const note = openNote();
+  if (!note) return;
+  const cwd = notesCwdOpen;
+  const saved = await window.api.setNoteAuthor(cwd, note.id, ev.target.value);
+  if (saved) Object.assign(note, { author: saved.author, authorName: saved.authorName });
+  if (notesCwdOpen !== cwd) return;
+  // Com filtro por autor, a nota pode sair da lista: o filtro volta para todos.
+  if (notesAuthor && notesAuthor !== note.author) notesAuthor = null;
+  renderNotes();
+  if (typeof OfficeHub !== 'undefined') OfficeHub.relabel();
+});
+
+function setNotesAuthor(author) {
+  notesAuthor = author;
+  const list = visibleNotes();
+  if (!list.some((n) => n.id === notesSelected)) selectNote(list[0]?.id || null, { focus: false });
+  else renderNotes();
 }
 
 function onNotesInput() {
-  if (!notesView) return;
-  if (notesView.cwd) projectNotes[notesView.cwd] = notesText.value;
-  else agents.get(notesView.agentId).def.notes = notesText.value;
+  const note = openNote();
+  if (!note) return;
+  note.text = notesText.value;
+  note.updatedAt = new Date().toISOString();
   notesDirty = true;
   clearTimeout(notesTimer);
   notesTimer = setTimeout(flushNotes, NOTES_SAVE_DELAY_MS);
+  // Só o título e a data da linha da nota mudam.
+  const li = notesListEl.querySelector(`[data-id="${CSS.escape(note.id)}"]`);
+  if (li) {
+    li.querySelector('.note-row-title').textContent = noteTitle(note);
+    li.querySelector('.note-row-when').textContent = whenLabel(note.updatedAt);
+  }
+  document.getElementById('notes-title').textContent = noteTitle(note);
 }
+
+document.getElementById('notes-new').addEventListener('click', async () => {
+  const cwd = notesCwdOpen;
+  if (!cwd) return;
+  leaveNote();
+  const note = await window.api.createNote(cwd, '');
+  if (!note || notesCwdOpen !== cwd) return;
+  (projectNotes[cwd] ||= []).unshift(note);
+  if (notesAuthor && notesAuthor !== 'me') notesAuthor = null;
+  notesSelected = null;
+  selectNote(note.id);
+});
+
+document.getElementById('notes-delete').addEventListener('click', () => {
+  const note = openNote();
+  if (!note) return;
+  if (note.text.trim() && !confirm(t('notes.confirmDelete', { title: noteTitle(note) }))) return;
+  clearTimeout(notesTimer);
+  notesDirty = false;
+  const cwd = notesCwdOpen;
+  projectNotes[cwd] = notesOfOffice(cwd).filter((n) => n !== note);
+  if (!projectNotes[cwd].length) delete projectNotes[cwd];
+  window.api.deleteNote(cwd, note.id);
+  notesSelected = null;
+  selectNote(visibleNotes()[0]?.id || null, { focus: false });
+});
 
 // Um agente trocou a tarefa atual (a dele ou de outro) pelo MCP.
 // Contratado ou editado pelo celular. O main manda o autostart do agente novo logo depois.
@@ -3566,7 +4029,10 @@ window.api.onAgentUpdated((def, needsRestart) => {
   renderItem(agent);
   refreshBoard();
   refreshNotes();
-  if (def.id === activeId) updateAway();
+  if (def.id === activeId) {
+    updateAway();
+    paintConvoBar();
+  }
   if (needsRestart) restart(def.id);
 });
 
@@ -3578,29 +4044,30 @@ window.api.onTaskChanged((id, task) => {
   if (id === activeId) updateAway();
 });
 
-// Um agente editou notas pelo MCP. Se elas estão abertas, o texto da tela é trocado.
-window.api.onNotesChanged((target, text) => {
-  if (target.cwd) {
-    if (text) projectNotes[target.cwd] = text;
-    else delete projectNotes[target.cwd];
-  } else {
-    const agent = agents.get(target.agentId);
-    if (!agent) return;
-    agent.def.notes = text;
+// Um agente (ou o celular) mexeu nas notas de um escritório. A nota que você está
+// escrevendo fica com o seu texto; as outras vêm do main.
+window.api.onNotesChanged((target, list) => {
+  const cwd = target?.cwd;
+  if (!cwd) return;
+  const mine = notesCwdOpen === cwd && notesDirty ? openNote() : null;
+  const next = (list || []).map((n) => (mine && n.id === mine.id ? mine : n));
+  if (next.length) projectNotes[cwd] = next;
+  else delete projectNotes[cwd];
+  if (notesCwdOpen !== cwd) {
+    layoutSidebar(); // um escritório vazio pode passar a mostrar as notas
+    if (typeof OfficeHub !== 'undefined') OfficeHub.relabel();
+    return;
   }
-  const open = notesView && (target.cwd ? notesView.cwd === target.cwd : notesView.agentId === target.agentId);
-  if (open) {
-    clearTimeout(notesTimer);
-    notesDirty = false;
+  const note = openNote();
+  if (!note) return selectNote(visibleNotes()[0]?.id || null, { focus: false });
+  if (!mine && notesText.value !== note.text) {
     const { scrollTop } = notesText;
-    notesText.setValue(text);
+    notesText.setValue(note.text);
     notesText.scrollTop = scrollTop;
   }
-  if (notesView) renderNotes();
-  else if (target.cwd) layoutSidebar(); // um escritório vazio pode passar a mostrar as notas
+  renderNotes();
 });
 
-notesToProject.addEventListener('click', () => openNotes({ cwd: notesCwd() }));
 window.addEventListener('blur', flushNotes);
 window.addEventListener('beforeunload', flushNotes);
 
@@ -3638,7 +4105,6 @@ document.addEventListener('keydown', (ev) => {
     setBoardFilterOpen(false);
     return document.querySelector('#board-filter .filter-button')?.focus();
   }
-  if (sideTab && ev.key === 'Escape' && sidePanel.contains(document.activeElement)) return closeSide();
   if (memoryCwd && ev.key === 'Escape') return closeMemory();
   if ((ev.metaKey || ev.ctrlKey) && ev.key === 'k') {
     ev.preventDefault();
@@ -4094,6 +4560,7 @@ async function loadMemory() {
 
 function openMemory(cwd) {
   closeMenu();
+  OfficeMap.close();
   memoryCwd = cwd;
   memoryData = null;
   memorySelected = null;
@@ -4301,6 +4768,8 @@ function relocalize(bundle) {
   updateAway();
   renderSearch();
   renderMe();
+  OfficeMap.relabel();
+  OfficeHub.relabel();
   if (memoryCwd) {
     delete memoryCode.dataset.key; // o aviso de arquivo cortado muda de idioma
     renderMemory();
@@ -4343,11 +4812,15 @@ window.api.onPendingOffices((cwds) => {
   pendingOffices = new Set(officeData.pending);
   missingFolders = new Set(await window.api.missingFolders());
   for (const def of await window.api.listAgents()) addAgent(def);
+  for (const [id, kind] of Object.entries(await window.api.stuckAgents())) {
+    const agent = agents.get(id);
+    if (agent) agent.stuck = kind;
+  }
   layoutSidebar();
 
   let last = null;
   try {
-    last = localStorage.getItem(LAST_ACTIVE_KEY);
+    last = window.api.ui.get(LAST_ACTIVE_KEY);
   } catch {}
   const first = agents.has(last) ? last : orderedIds()[0];
   if (first) activate(first);

@@ -1,6 +1,54 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
+// Estado da interface, gravado em data/ui.json pelo processo principal. Lido uma vez e
+// guardado aqui, para a leitura ser síncrona como era no localStorage.
+const LEGACY_PREFIX = 'mini-office:';
+// Só o que o app ainda usa; o resto do localStorage é de versões antigas.
+const LEGACY_KEYS = ['clock', 'timeline', 'chime', 'hub-tab', 'lastActive', 'sidebar-hidden', 'map-width', 'hub-width'];
+let uiCache = null;
+
+function importLocalStorage() {
+  const values = {};
+  const keys = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key.startsWith(LEGACY_PREFIX)) continue;
+      const raw = localStorage.getItem(key);
+      keys.push(key);
+      const name = key.slice(LEGACY_PREFIX.length);
+      if (!LEGACY_KEYS.includes(name) || raw === '') continue;
+      let value = raw;
+      try {
+        value = JSON.parse(raw);
+      } catch {}
+      values[name] = value;
+    }
+  } catch {
+    return null;
+  }
+  const state = ipcRenderer.sendSync('ui:import', values);
+  for (const key of keys) localStorage.removeItem(key);
+  return state;
+}
+
+function uiAll() {
+  if (uiCache) return uiCache;
+  uiCache = ipcRenderer.sendSync('ui:load') || {};
+  if (!uiCache.importedLocalStorage) uiCache = importLocalStorage() || uiCache;
+  return uiCache;
+}
+
 contextBridge.exposeInMainWorld('api', {
+  ui: {
+    get: (key) => uiAll()[key] ?? null,
+    set: (key, value) => {
+      const all = uiAll();
+      if (value === null || value === undefined) delete all[key];
+      else all[key] = value;
+      ipcRenderer.send('ui:set', key, value ?? null);
+    },
+  },
   getI18n: () => ipcRenderer.invoke('i18n:get'),
   onI18n: (cb) => ipcRenderer.on('i18n:changed', (_e, bundle) => cb(bundle)),
   getSettings: () => ipcRenderer.invoke('settings:get'),
@@ -33,8 +81,10 @@ contextBridge.exposeInMainWorld('api', {
   updateAgent: (id, patch) => ipcRenderer.invoke('agents:update', id, patch),
   setTask: (id, task) => ipcRenderer.invoke('agents:setTask', id, task),
   deleteAgent: (id) => ipcRenderer.invoke('agents:delete', id),
-  setProjectNotes: (cwd, text) => ipcRenderer.invoke('notes:setProject', cwd, text),
-  setAgentNotes: (id, text) => ipcRenderer.invoke('notes:setAgent', id, text),
+  createNote: (cwd, text) => ipcRenderer.invoke('notes:create', cwd, text),
+  updateNote: (cwd, id, text) => ipcRenderer.invoke('notes:update', cwd, id, text),
+  setNoteAuthor: (cwd, id, author) => ipcRenderer.invoke('notes:setAuthor', cwd, id, author),
+  deleteNote: (cwd, id) => ipcRenderer.invoke('notes:delete', cwd, id),
   onTaskChanged: (cb) => ipcRenderer.on('agent:task', (_e, id, task) => cb(id, task)),
   listMemory: (cwd) => ipcRenderer.invoke('memory:list', cwd),
   watchMemory: (cwd) => ipcRenderer.invoke('memory:watch', cwd),
@@ -79,6 +129,8 @@ contextBridge.exposeInMainWorld('api', {
   openPage: (id, file) => ipcRenderer.invoke('page:openFile', id, file),
   closePage: (id) => ipcRenderer.send('page:close', id),
   revealPage: (url) => ipcRenderer.send('page:reveal', url),
+  listArtifacts: (id) => ipcRenderer.invoke('artifacts:list', id),
+  revealArtifacts: (id) => ipcRenderer.send('artifacts:reveal', id),
   onPageOpen: (cb) => ipcRenderer.on('page:open', (_e, id, page) => cb(id, page)),
   onPageChanged: (cb) => ipcRenderer.on('page:changed', (_e, id) => cb(id)),
 
@@ -91,6 +143,16 @@ contextBridge.exposeInMainWorld('api', {
   remoteStatus: () => ipcRenderer.invoke('remote:status'),
   rotateRemoteToken: () => ipcRenderer.invoke('remote:rotate'),
   onRemoteStatus: (cb) => ipcRenderer.on('remote:status', (_e, status) => cb(status)),
+
+  onBoardChanged: (cb) => ipcRenderer.on('boards:changed', (_e, cwd, cards) => cb(cwd, cards)),
+  sayToAgent: (id, text) => ipcRenderer.invoke('agents:say', id, text),
+  answerApproval: (id, allow) => ipcRenderer.invoke('agents:answer', id, allow),
+  pendingTool: (id) => ipcRenderer.invoke('agents:pendingTool', id),
+  stuckAgents: () => ipcRenderer.invoke('agents:stuck'),
+  onStuck: (cb) => ipcRenderer.on('agent:stuck', (_e, id, kind) => cb(id, kind)),
+  onShiftEnded: (cb) => ipcRenderer.on('agent:shiftEnded', (_e, id) => cb(id)),
+  setQuiet: (minutes) => ipcRenderer.invoke('alerts:quiet', minutes),
+  quietUntil: () => ipcRenderer.invoke('alerts:quietUntil'),
 
   // Caminho real de um arquivo solto na janela (drag & drop).
   pathForFile: (file) => webUtils.getPathForFile(file),

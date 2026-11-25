@@ -62,7 +62,7 @@ function createRemote({ api, send, drop }) {
     ['POST', /^\/api\/agents\/([\w-]+)\/stop$/, (m) => api.stop(m[1])],
     ['GET', /^\/api\/boards$/, () => api.boards()],
     ['POST', /^\/api\/notes\/get$/, (_m, b) => api.notes(String(b.cwd || ''))],
-    ['POST', /^\/api\/notes$/, (_m, b) => api.setNotes(String(b.cwd || ''), String(b.text ?? ''))],
+    ['POST', /^\/api\/notes$/, (_m, b) => api.setNote(String(b.cwd || ''), String(b.id || ''), String(b.text ?? ''))],
     ['POST', /^\/api\/boards\/start$/, (_m, b) => api.startCard(String(b.cwd || ''), String(b.id || ''))],
   ];
 

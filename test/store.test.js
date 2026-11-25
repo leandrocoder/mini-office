@@ -8,9 +8,12 @@ const { openStore } = require('../src/store');
 const CWD = '/work/alpha';
 const OTHER = '/work/beta';
 
+// A pasta de dados (data/), dentro de uma temporária para o data.migrating ficar junto.
 function userData(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mini-office-store-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'mini-office-store-'));
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const dir = path.join(parent, 'data');
+  fs.mkdirSync(dir);
   return dir;
 }
 
@@ -42,7 +45,7 @@ test('migrates agents.json with every field and keeps the original as backup', (
   assert.deepEqual(store.problems, []);
   assert.equal(fs.existsSync(path.join(dir, 'agents.json')), false);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'agents.json.v1.bak'), 'utf8')), sample());
-  assert.equal(fs.existsSync(path.join(dir, 'store.migrating')), false);
+  assert.equal(fs.existsSync(`${dir}.migrating`), false);
   assert.deepEqual(openStore(dir).data, sample());
 });
 
@@ -118,7 +121,7 @@ test('a failed migration keeps using agents.json and retries on the next open', 
   writeLegacy(dir, bad);
   t.mock.method(console, 'error', () => {});
   const store = openStore(dir);
-  assert.equal(fs.existsSync(store.root), false);
+  assert.equal(fs.existsSync(path.join(store.root, 'app.json')), false);
   assert.equal(store.data.agents.length, 3);
   store.data.me.name = 'Changed';
   store.save(store.data);
@@ -132,8 +135,8 @@ test('a failed migration keeps using agents.json and retries on the next open', 
 test('a crash during migration leaves agents.json as the source of data', (t) => {
   const dir = userData(t);
   writeLegacy(dir, sample());
-  fs.mkdirSync(path.join(dir, 'store.migrating/agents'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'store.migrating/agents/old.json'), '{}');
+  fs.mkdirSync(`${dir}.migrating/agents`, { recursive: true });
+  fs.writeFileSync(`${dir}.migrating/agents/old.json`, '{}');
   assert.deepEqual(openStore(dir).data, sample());
 });
 

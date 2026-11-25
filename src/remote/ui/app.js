@@ -1147,17 +1147,50 @@ function renderBoard() {
 }
 
 // ---------- Tela: notas do escritório ----------
-// As mesmas notas do painel de notas do app. Salva sozinho um pouco depois de você parar
-// de digitar; o texto que chega do Mac não sobrescreve o que você ainda não salvou.
+// A mesma lista de notas do painel do escritório no app: cada nota com quem escreveu.
+// Toque numa nota para editar. Salva sozinho um pouco depois de você parar de digitar;
+// o texto que chega do Mac não sobrescreve o que você ainda não salvou.
 
 const NOTES_SAVE_MS = 800;
-let notesDom = null; // { cwd, text, status, dirty, timer }
+let notesDom = null; // { cwd, noteId, text, status, dirty, timer } com uma nota aberta; { cwd, list } na lista
+
+const noteTitle = (note) => (note?.text || '').split('\n').find((l) => l.trim())?.replace(/^#+\s*/, '').trim() || t('remote.notesUntitled');
 
 function renderNotes() {
   if (!isTab('notes')) return;
-  const text = el('textarea', { class: 'notes-text', placeholder: t('remote.notesPlaceholder'), disabled: true });
+  flushNotes();
+  notesDom = { cwd: route.cwd, list: true };
+  view.replaceChildren(el('div', { class: 'empty', text: '…' }));
+}
+
+function paintNoteList(dom, notes) {
+  const add = el('button', { type: 'button', class: 'note-new', text: `+ ${t('remote.notesNew')}`, onclick: () => openNote(dom.cwd, null, '') });
+  const items = notes.map((n) =>
+    el(
+      'button',
+      { type: 'button', class: 'note-row', onclick: () => openNote(dom.cwd, n.id, n.text) },
+      el('span', { class: 'note-row-title', text: noteTitle(n) }),
+      el('span', { class: 'note-row-meta', text: `${n.authorName} · ${new Date(n.updatedAt).toLocaleDateString()}` }),
+    ),
+  );
+  view.replaceChildren(el('div', { class: 'notes' }, add, ...(items.length ? items : [el('div', { class: 'empty', text: t('remote.notesEmpty') })])));
+}
+
+function openNote(cwd, noteId, value) {
+  const text = el('textarea', { class: 'notes-text', placeholder: t('remote.notesPlaceholder') });
+  text.value = value;
   const status = el('div', { class: 'notes-status' });
-  const dom = { cwd: route.cwd, text, status, dirty: false, timer: null };
+  const dom = { cwd, noteId, text, status, dirty: false, timer: null };
+  const back = el('button', {
+    type: 'button',
+    class: 'note-back',
+    text: `‹ ${t('remote.notes')}`,
+    onclick: async () => {
+      if (dom.dirty) await saveNotes(dom);
+      renderNotes();
+      loadNotes();
+    },
+  });
   text.addEventListener('input', () => {
     dom.dirty = true;
     status.textContent = t('remote.notesSaving');
@@ -1166,7 +1199,8 @@ function renderNotes() {
   });
   text.addEventListener('blur', () => flushNotes());
   notesDom = dom;
-  view.replaceChildren(el('div', { class: 'notes' }, text, status));
+  view.replaceChildren(el('div', { class: 'notes' }, back, text, status));
+  if (!noteId) text.focus();
 }
 
 async function loadNotes() {
@@ -1174,9 +1208,17 @@ async function loadNotes() {
   if (!dom || !isTab('notes')) return;
   const data = await api('/api/notes/get', { cwd: dom.cwd });
   if (notesDom !== dom || dom.dirty) return;
-  if (data.error) return (dom.status.textContent = t(`remote.err.${data.error}`));
-  if (dom.text.value !== data.text) dom.text.value = data.text;
-  dom.text.disabled = false;
+  if (data.error) return toast(t(`remote.err.${data.error}`), true);
+  const notes = data.notes || [];
+  if (dom.list) return paintNoteList(dom, notes);
+  if (!dom.noteId) return;
+  const note = notes.find((n) => n.id === dom.noteId);
+  if (!note) {
+    // Apagaram a nota no Mac: volta para a lista.
+    notesDom = { cwd: dom.cwd, list: true };
+    return paintNoteList(notesDom, notes);
+  }
+  if (dom.text.value !== note.text) dom.text.value = note.text;
 }
 
 async function saveNotes(dom) {
@@ -1184,12 +1226,15 @@ async function saveNotes(dom) {
   dom.timer = null;
   if (!dom.dirty) return;
   dom.dirty = false;
-  const result = await api('/api/notes', { cwd: dom.cwd, text: dom.text.value });
+  const result = await api('/api/notes', { cwd: dom.cwd, id: dom.noteId || '', text: dom.text.value });
   if (result.error) {
     dom.dirty = true;
     toast(t(`remote.err.${result.error}`), true);
     dom.status.textContent = '';
-  } else if (!dom.dirty) dom.status.textContent = t('remote.notesSaved');
+    return;
+  }
+  if (result.id) dom.noteId = result.id;
+  if (!dom.dirty) dom.status.textContent = t('remote.notesSaved');
 }
 
 // Saiu da tela ou do campo com algo por salvar: salva agora.

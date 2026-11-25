@@ -461,6 +461,51 @@ main {
   border-color: var(--accent);
 }
 
+.note-new,
+.note-back {
+  display: block;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--accent);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.note-back {
+  border: 0;
+  padding-left: 0;
+}
+
+.note-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 12px;
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.note-row-title {
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-row-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .notes-status {
   min-height: 18px;
   margin-top: 6px;

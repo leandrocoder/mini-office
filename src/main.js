@@ -15,6 +15,7 @@ const { describeHook, describePrompt, recentTasks, recentChat } = require('./act
 const background = require('./background');
 const mcp = require('./mcp');
 const { openStore } = require('./store');
+const { prepareDataDir } = require('./data-dir');
 const providers = require('./providers');
 const { MODELS, EFFORTS, PROVIDERS, providerOf } = providers;
 const recurrence = require('./recurrence');
@@ -45,12 +46,13 @@ pages.registerScheme(protocol);
 const { t } = i18n;
 
 let settings = null; // carregado no app.whenReady (precisa do userData)
+let dataDir = null; // <userData>/data: tudo que o app grava (ver data-dir.js)
 const running = new Map(); // agentId -> pty
 let agents = []; // definições persistidas
 let offices = {}; // cwd -> { name, description, collapsed }: cada pasta é um escritório
 let officeOrder = []; // ordem dos escritórios na lista (cwds)
 let me = {}; // a pessoa que usa o app: { name, appearance }; vale para todos os escritórios
-let projectNotes = {}; // cwd -> texto livre (as notas de cada agente ficam no próprio agente)
+let projectNotes = {}; // cwd -> [{ id, author ('me' ou id do agente), authorName, text, createdAt, updatedAt }]
 let boards = {}; // cwd -> [{ id, title, column, createdAt, hasDetails, recurrence }]; column = 'todo', 'done', 'me' ou id de um agente da pasta
 let store = null;
 let win = null;
@@ -65,7 +67,7 @@ let usageFile = null;
 // ---------- Ajustes ----------
 
 // O config.json do projeto dá os valores iniciais; o que você muda na tela de
-// ajustes fica em <userData>/settings.json e vale por cima dele.
+// ajustes fica em <data>/settings.json e vale por cima dele.
 function bundledConfig() {
   try {
     return JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config.json'), 'utf8'));
@@ -103,9 +105,9 @@ const SETTINGS_DEFAULTS = {
 };
 
 const VISIBILITIES = ['all', 'office'];
-// Do mais fechado ao mais aberto: só as próprias notas; + as do projeto; + as dos
-// outros agentes do projeto; + notas de outros projetos e dos agentes de lá.
-const NOTES_ACCESS = ['self', 'project', 'team', 'all'];
+// Do mais fechado ao mais aberto: só as notas que o agente criou; todas as do escritório
+// dele; também as de outros escritórios. ('team' era um nível antigo e vira 'project'.)
+const NOTES_ACCESS = ['self', 'project', 'all'];
 
 let settingsFile = null;
 
@@ -125,6 +127,7 @@ function cleanSettings(raw, base) {
   str('fontFamily');
   if (VISIBILITIES.includes(raw.agentVisibility)) out.agentVisibility = raw.agentVisibility;
   if (NOTES_ACCESS.includes(raw.notesAccess)) out.notesAccess = raw.notesAccess;
+  else if (raw.notesAccess === 'team') out.notesAccess = 'project';
   if (PROVIDERS.includes(raw.defaultProvider)) out.defaultProvider = raw.defaultProvider;
   if (raw.defaultModel !== undefined) out.defaultModel = pick(raw.defaultModel, MODELS);
   if (raw.defaultEffort !== undefined) out.defaultEffort = pick(raw.defaultEffort, EFFORTS);
@@ -153,7 +156,7 @@ function baseSettings() {
 }
 
 function loadSettings() {
-  settingsFile = path.join(app.getPath('userData'), 'settings.json');
+  settingsFile = path.join(dataDir, 'settings.json');
   let saved = {};
   try {
     saved = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
@@ -180,10 +183,32 @@ function expandHome(p) {
 // ---------- Persistência dos agentes ----------
 
 function loadAgents() {
-  store = openStore(app.getPath('userData'));
+  store = openStore(dataDir);
   ({ agents, offices, officeOrder, boards, me, notes: projectNotes } = store.data);
   if (!me.name || PLACEHOLDER_ME_NAMES.includes(me.name)) me.name = systemFirstName();
-  if (toolRules.migrate(offices, agents)) saveAgents();
+  const notesMoved = migrateNotes();
+  if (toolRules.migrate(offices, agents) || notesMoved) saveAgents();
+}
+
+// Notas antigas: um texto por escritório e um por agente. Viram notas da lista do escritório,
+// com quem escreveu como autor. Devolve true se mudou algo.
+function migrateNotes() {
+  let changed = false;
+  for (const [cwd, value] of Object.entries(projectNotes)) {
+    if (Array.isArray(value)) continue;
+    const text = cleanNotes(value);
+    if (text) projectNotes[cwd] = [newNote({ author: 'me', authorName: me.name }, text)];
+    else delete projectNotes[cwd];
+    changed = true;
+  }
+  for (const agent of agents) {
+    if (!('notes' in agent)) continue;
+    const text = cleanNotes(agent.notes);
+    delete agent.notes;
+    changed = true;
+    if (text) (projectNotes[agent.cwd] ||= []).push(newNote({ author: agent.id, authorName: agent.name }, text));
+  }
+  return changed;
 }
 
 // O formulário de perfil já gravou o texto padrão (me.defaultName) como se fosse o nome.
@@ -203,7 +228,7 @@ function saveAgents() {
   store.save({ agents, offices, officeOrder, boards, me, notes: projectNotes });
 }
 
-// Arquivo ilegível vai para store/corrupt e o resto carrega; a pessoa precisa saber.
+// Arquivo ilegível vai para data/corrupt e o resto carrega; a pessoa precisa saber.
 function reportStoreProblems() {
   if (!store.problems.length) return;
   dialog.showMessageBox(win, {
@@ -235,7 +260,6 @@ function publicAgent(a) {
       Object.entries(a.parked || {}).map(([provider, p]) => [provider, { model: p.model || '', effort: p.effort || '' }]),
     ),
     task: a.task || null,
-    notes: a.notes || '',
     isolated: !!a.isolated,
     worktree: a.isolated && a.worktree ? { branch: a.worktree.branch, base: a.worktree.base, path: a.worktree.path } : null,
     running: running.has(a.id),
@@ -403,7 +427,8 @@ function hookSettings(agent) {
       allow: TEAM_TOOLS.map((name) => `mcp__mini-office__${name}`),
       ...(deny.length ? { deny } : {}),
       // Arquivos que você mandou pelo celular: o agente lê sem pedir licença.
-      additionalDirectories: [uploads().ensureDir(agent.id)],
+      // A pasta de artefatos também: é onde ele salva as páginas do painel.
+      additionalDirectories: [uploads().ensureDir(agent.id), ensureArtifactsDir(agent)],
     },
     ...(disabledMcpjsonServers ? { disabledMcpjsonServers } : {}),
     hooks: {
@@ -418,10 +443,63 @@ function hookSettings(agent) {
   });
 }
 
+// ---------- Estado da interface (data/ui.json) ----------
+// Timeline, relógio de horas, larguras dos painéis, aba aberta... Antes ficava no
+// localStorage, que é binário e a pessoa não consegue abrir.
+
+let uiFile = null;
+let uiState = {};
+let uiTimer = null;
+
+function loadUi() {
+  uiFile = path.join(dataDir, 'ui.json');
+  try {
+    const saved = JSON.parse(fs.readFileSync(uiFile, 'utf8'));
+    uiState = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+  } catch {
+    uiState = {};
+  }
+}
+
+function writeUi() {
+  clearTimeout(uiTimer);
+  uiTimer = null;
+  try {
+    const tmp = uiFile + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(uiState, null, 2));
+    fs.renameSync(tmp, uiFile);
+  } catch (err) {
+    console.warn('[ui] não salvou', err.message);
+  }
+}
+
+function setUiValue(key, value) {
+  if (value === null || value === undefined) delete uiState[key];
+  else uiState[key] = value;
+}
+
+ipcMain.on('ui:load', (e) => {
+  e.returnValue = uiState;
+});
+
+// O relógio muda a cada 10 s: junta as mudanças antes de gravar.
+ipcMain.on('ui:set', (_e, key, value) => {
+  setUiValue(String(key), value);
+  if (!uiTimer) uiTimer = setTimeout(writeUi, 1000);
+});
+
+// Valores que estavam no localStorage, na primeira abertura depois da mudança.
+ipcMain.on('ui:import', (e, values) => {
+  for (const [key, value] of Object.entries(values || {})) if (!(key in uiState)) setUiValue(key, value);
+  uiState.importedLocalStorage = true;
+  writeUi();
+  e.returnValue = uiState;
+});
+
 // ---------- Consumo da conta ----------
 
 function loadUsage() {
-  usageFile = path.join(app.getPath('userData'), 'usage.json');
+  usageFile = path.join(dataDir, 'usage.json');
   try {
     usageState = JSON.parse(fs.readFileSync(usageFile, 'utf8'));
   } catch {
@@ -532,7 +610,7 @@ function codexAgentArgs(agent, resume) {
 
 // Persona da "Outra CLI": vai num arquivo, que o comando pode ler com {persona_file}.
 function personaFile(agent) {
-  const file = path.join(app.getPath('userData'), 'personas', `${agent.id}.md`);
+  const file = path.join(dataDir, 'personas', `${agent.id}.md`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, buildPersona(agent));
   return file;
@@ -795,6 +873,16 @@ function focusAgent(id) {
   send('agent:focus', id);
 }
 
+// Modo foco: até essa hora, sem pulo no Dock nem notificação. Não é salvo: reabrir o app desliga.
+let quietUntil = 0;
+
+ipcMain.handle('alerts:quiet', (_e, minutes) => {
+  const n = Number(minutes);
+  quietUntil = n > 0 ? Date.now() + Math.min(n, 24 * 60) * 60000 : 0;
+  return quietUntil;
+});
+ipcMain.handle('alerts:quietUntil', () => (Date.now() < quietUntil ? quietUntil : 0));
+
 // O agente parou para esperar você: pedido de aprovação/pergunta (urgent) ou resposta nova (kind 'reply').
 function requestAttention(agent, { kind, urgent, body }) {
   const id = agent.id;
@@ -809,9 +897,10 @@ function requestAttention(agent, { kind, urgent, body }) {
   if (already) return; // já avisou no Dock e na notificação
 
   if (windowFocused()) return; // com a janela na frente, basta a bolinha na lista
+  if (Date.now() < quietUntil) return; // modo foco: só a bolinha na lista e o número no Dock
   // 'critical' pula até o app ganhar foco; 'informational' pula uma vez.
   if (settings.dockBounce) app.dock?.bounce(urgent ? 'critical' : 'informational');
-  if (settings.notifications) notify(id, agent.name, body);
+  if (settings.notifications) notify(id, agent.name, body, { approval: kind === 'approval' });
 }
 
 // O Electron de desenvolvimento só tem assinatura ad hoc, e o macOS recusa notificações dele
@@ -819,10 +908,19 @@ function requestAttention(agent, { kind, urgent, body }) {
 // assinatura, mas o clique nela não abre o agente.
 let nativeNotifications = Notification.isSupported();
 
-function notify(id, title, body) {
+function notify(id, title, body, { approval = false } = {}) {
   if (!nativeNotifications) return notifyViaScript(title, body);
-  const n = new Notification({ title, body });
+  // Pedido de aprovação: botões Aprovar e Negar (só no macOS; nos outros o clique abre o agente).
+  const actions =
+    approval && process.platform === 'darwin'
+      ? [
+          { type: 'button', text: t('approve.allow') },
+          { type: 'button', text: t('approve.deny') },
+        ]
+      : [];
+  const n = new Notification({ title, body, actions });
   n.on('click', () => focusAgent(id));
+  n.on('action', (_e, index) => answerApproval(id, index === 0));
   n.on('close', () => notifications.get(id) === n && notifications.delete(id));
   n.on('failed', (_e, err) => {
     console.warn('[avisos] notificação nativa falhou; usando osascript', err);
@@ -931,6 +1029,8 @@ const ASKS_USER = new Set(['AskUserQuestion', 'ExitPlanMode']);
 
 function agentGone(id) {
   for (const run of runs.drop(id)) runEnded(id, run, 'stopped');
+  resetStuck(id);
+  leaving.delete(id);
   readyAgents.delete(id);
   waitingForUser.delete(id);
   delegatedNow.delete(id);
@@ -949,6 +1049,8 @@ function markReady(id) {
 
 function trackTeamState(id, event) {
   if (openTurns.has(id)) openTurns.set(id, Date.now());
+  if (['SessionStart', 'UserPromptSubmit', 'Stop'].includes(event.hook_event_name)) resetStuck(id);
+  else if (stuck.get(id) === 'slow' && !event.agent_id) setStuck(id, null); // voltou a dar sinal
   switch (event.hook_event_name) {
     case 'SessionStart':
       openTurns.delete(id);
@@ -970,6 +1072,7 @@ function trackTeamState(id, event) {
       if (event.agent_id) break; // subagente: não diz nada sobre o campo principal
       // Se pedir aprovação, é desta ferramenta: o celular mostra o que vai rodar.
       lastTool.set(id, toolSummary(event.tool_name, event.tool_input));
+      noteToolRepeat(id, lastTool.get(id));
       if (ASKS_USER.has(event.tool_name)) waitingForUser.add(id);
       else waitingForUser.delete(id);
       break;
@@ -979,6 +1082,91 @@ function trackTeamState(id, event) {
       break;
   }
 }
+
+// ---------- Alerta de travado ----------
+// 'loop': chamou a mesma ferramenta com o mesmo comando várias vezes seguidas.
+// 'slow': um pedido aberto, sem nenhum hook há muito tempo, e a tela ainda mostra que está trabalhando.
+
+const stuck = new Map(); // agentId -> 'loop' | 'slow'
+const toolRepeat = new Map(); // agentId -> { sig, count }
+const STUCK_REPEAT = 5;
+const STUCK_SLOW_MS = 20 * 60 * 1000;
+const WORKING_ON_SCREEN = /esc to interrupt/i;
+
+function setStuck(id, kind) {
+  if ((stuck.get(id) || null) === kind) return;
+  if (kind) stuck.set(id, kind);
+  else stuck.delete(id);
+  send('agent:stuck', id, kind);
+  const agent = findAgent(id);
+  if (!kind || !agent || windowFocused() || Date.now() < quietUntil || !settings.notifications) return;
+  notify(id, agent.name, t(`stuck.notify.${kind}`));
+}
+
+function resetStuck(id) {
+  toolRepeat.delete(id);
+  setStuck(id, null);
+}
+
+function noteToolRepeat(id, summary) {
+  const sig = `${summary.tool}\0${summary.detail}`;
+  const prev = toolRepeat.get(id);
+  const count = prev?.sig === sig ? prev.count + 1 : 1;
+  toolRepeat.set(id, { sig, count });
+  setStuck(id, count >= STUCK_REPEAT ? 'loop' : null);
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, last] of openTurns) {
+    if (stuck.has(id) || !running.has(id) || waitingForUser.has(id) || now - last < STUCK_SLOW_MS) continue;
+    if (WORKING_ON_SCREEN.test(screens.text(id))) setStuck(id, 'slow');
+  }
+}, 60000).unref?.();
+
+ipcMain.handle('agents:stuck', () => Object.fromEntries(stuck));
+
+// ---------- Aprovar ou negar sem abrir a conversa ----------
+
+// Escolhe a opção n do menu aberto: setas até ela, confere na tela e só então Enter.
+async function chooseMenuOption(id, n) {
+  const proc = running.get(id);
+  if (!proc) return { error: 'notRunning' };
+  await screens.settled(id);
+  const menu = screens.menu(id);
+  if (!menu) return { error: 'noMenu' };
+  if (!menu.options.some((o) => o.n === n)) return { error: 'noOption' };
+  const keys = keysTo(menu, n);
+  if (keys) {
+    proc.write(keys);
+    await sleep(MENU_STEP_MS + 40 * Math.abs(n - menu.selected));
+    await screens.settled(id);
+    if (screens.menu(id)?.selected !== n || running.get(id) !== proc) return { error: 'menuMoved' };
+  }
+  proc.write('\r');
+  markSeen(id);
+  return { ok: true };
+}
+
+// Aprovar = a primeira opção "Yes"; negar = a opção "No" (no Claude é a do Esc, que para e
+// espera você dizer o que fazer). Só vale para pedido de aprovação, não para pergunta.
+async function answerApproval(id, allow) {
+  if (!running.has(id)) return { error: 'notRunning' };
+  if (attention.get(id) !== 'approval' && !waitingForUser.has(id)) return { error: 'noMenu' };
+  await screens.settled(id);
+  const menu = screens.menu(id);
+  const yes = menu?.options.find((o) => /^yes\b/i.test(o.label));
+  if (!menu || !yes) return { error: 'noMenu' };
+  if (allow) return chooseMenuOption(id, yes.n);
+  const no = [...menu.options].reverse().find((o) => /^no\b/i.test(o.label));
+  if (no) return chooseMenuOption(id, no.n);
+  running.get(id)?.write('\x1b');
+  markSeen(id);
+  return { ok: true };
+}
+
+ipcMain.handle('agents:answer', (_e, id, allow) => answerApproval(String(id), !!allow));
+ipcMain.handle('agents:pendingTool', (_e, id) => (running.has(id) ? lastTool.get(id) || null : null));
 
 function waitUntilReady(id) {
   if (readyAgents.has(id)) return Promise.resolve(true);
@@ -1134,6 +1322,7 @@ function runEnded(agentId, run, state, lastMessage) {
   const file = ender && sessionFileOf(ender);
   const spent = run.startedAt && file ? tokens.sum(tokens.readUsage(file), run.startedAt - 1000).tokens : null;
   if (run.cardId) setCardRun(run.cwd, run.cardId, state, spent ? { tokens: spent } : {});
+  if (run.cardId && state === 'review') passCardOn(agentId, run, lastMessage);
   if (!run.replyTo) return;
   const agent = findAgent(agentId);
   const name = agent?.name || '?';
@@ -1149,6 +1338,44 @@ function runEnded(agentId, run, state, lastMessage) {
       at: Date.now(),
     });
   }, REPLY_READ_DELAY_MS);
+}
+
+// Passagem de bastão: o card vai para a próxima etapa com a última resposta de quem terminou.
+// A entrega em si fica para o tique dos cards (handoffNote), que espera o próximo ficar livre.
+function passCardOn(agentId, run, lastMessage) {
+  const find = () => (boards[run.cwd] || []).find((c) => c.id === run.cardId);
+  const card = find();
+  if (!card?.handoff?.length || card.column !== agentId || card.recurrence || card.trigger) return;
+  setTimeout(() => {
+    const c = find();
+    if (!c?.handoff?.length || c.column !== agentId) return;
+    const ender = findAgent(agentId);
+    const [next, ...rest] = cleanHandoff(run.cwd, c.handoff);
+    if (!next) {
+      delete c.handoff;
+      return saveAgents();
+    }
+    const said = typeof lastMessage === 'string' && lastMessage.trim() ? lastMessage : ender ? lastAssistantText(sessionFileOf(ender)) : '';
+    if (rest.length) c.handoff = rest;
+    else delete c.handoff;
+    moveCard(run.cwd, c.id, next);
+    if (next !== 'me') c.handoffNote = t('handoff.note', { name: ender?.name || '?', reply: clip(said) || t('delegate.replyEmpty') });
+    c.from = ender?.name || c.from;
+    saveAgents();
+    pushBoard(run.cwd);
+  }, REPLY_READ_DELAY_MS);
+}
+
+async function runHandoffCard(cwd, card, target) {
+  const delivery = deliverCard(card, target, card.handoffNote);
+  pushBoard(cwd);
+  const error = await delivery.catch(() => 'failed');
+  if (error === 'waiting') return pushBoard(cwd); // tenta de novo quando ele liberar
+  if (!error) card.startedAt = new Date().toISOString();
+  else if (settings.notifications) notify(target.id, target.name, t(`board.startError.${error}`, { name: target.name }));
+  delete card.handoffNote; // com erro, o card fica na coluna dele para você iniciar
+  saveAgents();
+  pushBoard(cwd);
 }
 
 // Entrega as respostas quando quem pediu está livre (sem pedido em andamento, sem
@@ -1199,6 +1426,25 @@ async function deliverToAgent(target, message) {
   customTurnStarted(target.id, message);
   return { wasRunning };
 }
+
+// Recado do painel do escritório: entra como um pedido seu no campo do agente.
+// Só para quem está no escritório e não está esperando você responder algo.
+ipcMain.handle('agents:say', async (_e, id, rawText) => {
+  const target = findAgent(id);
+  const text = cleanTask(String(rawText || ''));
+  if (!target || !text) return { error: 'empty' };
+  if (!running.has(target.id)) return { error: 'away' };
+  if (waitingForUser.has(target.id)) return { error: 'waiting' };
+  if (deliveringTo.has(target.id)) return { error: 'busy' };
+  deliveringTo.add(target.id);
+  try {
+    const { error } = await deliverToAgent(target, text);
+    if (!error) openTurns.set(target.id, Date.now());
+    return { error: error || null };
+  } finally {
+    deliveringTo.delete(target.id);
+  }
+});
 
 // ---------- Outra CLI: estado deduzido pela saída do terminal ----------
 // Sem hooks, o app imita os eventos: pronto quando a saída para depois de abrir, um
@@ -1328,14 +1574,14 @@ function teamTools(me) {
     {
       name: 'read_notes',
       description:
-        "Read notes in Mini Office: your own notes, your project's notes, or (if the user allows it in the settings) the notes of another agent or another project. With no arguments it returns your own notes. Returns the text and what you are allowed to edit.",
+        "Read the notes of your office in Mini Office. Each office has a list of notes, each one written by someone (you, another agent or the user). With no arguments it returns all notes of your office with their ids and authors. Pass note_id to read only one, or folder to read another office (if the user allows it in the settings).",
       inputSchema: notesSchema(false),
       run: (args) => readNotes(me, args),
     },
     {
       name: 'edit_notes',
       description:
-        "Edit notes in Mini Office. target \"self\" = your own notes, \"project\" = the notes of your project (or of another project, passing its exact folder), \"agent\" = the notes of another agent (passing its exact id from list_agents). Only edit notes of another agent or another project when the user clearly asked for it. What you can edit depends on the user's settings: if it is not allowed, the call fails and you should tell the user. Use mode \"append\" to add to the end without touching the rest, \"replace\" to write the whole text (empty text clears the notes).",
+        "Write notes in your office in Mini Office. Without note_id it creates a new note, with you as the author (the first line works as the title). With note_id (from read_notes) it changes that note: mode \"append\" adds to the end without touching the rest, \"replace\" writes the whole text, and an empty text with \"replace\" deletes the note. Prefer a new note for a new subject. Only change notes written by someone else, or notes of another office (passing its exact folder), when the user clearly asked for it. What you can edit depends on the user's settings: if it is not allowed, the call fails and you should tell the user.",
       inputSchema: notesSchema(true),
       run: (args) => editNotes(me, args),
     },
@@ -1357,7 +1603,7 @@ function teamTools(me) {
     {
       name: 'open_page',
       description:
-        "Open a local HTML file in the page panel on the right side of your terminal in Mini Office, so the user can see it next to your session. Use it for small HTML pages you made to report on a task (a summary, a table, a chart). The panel reloads by itself when the file or the files next to it change, so you can keep updating it. Scripts and styles work, links to the web open in the browser. Relative paths are resolved from your project folder.",
+        `Open a local HTML file in the Artifacts panel on the right side of your terminal in Mini Office, so the user can see it next to your session. Use it for small HTML pages you made to report on a task (a summary, a table, a chart). Save the pages you make in your artifacts folder, ${ensureArtifactsDir(me)}, never in a temp folder: the user finds them there later in the Artifacts panel. The panel reloads by itself when the file or the files next to it change, so you can keep updating it. Scripts and styles work, links to the web open in the browser. Relative paths are resolved from your project folder.`,
       inputSchema: {
         type: 'object',
         properties: {
@@ -1393,6 +1639,40 @@ ipcMain.handle('page:openFile', (_e, id, input) => {
 
 ipcMain.on('page:close', (_e, id) => pages.unwatch(id));
 
+// Páginas HTML que o agente salvou na pasta de artefatos dele, as mais novas primeiro.
+ipcMain.handle('artifacts:list', (_e, id) => {
+  const agent = agents.find((a) => a.id === id);
+  if (!agent) return { dir: null, files: [] };
+  const dir = ensureArtifactsDir(agent);
+  const files = [];
+  const walk = (folder, depth) => {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(folder, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue;
+      const file = path.join(folder, entry.name);
+      if (entry.isDirectory() && depth < 2) walk(file, depth + 1);
+      else if (entry.isFile() && /\.html?$/i.test(entry.name)) {
+        try {
+          files.push({ name: path.relative(dir, file), file, mtime: fs.statSync(file).mtimeMs });
+        } catch {}
+      }
+    }
+  };
+  walk(dir, 0);
+  files.sort((a, b) => b.mtime - a.mtime);
+  return { dir, files: files.slice(0, 200) };
+});
+
+ipcMain.on('artifacts:reveal', (_e, id) => {
+  const agent = agents.find((a) => a.id === id);
+  if (agent) shell.openPath(ensureArtifactsDir(agent));
+});
+
 ipcMain.on('page:reveal', (_e, url) => {
   try {
     const file = pages.fromUrl(url);
@@ -1422,96 +1702,125 @@ function notesSchema(edit) {
   return {
     type: 'object',
     properties: {
-      target: {
+      note_id: {
         type: 'string',
-        enum: ['self', 'project', 'agent'],
-        description: 'Whose notes: "self" (yours, the default), "project" or "agent".',
+        description: edit ? 'The note to change, from read_notes. Leave it out to create a new note.' : 'Read only this note.',
       },
-      agent_id: { type: 'string', description: 'With target "agent": the exact agent id, from list_agents.' },
       folder: {
         type: 'string',
-        description: 'With target "project": the exact project folder (the "folder" field of list_agents). Leave it out for your own project.',
+        description: 'The exact office folder (the "folder" field of list_agents). Leave it out for your own office.',
       },
       ...(edit
         ? {
-            text: { type: 'string', description: 'The text, in Markdown.' },
-            mode: { type: 'string', enum: ['replace', 'append'], description: 'Default "replace".' },
+            text: { type: 'string', description: 'The text, in Markdown. The first line works as the title.' },
+            mode: { type: 'string', enum: ['replace', 'append'], description: 'Only with note_id. Default "replace".' },
           }
         : {}),
     },
-    required: edit ? ['target', 'text'] : [],
+    required: edit ? ['text'] : [],
     additionalProperties: false,
   };
 }
 
 const knownProjects = () => new Set([...Object.keys(offices), ...Object.keys(projectNotes), ...agents.map((a) => a.cwd)]);
 
-// O que um agente pode editar com o nível de acesso atual, em palavras para ele.
+function newNote(author, text) {
+  const now = new Date().toISOString();
+  return { id: crypto.randomUUID().slice(0, 8), author: author.author, authorName: author.authorName, text, createdAt: now, updatedAt: now };
+}
+
+const officeNotes = (cwd) => projectNotes[cwd] || [];
+
+// Grava a lista do escritório e avisa a tela (e o celular).
+function notesChanged(cwd) {
+  if (!projectNotes[cwd]?.length) delete projectNotes[cwd];
+  saveAgents();
+  send('notes:changed', { cwd }, officeNotes(cwd));
+}
+
+function noteAuthorName(note) {
+  if (note.author === 'me') return me.name || 'the user';
+  return findAgent(note.author)?.name || note.authorName || 'someone';
+}
+
+// O que um agente pode fazer com o nível de acesso atual, em palavras para ele.
 function notesRules() {
   return {
-    self: 'You can only read and edit your own notes.',
-    project: 'You can read and edit your own notes and the notes of your project.',
-    team: 'You can read and edit your own notes, the notes of your project and the notes of the other agents in your project.',
-    all: 'You can read and edit your own notes, and the notes of any project and any agent.',
+    self: 'You can read and edit only the notes you wrote, in your own office.',
+    project: 'You can read and edit all notes of your own office.',
+    all: 'You can read and edit the notes of any office.',
   }[settings.notesAccess];
 }
 
-// Resolve o alvo e confere a permissão. Devolve { kind, agent? , cwd?, label }.
-function notesTarget(caller, { target = 'self', agent_id, folder }) {
-  const level = NOTES_ACCESS.indexOf(settings.notesAccess);
-  const denied = (what) =>
-    new Error(`You are not allowed to access ${what}. ${notesRules()} The user can change this in Settings > Agents. Tell the user.`);
-  if (target === 'self') return { kind: 'agent', agent: caller, label: 'your notes' };
-  if (target === 'agent') {
-    const id = String(agent_id || '').trim();
-    if (!id) throw new Error('Pass the agent_id, from list_agents.');
-    const agent = agents.find((a) => a.id === id);
-    if (!agent) throw new Error(`No agent with id "${id}". Use list_agents to get the ids.`);
-    if (agent.id === caller.id) return { kind: 'agent', agent: caller, label: 'your notes' };
-    const sameProject = agent.cwd === caller.cwd;
-    if (level < NOTES_ACCESS.indexOf(sameProject ? 'team' : 'all')) {
-      throw denied(`the notes of ${agent.name}${sameProject ? '' : ' (another project)'}`);
-    }
-    return { kind: 'agent', agent, label: `the notes of ${agent.name}` };
-  }
-  if (target === 'project') {
-    const cwd = folder === undefined || folder === '' ? caller.cwd : expandHome(String(folder).trim()).replace(/\/+$/, '') || '/';
-    if (!knownProjects().has(cwd)) {
-      throw new Error(`No project with folder "${folder}". Use the exact "folder" of an agent from list_agents.`);
-    }
-    const own = cwd === caller.cwd;
-    if (level < NOTES_ACCESS.indexOf(own ? 'project' : 'all')) {
-      throw denied(own ? 'the notes of your project' : `the notes of the ${officeName(cwd)} project`);
-    }
-    return { kind: 'project', cwd, label: `the notes of the ${officeName(cwd)} project` };
-  }
-  throw new Error('target must be "self", "project" or "agent".');
+function notesDenied(what) {
+  return new Error(`You are not allowed to access ${what}. ${notesRules()} The user can change this in Settings > Agents. Tell the user.`);
 }
 
-const notesOf = (dest) => (dest.kind === 'project' ? projectNotes[dest.cwd] : dest.agent.notes) || '';
-
-function readNotes(caller, args) {
-  const dest = notesTarget(caller, args);
-  const text = notesOf(dest);
-  return `${text ? `Here are ${dest.label}:\n\n${text}` : `${dest.label[0].toUpperCase()}${dest.label.slice(1)} are empty.`}\n\n(${notesRules()})`;
+// Resolve o escritório e confere a permissão de chegar nele.
+function notesOffice(caller, folder) {
+  const cwd = folder === undefined || folder === '' ? caller.cwd : expandHome(String(folder).trim()).replace(/\/+$/, '') || '/';
+  if (!knownProjects().has(cwd)) throw new Error(`No office with folder "${folder}". Use the exact "folder" of an agent from list_agents.`);
+  if (cwd !== caller.cwd && settings.notesAccess !== 'all') throw notesDenied(`the notes of the ${officeName(cwd)} office`);
+  return cwd;
 }
 
-function editNotes(caller, { text, mode = 'replace', ...rest }) {
+const canTouchNote = (caller, note) => settings.notesAccess !== 'self' || note.author === caller.id;
+
+function findNote(cwd, id) {
+  const note = officeNotes(cwd).find((n) => n.id === String(id || '').trim());
+  if (!note) throw new Error(`No note with id "${id}" in the ${officeName(cwd)} office. Use read_notes to get the ids.`);
+  return note;
+}
+
+function noteBlock(note) {
+  return `--- note ${note.id} by ${noteAuthorName(note)}${note.author === 'me' ? ' (the user)' : ''}, updated ${note.updatedAt.slice(0, 16).replace('T', ' ')} ---\n${note.text}`;
+}
+
+function readNotes(caller, { note_id, folder } = {}) {
+  const cwd = notesOffice(caller, folder);
+  if (note_id) {
+    const note = findNote(cwd, note_id);
+    if (!canTouchNote(caller, note)) throw notesDenied(`the notes of ${noteAuthorName(note)}`);
+    return `${noteBlock(note)}\n\n(${notesRules()})`;
+  }
+  const list = officeNotes(cwd).filter((n) => canTouchNote(caller, n));
+  if (!list.length) return `The ${officeName(cwd)} office has no notes you can read yet.\n\n(${notesRules()})`;
+  // Muitas notas grandes: o texto inteiro vai até um limite, o resto só com a primeira linha.
+  let room = 60000;
+  const parts = list.map((n) => {
+    if (n.text.length <= room) {
+      room -= n.text.length;
+      return noteBlock(n);
+    }
+    return `--- note ${n.id} by ${noteAuthorName(n)} (too long to show here, pass note_id to read it) ---\n${n.text.split('\n')[0].slice(0, 200)}`;
+  });
+  return `Notes of the ${officeName(cwd)} office (${list.length}):\n\n${parts.join('\n\n')}\n\n(${notesRules()})`;
+}
+
+function editNotes(caller, { text, mode = 'replace', note_id, folder }) {
   if (typeof text !== 'string') throw new Error('Pass the text.');
   if (mode !== 'replace' && mode !== 'append') throw new Error('mode must be "replace" or "append".');
-  const dest = notesTarget(caller, rest);
-  const old = notesOf(dest).trimEnd();
-  const next = cleanNotes(mode === 'append' ? [old, text.trim()].filter(Boolean).join('\n\n') : text);
-  if (dest.kind === 'project') {
-    if (next) projectNotes[dest.cwd] = next;
-    else delete projectNotes[dest.cwd];
-    send('notes:changed', { cwd: dest.cwd }, next);
-  } else {
-    dest.agent.notes = next;
-    send('notes:changed', { agentId: dest.agent.id }, next);
+  const cwd = notesOffice(caller, folder);
+  if (!note_id) {
+    const clean = cleanNotes(text);
+    if (!clean.trim()) throw new Error('The new note is empty. Pass some text.');
+    const note = newNote({ author: caller.id, authorName: caller.name }, clean);
+    (projectNotes[cwd] ||= []).unshift(note);
+    notesChanged(cwd);
+    return `Created note ${note.id} in the ${officeName(cwd)} office (${clean.length} characters).`;
   }
-  saveAgents();
-  return next ? `Saved ${dest.label} (${next.length} characters).` : `Cleared ${dest.label}.`;
+  const note = findNote(cwd, note_id);
+  if (!canTouchNote(caller, note)) throw notesDenied(`the notes of ${noteAuthorName(note)}`);
+  const next = cleanNotes(mode === 'append' ? [note.text.trimEnd(), text.trim()].filter(Boolean).join('\n\n') : text);
+  if (!next.trim()) {
+    projectNotes[cwd] = officeNotes(cwd).filter((n) => n !== note);
+    notesChanged(cwd);
+    return `Deleted note ${note.id}.`;
+  }
+  note.text = next;
+  note.updatedAt = new Date().toISOString();
+  notesChanged(cwd);
+  return `Saved note ${note.id} (${next.length} characters).`;
 }
 
 // Colunas do quadro de uma pasta, na ordem da tela.
@@ -1915,6 +2224,25 @@ ipcMain.handle('offices:update', (_e, cwd, patch) => {
     .map((a) => a.id);
   if (patch.setupScript !== undefined) office.setupScript = String(patch.setupScript).trim().slice(0, 4000);
   if (patch.runScript !== undefined) office.runScript = String(patch.runScript).trim().slice(0, 1000);
+  if (patch.autoQueue !== undefined) {
+    if (patch.autoQueue) office.autoQueue = true;
+    else delete office.autoQueue;
+  }
+  if (patch.hours !== undefined) {
+    const hours = cleanHours(patch.hours, office.hours);
+    if (hours) office.hours = hours;
+    else delete office.hours;
+  }
+  if (patch.look !== undefined) {
+    // Visual do escritório no mapa: índice da paleta de cada parte, ou automático.
+    const look = {};
+    for (const k of ['wall', 'floor', 'sofa']) {
+      const v = patch.look?.[k];
+      if (Number.isInteger(v) && v >= 0 && v < 32) look[k] = v;
+    }
+    if (Object.keys(look).length) office.look = look;
+    else delete office.look;
+  }
   offices[cwd] = office;
   saveAgents();
   return { office, affected, projectError };
@@ -1972,7 +2300,7 @@ ipcMain.handle('offices:relink', (_e, from, to) => {
     delete boards[from];
   }
   if (projectNotes[from]) {
-    projectNotes[to] = [projectNotes[to], projectNotes[from]].filter(Boolean).join('\n\n');
+    projectNotes[to] = [...(projectNotes[to] || []), ...projectNotes[from]];
     delete projectNotes[from];
   }
 
@@ -2079,7 +2407,7 @@ async function updateAgent(id, patch) {
 
 // ---------- Worktree por agente e mudanças ----------
 
-const worktreesDir = () => (settings.worktreeDir ? expandHome(settings.worktreeDir) : path.join(app.getPath('userData'), 'worktrees'));
+const worktreesDir = () => (settings.worktreeDir ? expandHome(settings.worktreeDir) : path.join(dataDir, 'worktrees'));
 
 // Pasta onde a sessão do agente roda: o worktree dele ou a pasta do escritório.
 const workDir = (agent) => (agent.isolated && agent.worktree?.cwd) || agent.cwd;
@@ -2364,18 +2692,50 @@ ipcMain.handle('memory:watch', (_e, cwd) => watchMemory(cwd ? String(cwd) : null
 
 // ---------- Notas (texto livre, por projeto e por agente) ----------
 
-ipcMain.handle('notes:setProject', (_e, cwd, text) => {
-  if (text) projectNotes[cwd] = String(text);
-  else delete projectNotes[cwd];
+// A tela cria, edita e apaga notas. Quem cria pela tela é você ('me').
+ipcMain.handle('notes:create', (_e, cwd, text) => {
+  cwd = String(cwd || '');
+  if (!cwd) return null;
+  const note = newNote({ author: 'me', authorName: me.name }, cleanNotes(text));
+  (projectNotes[cwd] ||= []).unshift(note);
   saveAgents();
   remoteNotify('notes:changed', [{ cwd }]);
+  return note;
 });
 
-ipcMain.handle('notes:setAgent', (_e, id, text) => {
-  const agent = findAgent(id);
-  if (!agent) return;
-  agent.notes = String(text || '');
+ipcMain.handle('notes:update', (_e, cwd, id, text) => {
+  const note = officeNotes(cwd).find((n) => n.id === id);
+  if (!note) return null;
+  note.text = cleanNotes(text);
+  note.updatedAt = new Date().toISOString();
   saveAgents();
+  remoteNotify('notes:changed', [{ cwd }]);
+  return note;
+});
+
+// Troca quem é o responsável pela nota: você ('me') ou um agente que existe.
+ipcMain.handle('notes:setAuthor', (_e, cwd, id, author) => {
+  const note = officeNotes(cwd).find((n) => n.id === id);
+  if (!note) return null;
+  author = String(author || '');
+  if (author === 'me') note.authorName = me.name;
+  else {
+    const agent = findAgent(author);
+    if (!agent) return null;
+    note.authorName = agent.name;
+  }
+  note.author = author;
+  saveAgents();
+  remoteNotify('notes:changed', [{ cwd }]);
+  return note;
+});
+
+ipcMain.handle('notes:delete', (_e, cwd, id) => {
+  if (!projectNotes[cwd]) return;
+  projectNotes[cwd] = projectNotes[cwd].filter((n) => n.id !== id);
+  if (!projectNotes[cwd].length) delete projectNotes[cwd];
+  saveAgents();
+  remoteNotify('notes:changed', [{ cwd }]);
 });
 
 // ---------- Quadro de tarefas (um por pasta) ----------
@@ -2391,10 +2751,16 @@ function pendingOffices() {
 }
 
 function saveBoard(cwd, cards) {
+  // Quando o card foi concluído: o painel do escritório usa no resumo do dia e no ranking.
+  for (const card of cards) {
+    if (card.column === 'done') card.doneAt ||= new Date().toISOString();
+    else delete card.doneAt;
+  }
   if (cards.length) boards[cwd] = cards;
   else delete boards[cwd];
   saveAgents();
   send('boards:pending', pendingOffices());
+  send('boards:changed', cwd, cards);
   return cards;
 }
 
@@ -2422,7 +2788,7 @@ ipcMain.handle('boards:details', (_e, cwd, id) => {
 });
 
 // O texto vai antes do quadro: se cair no meio, sobra um arquivo sem uso, nunca um card sem texto.
-ipcMain.handle('boards:save', (_e, cwd, id, { title: rawTitle, details: rawDetails, recurrence: rawRecurrence, trigger: rawTrigger }) => {
+ipcMain.handle('boards:save', (_e, cwd, id, { title: rawTitle, details: rawDetails, recurrence: rawRecurrence, trigger: rawTrigger, handoff: rawHandoff }) => {
   const cards = boards[cwd] || [];
   const card = cards.find((c) => c.id === id);
   const title = cleanCardTitle(rawTitle);
@@ -2447,9 +2813,27 @@ ipcMain.handle('boards:save', (_e, cwd, id, { title: rawTitle, details: rawDetai
   } else {
     delete card.trigger;
   }
+  const handoff = cleanHandoff(cwd, rawHandoff);
+  if (handoff.length) card.handoff = handoff;
+  else delete card.handoff;
   updateKeepAwake();
   return saveBoard(cwd, cards);
 });
+
+// Passagem de bastão: para quem o card vai quando quem está com ele terminar.
+// Agentes do mesmo escritório ou 'me' (você), no máximo 4 etapas, 'me' encerra a lista.
+const HANDOFF_STEPS = 4;
+function cleanHandoff(cwd, raw) {
+  if (!Array.isArray(raw)) return [];
+  const steps = [];
+  for (const step of raw.slice(0, HANDOFF_STEPS)) {
+    const ok = step === 'me' || agents.some((a) => a.id === step && a.cwd === cwd);
+    if (!ok || steps[steps.length - 1] === step) continue;
+    steps.push(step);
+    if (step === 'me') break;
+  }
+  return steps;
+}
 
 // Põe o card na coluna, antes de beforeId (sem beforeId, no fim da coluna).
 ipcMain.handle('boards:move', (_e, cwd, id, column, beforeId) => moveCard(cwd, id, column, beforeId));
@@ -2460,7 +2844,11 @@ function moveCard(cwd, id, column, beforeId) {
   const validColumn = column === 'todo' || column === 'done' || column === 'me' || agents.some((a) => a.id === column && a.cwd === cwd);
   if (!card || !validColumn) return cards;
   if (card.column !== column) {
+    // Quem terminou fica guardado, para as tarefas do funcionário mostrarem as concluídas dele.
+    if (column === 'done' && card.column !== 'todo') card.doneBy = card.column;
+    else if (column !== 'done') delete card.doneBy;
     delete card.startedAt; // na coluna nova, ainda não foi iniciada
+    delete card.handoffNote; // a entrega pendente era para quem estava antes
     if (card.column !== 'done') delete card.run;
     if (card.recurrence) card.recurrence = recurrence.resumed(card.recurrence, Date.now());
   }
@@ -2581,6 +2969,11 @@ function runDueCards() {
   const now = Date.now();
   for (const [cwd, cards] of Object.entries(boards)) {
     for (const card of cards) {
+      if (card.handoffNote && !startingCards.has(card.id)) {
+        const target = columnAgent(cwd, card);
+        if (target && !leaving.has(target.id) && freeForRecurring(target.id)) runHandoffCard(cwd, card, target);
+        continue;
+      }
       if (card.trigger?.pending?.length && !startingCards.has(card.id)) {
         const target = columnAgent(cwd, card);
         if (target && freeForRecurring(target.id)) runTriggeredCard(cwd, card, target);
@@ -2590,6 +2983,100 @@ function runDueCards() {
       const target = columnAgent(cwd, card);
       if (target && freeForRecurring(target.id)) runRecurringCard(cwd, card, target);
     }
+  }
+  runQueues();
+}
+
+// ---------- Fila automática ----------
+// No escritório com a fila ligada, quem está no escritório e livre pega sozinho o próximo
+// card da coluna dele (de cima para baixo). Recorrentes e com gatilho têm agenda própria.
+const BUSY_RUN = new Set(['queued', 'running', 'waiting']);
+
+function nextQueued(cwd, agent) {
+  const cards = boards[cwd] || [];
+  const mine = cards.filter((c) => c.column === agent.id);
+  if (mine.some((c) => startingCards.has(c.id) || c.handoffNote || BUSY_RUN.has(c.run?.state))) return null;
+  return mine.find((c) => !c.startedAt && !c.recurrence && !c.trigger) || null;
+}
+
+function runQueues() {
+  for (const [cwd, office] of Object.entries(offices)) {
+    if (!office.autoQueue) continue;
+    for (const agent of agents) {
+      if (agent.cwd !== cwd || !running.has(agent.id) || !readyAgents.has(agent.id)) continue;
+      if (leaving.has(agent.id) || !freeForRecurring(agent.id)) continue;
+      const card = nextQueued(cwd, agent);
+      if (!card) continue;
+      const started = startBoardCard(cwd, card.id);
+      pushBoard(cwd);
+      started.then(() => pushBoard(cwd)).catch((err) => console.warn('[fila] falhou', err.message));
+    }
+  }
+}
+
+// ---------- Expediente ----------
+// Cada escritório pode ter horário: no começo, quem está fora entra; no fim, quem está livre
+// sai e quem está no meio de um pedido sai quando terminar. Uma vez por dia em cada ponta,
+// então você pode iniciar alguém fora do horário sem o app tirar ele de novo.
+const leaving = new Set(); // agentes que saem assim que ficarem livres
+const HOURS_TICK_MS = 30000;
+const HOUR_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const toMinutes = (hhmm) => {
+  const m = HOUR_RE.exec(hhmm || '');
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+};
+const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+function cleanHours(raw, prev) {
+  if (!raw || typeof raw !== 'object') return null;
+  const start = toMinutes(raw.start);
+  const end = toMinutes(raw.end);
+  const days = [...new Set((Array.isArray(raw.days) ? raw.days : []).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort();
+  if (start === null || end === null || end <= start || !days.length) return null;
+  const hours = { on: !!raw.on, start: raw.start, end: raw.end, days };
+  // Mudou o horário: vale de novo hoje.
+  if (prev && prev.start === hours.start && prev.end === hours.end && prev.days.join() === days.join() && prev.on === hours.on) {
+    if (prev.openedOn) hours.openedOn = prev.openedOn;
+    if (prev.closedOn) hours.closedOn = prev.closedOn;
+  }
+  return hours;
+}
+
+function checkHours() {
+  const now = new Date();
+  const today = localDay(now);
+  const mins = now.getHours() * 60 + now.getMinutes();
+  let changed = false;
+  for (const [cwd, office] of Object.entries(offices)) {
+    const h = office.hours;
+    if (!h?.on || !h.days.includes(now.getDay())) continue;
+    const start = toMinutes(h.start);
+    const end = toMinutes(h.end);
+    const here = agents.filter((a) => a.cwd === cwd);
+    if (mins >= start && mins < end && h.openedOn !== today) {
+      h.openedOn = today;
+      changed = true;
+      if (folderMissing(cwd)) continue;
+      for (const a of here) {
+        leaving.delete(a.id);
+        if (!running.has(a.id)) send('agent:autostart', a.id);
+      }
+    } else if (mins >= end && h.closedOn !== today) {
+      h.closedOn = today;
+      changed = true;
+      for (const a of here) if (running.has(a.id)) leaving.add(a.id);
+    }
+  }
+  if (changed) saveAgents();
+  for (const id of [...leaving]) {
+    if (!running.has(id)) {
+      leaving.delete(id);
+      continue;
+    }
+    if (openTurns.has(id) || !freeForRecurring(id) || background.list(id).length) continue;
+    leaving.delete(id);
+    stopAgent(id);
+    send('agent:shiftEnded', id);
   }
 }
 
@@ -2834,7 +3321,7 @@ function saveRemoteCreds() {
 }
 
 function loadRemoteToken() {
-  remoteFile = path.join(app.getPath('userData'), 'remote.json');
+  remoteFile = path.join(dataDir, 'remote.json');
   let saved = {};
   try {
     saved = JSON.parse(fs.readFileSync(remoteFile, 'utf8')) || {};
@@ -3022,9 +3509,19 @@ function agentChat(agent) {
   return messages;
 }
 
+// Páginas HTML que o agente gera para o painel de artefatos, uma pasta por agente,
+// ao lado da pasta de arquivos mandados pelo celular (fora do projeto e fora do temp).
+function ensureArtifactsDir(agent) {
+  const dir = path.join(dataDir, 'artifacts', agent.id);
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+  } catch {}
+  return dir;
+}
+
 // Arquivos mandados pelo celular, uma pasta por agente (fora do projeto).
 let uploadsHub = null;
-const uploads = () => (uploadsHub ||= createUploads(path.join(app.getPath('userData'), 'uploads')));
+const uploads = () => (uploadsHub ||= createUploads(path.join(dataDir, 'uploads')));
 // Interface da página do celular, que o carregador no GitHub Pages baixa daqui.
 const remoteUi = createRemoteUi();
 
@@ -3085,23 +3582,8 @@ function remoteApi() {
     },
 
     // Escolhe a opção n do menu aberto: setas até ela, confere na tela e só então Enter.
-    async choose(id, n) {
-      const proc = running.get(id);
-      if (!proc) return { error: 'notRunning' };
-      await screens.settled(id);
-      const menu = screens.menu(id);
-      if (!menu) return { error: 'noMenu' };
-      if (!menu.options.some((o) => o.n === n)) return { error: 'noOption' };
-      const keys = keysTo(menu, n);
-      if (keys) {
-        proc.write(keys);
-        await sleep(MENU_STEP_MS + 40 * Math.abs(n - menu.selected));
-        await screens.settled(id);
-        if (screens.menu(id)?.selected !== n || running.get(id) !== proc) return { error: 'menuMoved' };
-      }
-      proc.write('\r');
-      markSeen(id);
-      return { ok: true };
+    choose(id, n) {
+      return chooseMenuOption(id, n);
     },
 
     // Teclas soltas (setas, Esc, Enter...) e texto digitado, sem Enter no fim.
@@ -3229,17 +3711,28 @@ function remoteApi() {
     // Notas do escritório (as mesmas do painel de notas do app).
     notes(cwd) {
       if (!offices[cwd]) return null;
-      return { cwd, text: projectNotes[cwd] || '' };
+      return { cwd, notes: officeNotes(cwd).map((n) => ({ ...n, authorName: noteAuthorName(n) })) };
     },
 
-    setNotes(cwd, rawText) {
+    // Sem id cria uma nota sua; com id troca o texto (texto vazio apaga).
+    setNote(cwd, id, rawText) {
       if (!offices[cwd]) return null;
       const text = cleanNotes(rawText);
-      if (text) projectNotes[cwd] = text;
-      else delete projectNotes[cwd];
-      saveAgents();
-      send('notes:changed', { cwd }, text);
-      return { ok: true };
+      if (!id) {
+        if (!text.trim()) return { ok: true };
+        const note = newNote({ author: 'me', authorName: me.name }, text);
+        (projectNotes[cwd] ||= []).unshift(note);
+        notesChanged(cwd);
+        return { ok: true, id: note.id };
+      }
+      const note = officeNotes(cwd).find((n) => n.id === id);
+      if (!note) return null;
+      if (text.trim()) {
+        note.text = text;
+        note.updatedAt = new Date().toISOString();
+      } else projectNotes[cwd] = officeNotes(cwd).filter((n) => n !== note);
+      notesChanged(cwd);
+      return { ok: true, id: note.id };
     },
 
     async startCard(cwd, id) {
@@ -3297,6 +3790,8 @@ const USAGE_REFRESH_MS = 15 * 60 * 1000;
 app.whenReady().then(async () => {
   // No `npm start` o app roda dentro do Electron, que tem o ícone dele; troca pelo nosso.
   if (process.platform === 'darwin' && fs.existsSync(APP_ICON)) app.dock?.setIcon(APP_ICON);
+  dataDir = prepareDataDir(app.getPath('userData'));
+  loadUi();
   loadSettings();
   loadUsage();
   pages.handleProtocol(protocol, net);
@@ -3311,6 +3806,8 @@ app.whenReady().then(async () => {
   setInterval(refreshUsage, USAGE_REFRESH_MS);
   // Começa depois da janela carregar: a interface é quem inicia um agente que está fora.
   setInterval(runDueCards, RECURRING_TICK_MS);
+  setTimeout(checkHours, 15000); // a interface precisa estar pronta para iniciar quem está fora
+  setInterval(checkHours, HOURS_TICK_MS);
   setInterval(deliverReplies, 3000);
   setTimeout(pollTriggers, 20000);
   setInterval(pollTriggers, TRIGGER_POLL_MS);
@@ -3327,6 +3824,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  if (uiTimer) writeUi();
   killAll();
   closeRemoteWindow();
 });

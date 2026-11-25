@@ -10,6 +10,9 @@ import type { Appearance } from './client/src/art/api';
 
 export { editorConflict, editorOptions, fitToOptions };
 
+/** Um quadro do personagem em qualquer pose e direção (o mapa dos escritórios usa). */
+export { renderCharacter };
+
 export interface EditorRow {
   key: PartKey;
   label: string;

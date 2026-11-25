@@ -16,30 +16,32 @@
         <button id="sidebar-toggle" class="tb-button" type="button" data-i18n-title="sidebar.toggle" data-i18n-aria-label="sidebar.toggle" aria-pressed="true">
           <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M6 3v10" /></svg>
         </button>
+        <button id="map-toggle" class="tb-button" type="button" data-i18n-title="map.toggle" data-i18n-aria-label="map.toggle" aria-pressed="false">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1" /><path d="M2 8h5.5M7.5 2.5v8M10.5 8v5.5M10.5 8H14" /></svg>
+        </button>
+      </div>
+      <div class="tb-center">
         <button id="nav-back" class="tb-button" type="button" data-i18n-title="nav.back" disabled>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg>
         </button>
         <button id="nav-forward" class="tb-button" type="button" data-i18n-title="nav.forward" disabled>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>
         </button>
-      </div>
-      <div class="tb-search">
-        <svg class="tb-search-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></svg>
-        <input
-          id="search"
-          type="text"
-          autocomplete="off"
-          spellcheck="false"
-          data-i18n-placeholder="search.placeholder"
-          data-i18n-aria-label="search.placeholder"
-        />
-        <kbd class="tb-kbd">⌘K</kbd>
-        <div id="search-panel" class="hidden" role="listbox"></div>
+        <div class="tb-search">
+          <svg class="tb-search-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></svg>
+          <input
+            id="search"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            data-i18n-placeholder="search.placeholder"
+            data-i18n-aria-label="search.placeholder"
+          />
+          <kbd class="tb-kbd">⌘K</kbd>
+          <div id="search-panel" class="hidden" role="listbox"></div>
+        </div>
       </div>
       <div class="tb-right">
-        <button id="side-toggle" class="tb-button" type="button" data-i18n-title="side.toggle" data-i18n-aria-label="side.toggle" aria-pressed="false">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M10 3v10" /></svg>
-        </button>
       </div>
     </header>
 
@@ -56,6 +58,19 @@
       </aside>
 
       <main id="main">
+        <!-- A conversa: na direita quando o painel do escritório está aberto. -->
+        <section id="convo">
+          <div id="convo-bar">
+            <div id="convo-who">
+              <img id="convo-avatar" alt="" draggable="false" />
+              <span id="convo-name"></span>
+              <span id="convo-sep">-</span>
+              <button id="convo-office" type="button"></button>
+            </div>
+            <span class="spacer"></span>
+            <button id="convo-close" type="button" data-i18n-title="convo.close" data-i18n-aria-label="convo.close">×</button>
+          </div>
+          <div id="convo-body">
         <div id="terminals"></div>
         <div id="away" class="hidden">
           <canvas id="away-avatar"></canvas>
@@ -75,6 +90,13 @@
             <ul></ul>
           </div>
         </div>
+        <div id="empty">
+          <p data-i18n="empty.none"></p>
+          <button id="empty-new" data-i18n="empty.create"></button>
+        </div>
+          </div>
+        </section>
+        <div id="nothing-open" class="hint" data-i18n="convo.nothing" hidden></div>
         <div id="memory" class="hidden">
           <div class="notes-head">
             <div class="notes-heading">
@@ -94,35 +116,50 @@
             </section>
           </div>
         </div>
-        <div id="empty">
-          <p data-i18n="empty.none"></p>
-          <button id="empty-new" data-i18n="empty.create"></button>
-        </div>
-      </main>
-
-      <aside id="side-panel" hidden>
-        <div id="side-resizer" data-i18n-title="side.resize"></div>
-        <div class="side-body">
-          <div class="side-tabs" role="tablist">
-            <button type="button" role="tab" data-tab="page" data-i18n="side.page"></button>
-            <button type="button" role="tab" data-tab="board" data-i18n="side.board"></button>
-            <button type="button" role="tab" data-tab="notes" data-i18n="side.notes"></button>
-            <span class="spacer"></span>
-            <button id="side-close" class="side-close" type="button" data-i18n-title="side.close" data-i18n-aria-label="side.close">×</button>
+        <div id="office-map" class="hidden">
+          <canvas class="om-canvas" tabindex="0"></canvas>
+          <div id="map-resizer" data-i18n-title="map.resize"></div>
+          <div class="om-bar">
+            <div class="om-title" data-i18n="map.title"></div>
+            <span class="om-spacer"></span>
+            <button class="om-btn om-fit" type="button" data-i18n="map.fit"></button>
+            <button class="om-btn om-close" type="button" data-i18n-title="map.close" data-i18n-aria-label="map.close">×</button>
           </div>
-          <div id="side-page" class="side-view hidden">
-            <div class="page-head">
-              <span id="page-name"></span>
-              <span class="spacer"></span>
-              <button id="page-reload" type="button" data-i18n-title="page.reload" data-i18n-aria-label="page.reload">↻</button>
-              <button id="page-browser" type="button" data-i18n-title="page.openBrowser" data-i18n-aria-label="page.openBrowser">↗</button>
-              <button id="page-close" type="button" data-i18n-title="page.close" data-i18n-aria-label="page.close">×</button>
+          <p class="om-none hint" data-i18n="map.none" hidden></p>
+          <div class="om-legend"></div>
+          <div class="om-card" hidden>
+            <button class="om-card-close" type="button" data-i18n-aria-label="map.closeCard">×</button>
+            <div class="om-head">
+              <div class="om-bust"><img alt="" draggable="false" /></div>
+              <div>
+                <h3 class="om-name"></h3>
+                <div class="om-sub om-prof"></div>
+                <div class="om-sub om-office"></div>
+              </div>
             </div>
-            <iframe id="page-frame" sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-popups" referrerpolicy="no-referrer"></iframe>
-            <p id="page-empty" class="hint" data-i18n="page.empty"></p>
+            <div class="om-row"><span class="om-dot om-status-dot"></span><span class="om-status"></span></div>
+            <div class="om-doing"></div>
+            <div class="om-stuck" hidden></div>
+            <div class="om-approve" hidden>
+              <span class="om-approve-label" data-i18n="approve.asking"></span>
+              <div class="om-approve-buttons">
+                <button class="om-btn om-allow" type="button" data-i18n="approve.allow"></button>
+                <button class="om-btn om-deny" type="button" data-i18n="approve.deny"></button>
+              </div>
+              <div class="om-answer-msg hint" hidden></div>
+            </div>
+            <div class="om-actions">
+              <button class="om-btn om-follow" type="button"></button>
+              <button class="om-btn om-open" type="button" data-i18n="map.open"></button>
+            </div>
           </div>
+        </div>
+        <!-- Partes que o painel do escritório mostra nas abas Tarefas, Notas e Artefatos. -->
+        <div id="hub-parts" hidden>
           <div id="board" class="hidden">
             <div class="board-head">
+              <button id="board-to-office" type="button" hidden></button>
+              <img id="board-avatar" alt="" draggable="false" hidden />
               <h2 id="board-title"></h2>
               <span id="board-path"></span>
               <span class="spacer"></span>
@@ -131,35 +168,58 @@
             <div id="board-columns"></div>
           </div>
           <div id="notes" class="hidden">
-            <div class="notes-head">
-              <button id="notes-to-project" type="button" hidden></button>
-              <img id="notes-avatar" alt="" draggable="false" hidden />
-              <div class="notes-heading">
-                <h2 id="notes-title"></h2>
-                <span id="notes-sub"></span>
+            <aside class="notes-side">
+              <div class="notes-side-head">
+                <button id="notes-new" type="button" class="primary"></button>
               </div>
-              <span class="spacer"></span>
-              <span class="notes-autosave" data-i18n="notes.autosave"></span>
-            </div>
-            <section id="notes-agents" hidden>
-              <h3 data-i18n="notes.agentsHeading"></h3>
-              <div id="notes-agent-list"></div>
-              <p id="notes-no-agents" class="hint" data-i18n="notes.noAgents"></p>
+              <div id="notes-authors"></div>
+              <ul id="notes-list"></ul>
+              <p id="notes-none" class="hint" hidden></p>
+            </aside>
+            <section class="notes-main">
+              <div class="notes-head">
+                <img id="notes-avatar" alt="" draggable="false" hidden />
+                <div class="notes-heading">
+                  <h2 id="notes-title"></h2>
+                  <div class="notes-sub-row">
+                    <label for="notes-owner" data-i18n="notes.owner"></label>
+                    <select id="notes-owner" data-i18n-title="notes.ownerChange"></select>
+                    <span id="notes-sub"></span>
+                  </div>
+                </div>
+                <span class="spacer"></span>
+                <span class="notes-autosave" data-i18n="notes.autosave"></span>
+                <button id="notes-delete" type="button" data-i18n-title="notes.delete" data-i18n-aria-label="notes.delete">🗑</button>
+              </div>
+              <div id="notes-text"></div>
+              <p id="notes-pick" class="hint" data-i18n="notes.pick" hidden></p>
             </section>
-            <div id="notes-text"></div>
+          </div>
+          <div id="artifacts" class="hidden">
+            <div id="page-empty">
+              <div class="artifacts-head">
+                <h3 id="artifacts-title"></h3>
+              </div>
+              <div id="artifacts-list"></div>
+              <p id="artifacts-none" class="hint" data-i18n="page.empty"></p>
+            </div>
+            <div id="page-view" hidden>
+              <div class="page-head">
+                <button id="page-back" type="button" data-i18n-title="page.back" data-i18n-aria-label="page.back">‹</button>
+                <img id="page-avatar" alt="" draggable="false" />
+                <span id="page-name"></span>
+                <span class="spacer"></span>
+                <button id="page-reload" type="button" data-i18n-title="page.reload" data-i18n-aria-label="page.reload">↻</button>
+                <button id="page-browser" type="button" data-i18n-title="page.openBrowser" data-i18n-aria-label="page.openBrowser">↗</button>
+                <button id="page-close" type="button" data-i18n-title="page.close" data-i18n-aria-label="page.close">×</button>
+              </div>
+              <iframe id="page-frame" sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-popups" referrerpolicy="no-referrer"></iframe>
+            </div>
           </div>
         </div>
-      </aside>
+        <div id="hub-resizer" data-i18n-title="hub.resize"></div>
+      </main>
 
-      <!-- Barra de ícones da direita: agente aberto, as mudanças dele e os PRs seus no escritório. -->
-      <nav id="rail" hidden>
-        <button id="rail-avatar" class="rail-button" type="button"><img alt="" draggable="false" /></button>
-        <button id="rail-changes" class="rail-button" type="button" data-i18n-title="rail.changes" data-i18n-aria-label="rail.changes">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 1.5h6l3 3v10h-9z" /><path d="M8 5v4M6 7h4M6 11.5h4" /></svg>
-        </button>
-        <div id="rail-sep" class="rail-sep" hidden></div>
-        <div id="rail-prs"></div>
-      </nav>
     </div>
 
     <footer id="statusbar">
@@ -413,6 +473,10 @@
         </select>
         <p class="hint" data-i18n="board.triggerHint"></p>
 
+        <label data-i18n="board.handoff"></label>
+        <div id="c-handoff" class="handoff-steps"></div>
+        <p class="hint" data-i18n="board.handoffHint"></p>
+
         <div class="form-actions">
           <span class="spacer"></span>
           <button type="button" id="c-cancel" data-i18n="form.cancel"></button>
@@ -439,6 +503,20 @@
           data-i18n-placeholder="officeForm.descriptionPlaceholder"
         ></textarea>
 
+        <label data-i18n="officeForm.look"></label>
+        <div class="look-editor">
+          <canvas id="o-look-preview" class="look-preview" aria-hidden="true"></canvas>
+          <div class="look-parts">
+            <span class="look-label" data-i18n="officeForm.lookWall"></span>
+            <div id="o-look-wall" class="look-swatches" role="radiogroup" data-i18n-aria-label="officeForm.lookWall"></div>
+            <span class="look-label" data-i18n="officeForm.lookFloor"></span>
+            <div id="o-look-floor" class="look-swatches" role="radiogroup" data-i18n-aria-label="officeForm.lookFloor"></div>
+            <span class="look-label" data-i18n="officeForm.lookSofa"></span>
+            <div id="o-look-sofa" class="look-swatches" role="radiogroup" data-i18n-aria-label="officeForm.lookSofa"></div>
+          </div>
+        </div>
+        <p class="hint" data-i18n="officeForm.lookHint"></p>
+
         <label data-i18n="officeForm.folder"></label>
         <span id="o-cwd" class="folder-path"></span>
 
@@ -449,6 +527,25 @@
         <label for="o-run" data-i18n="officeForm.run"></label>
         <input id="o-run" type="text" spellcheck="false" class="mono" data-i18n-placeholder="officeForm.runPlaceholder" />
         <p class="hint" data-i18n="officeForm.runHint"></p>
+
+        <label class="check"><input id="o-autoqueue" type="checkbox" /> <span data-i18n="officeForm.autoQueue"></span></label>
+        <p class="hint" data-i18n="officeForm.autoQueueHint"></p>
+
+        <label class="check"><input id="o-hours-on" type="checkbox" /> <span data-i18n="officeForm.hours"></span></label>
+        <div id="o-hours" hidden>
+          <div class="repeat-row">
+            <div>
+              <label for="o-hours-start" data-i18n="officeForm.hoursStart"></label>
+              <input id="o-hours-start" type="time" />
+            </div>
+            <div>
+              <label for="o-hours-end" data-i18n="officeForm.hoursEnd"></label>
+              <input id="o-hours-end" type="time" />
+            </div>
+          </div>
+          <div id="o-hours-days" class="hours-days" role="group" data-i18n-aria-label="officeForm.hoursDays"></div>
+        </div>
+        <p class="hint" data-i18n="officeForm.hoursHint"></p>
 
         <label data-i18n="officeForm.mcp"></label>
         <div id="o-mcp" class="mcp-list"></div>
@@ -547,7 +644,6 @@
           <select id="s-notes-access">
             <option value="self" data-i18n="settings.notesAccessSelf"></option>
             <option value="project" data-i18n="settings.notesAccessProject"></option>
-            <option value="team" data-i18n="settings.notesAccessTeam"></option>
             <option value="all" data-i18n="settings.notesAccessAll"></option>
           </select>
           <p class="hint" data-i18n="settings.notesAccessHint"></p>
@@ -608,6 +704,7 @@
           <label class="check"><input id="s-badge" type="checkbox" /> <span data-i18n="settings.dockBadge"></span></label>
           <label class="check"><input id="s-bounce" type="checkbox" /> <span data-i18n="settings.dockBounce"></span></label>
           <label class="check"><input id="s-notify" type="checkbox" /> <span data-i18n="settings.notifications"></span></label>
+          <label class="check"><input id="s-chime" type="checkbox" /> <span data-i18n="settings.chime"></span></label>
           <p class="hint" data-i18n="settings.alertsHint"></p>
         </section>
 
@@ -673,6 +770,8 @@
     <script src="../../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
     <script src="vendor/habblaud-avatar.js"></script>
     <script src="vendor/notes-editor.js"></script>
+    <script src="office-map.js"></script>
     <script src="renderer.js"></script>
+    <script src="office-hub.js"></script>
   </body>
 </html>

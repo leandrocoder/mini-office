@@ -21,7 +21,7 @@ const electronBin = require('electron'); // caminho do Electron de desenvolvimen
 const electronVersion = require('electron/package.json').version;
 
 // Arquivos que rodam no navegador (renderer, preloads, janela invisível do celular).
-const OBFUSCATE = ['src/preload.js', 'src/renderer/renderer.js', 'src/remote-host/host.js', 'src/remote-host/preload.js', 'src/remote/rtc.js', 'src/remote/ui/app.js'];
+const OBFUSCATE = ['src/preload.js', 'src/renderer/renderer.js', 'src/renderer/office-map.js', 'src/renderer/office-hub.js', 'src/remote-host/host.js', 'src/remote-host/preload.js', 'src/remote/rtc.js', 'src/remote/ui/app.js'];
 // Da página do celular, o app usa o rtc.js e a interface (src/remote/ui, que o celular
 // baixa do Mac). O carregador fica no GitHub Pages.
 const DROP = [
