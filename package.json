@@ -15,6 +15,8 @@
     "install:app": "npm run package && npm run copy:app",
     "install:app:production": "npm run package:production && npm run copy:app",
     "copy:app": "node scripts/copy-app.js",
+    "setup:linux": "bash scripts/linux/setup.sh",
+    "linux:sandbox": "sudo bash scripts/linux/apparmor.sh",
     "check:i18n": "node scripts/check-i18n.js",
     "build:site": "node scripts/build-site.js",
     "test": "node --test test/"

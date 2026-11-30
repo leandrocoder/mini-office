@@ -52,6 +52,17 @@ echo "Mini Office instalado em $DEST"
 if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ] \
    && ! grep -qsF "$BIN" /etc/apparmor.d/mini-office; then
   echo
-  echo "Falta um passo (uma vez só, precisa de sudo): liberar o sandbox no AppArmor:"
-  echo "  sudo bash \"$ROOT/scripts/linux/apparmor.sh\""
+  echo "O Ubuntu bloqueia o sandbox do Chromium para apps sem perfil no AppArmor, e o Mini Office"
+  echo "não abre sem ele. Falta liberar (uma vez só, precisa de sudo)."
+  answer=n
+  if [ -t 0 ] && [ -t 1 ]; then
+    read -r -p "Liberar agora? A senha do sudo vai ser pedida. [S/n] " answer || answer=n
+    answer=${answer:-s}
+  fi
+  case "$answer" in
+    [sSyY]*) sudo bash "$ROOT/scripts/linux/apparmor.sh" ;;
+    *) echo "Quando quiser: npm run linux:sandbox   (ou sudo bash \"$ROOT/scripts/linux/apparmor.sh\")" ;;
+  esac
 fi
+echo
+echo "Para abrir: menu de aplicativos > Mini Office, ou mini-office no terminal."

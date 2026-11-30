@@ -602,18 +602,35 @@ file.
 
 ### Linux
 
-Tested on Ubuntu 26.04 (x64, GNOME/Wayland). Needs `build-essential` and `python3` (to compile
-`node-pty`), Node.js and the Claude Code CLI.
+Tested on Ubuntu 26.04 (x64, GNOME/Wayland). From a fresh clone, one command does everything:
 
 ```sh
-npm install                              # also compiles node-pty for Electron (see below)
-npm run install:app                      # builds dist/Mini Office-linux-x64 and installs it
-sudo bash scripts/linux/apparmor.sh      # once: lets the Chromium sandbox run (Ubuntu 24.04+)
+npm run setup:linux
+```
+
+It checks the prerequisites (Node.js, `build-essential`, `python3`; it warns if the Claude Code
+CLI is missing), runs `npm install` (which compiles `node-pty` for Electron), builds
+`dist/Mini Office-linux-x64`, installs it and offers to enable the Chromium sandbox. That last step
+asks for your sudo password once. Then open **Mini Office** from the applications menu, or run
+`mini-office` in a terminal.
+
+The steps one by one:
+
+```sh
+sudo apt install build-essential python3   # if missing
+npm install                                # also compiles node-pty for Electron
+npm run install:app                        # build + install to ~/.local/opt/mini-office (no sudo)
+npm run linux:sandbox                      # once, sudo: AppArmor profile for the sandbox
 ```
 
 `./build.sh` and `./build-production.sh` also work: on Linux they build in the current terminal,
 install and reopen the app. The app goes to `~/.local/opt/mini-office`, with `mini-office` in
-`~/.local/bin` and an entry in the applications menu (`scripts/linux/install.sh`, no sudo).
+`~/.local/bin` and an entry in the applications menu (`scripts/linux/install.sh`).
+
+**If the app doesn't open** and a terminal run shows *"The SUID sandbox helper binary was found,
+but is not configured correctly"*, the sandbox step is missing: run `npm run linux:sandbox`. Run it
+again if you move the repository folder, because the profile also covers the repository's
+`node_modules/electron` (used by `npm start`).
 
 What differs from the Mac:
 
@@ -621,8 +638,9 @@ What differs from the Mac:
   compiles it for Electron with `@electron/rebuild`.
 - **Sandbox**: Ubuntu 24.04+ blocks unprivileged user namespaces for apps without an AppArmor
   profile, and Electron aborts with "The SUID sandbox helper binary was found, but is not configured
-  correctly". `scripts/linux/apparmor.sh` installs a profile that only allows `userns` for the
-  installed app and for `node_modules/electron` (`npm start`). The build's smoke test runs with
+  correctly". `scripts/linux/apparmor.sh` (`npm run linux:sandbox`) installs a profile that only allows
+  `userns` for the installed app and for `node_modules/electron` (`npm start`). It doesn't confine
+  the app otherwise. This is the same approach Ubuntu uses for other Electron apps. The build's smoke test runs with
   `--no-sandbox` (temporary profile, opens and quits).
 - **Shell**: agents run in `$SHELL` (bash on a default Ubuntu), not zsh. `config.json` has a
   `platforms.linux` block with a plain `claude {args}` (the Mac command uses zsh's `whence`), `~` as
