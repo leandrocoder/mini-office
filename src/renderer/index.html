@@ -199,6 +199,11 @@
             <div id="page-empty">
               <div class="artifacts-head">
                 <h3 id="artifacts-title"></h3>
+                <div id="artifacts-filter" role="group" data-i18n-aria-label="artifacts.filter">
+                  <button type="button" class="artifacts-kind" data-kind="all" aria-pressed="true" data-i18n="artifacts.all"></button>
+                  <button type="button" class="artifacts-kind" data-kind="online" aria-pressed="false" data-i18n="artifacts.online"></button>
+                  <button type="button" class="artifacts-kind" data-kind="local" aria-pressed="false" data-i18n="artifacts.local"></button>
+                </div>
               </div>
               <div id="artifacts-list"></div>
               <p id="artifacts-none" class="hint" data-i18n="page.empty"></p>
@@ -433,6 +438,11 @@
       <form id="card-form" class="dialog" autocomplete="off">
         <h2 data-i18n="board.detailsTitle"></h2>
 
+        <div id="c-jira" class="card-jira-note" hidden>
+          <a id="c-jira-link" href="#" class="card-jira"></a>
+          <span data-i18n="jira.readOnlyHint"></span>
+        </div>
+
         <label for="c-name" data-i18n="board.cardName"></label>
         <textarea id="c-name" rows="2" maxlength="300"></textarea>
 
@@ -440,6 +450,7 @@
         <textarea id="c-details" maxlength="100000" data-i18n-placeholder="board.detailsPlaceholder"></textarea>
         <p class="hint" data-i18n="board.detailsHint"></p>
 
+        <div id="c-extras">
         <label class="check"><input id="c-repeat" type="checkbox" /> <span data-i18n="board.repeat"></span></label>
         <div id="c-schedule" hidden>
           <div class="repeat-row">
@@ -476,11 +487,12 @@
         <label data-i18n="board.handoff"></label>
         <div id="c-handoff" class="handoff-steps"></div>
         <p class="hint" data-i18n="board.handoffHint"></p>
+        </div>
 
         <div class="form-actions">
           <span class="spacer"></span>
           <button type="button" id="c-cancel" data-i18n="form.cancel"></button>
-          <button type="submit" class="primary" data-i18n="form.save"></button>
+          <button type="submit" id="c-save" class="primary" data-i18n="form.save"></button>
         </div>
       </form>
     </div>
@@ -530,6 +542,18 @@
 
         <label class="check"><input id="o-autoqueue" type="checkbox" /> <span data-i18n="officeForm.autoQueue"></span></label>
         <p class="hint" data-i18n="officeForm.autoQueueHint"></p>
+
+        <label for="o-jira-project" data-i18n="jira.office"></label>
+        <div id="o-jira-off" class="hint" data-i18n="jira.officeNotConnected"></div>
+        <div id="o-jira">
+          <input id="o-jira-project" type="text" spellcheck="false" class="mono" maxlength="20" data-i18n-placeholder="jira.projectPlaceholder" />
+          <label for="o-jira-jql" data-i18n="jira.jql"></label>
+          <textarea id="o-jira-jql" rows="2" spellcheck="false" class="mono"></textarea>
+          <label for="o-jira-done" data-i18n="jira.doneStatus"></label>
+          <input id="o-jira-done" type="text" spellcheck="false" maxlength="60" />
+          <p id="o-jira-status" class="hint"></p>
+        </div>
+        <p class="hint" data-i18n="jira.officeHint"></p>
 
         <label class="check"><input id="o-hours-on" type="checkbox" /> <span data-i18n="officeForm.hours"></span></label>
         <div id="o-hours" hidden>
@@ -603,6 +627,7 @@
           <button type="button" role="tab" data-tab="terminal" data-i18n="settings.tab.terminal"></button>
           <button type="button" role="tab" data-tab="alerts" data-i18n="settings.tab.alerts"></button>
           <button type="button" role="tab" data-tab="git" data-i18n="settings.tab.git"></button>
+          <button type="button" role="tab" data-tab="jira" data-i18n="settings.tab.jira"></button>
           <button type="button" role="tab" data-tab="remote" data-i18n="settings.tab.remote"></button>
           <button type="button" role="tab" data-tab="about" data-i18n="settings.tab.about"></button>
         </nav>
@@ -734,6 +759,22 @@
             </div>
           </div>
           <p class="hint" data-i18n="settings.checkpointsHint"></p>
+        </section>
+
+        <section class="settings-pane hidden" data-pane="jira">
+          <p class="hint settings-intro" data-i18n="jira.intro"></p>
+          <label for="s-jira-site" data-i18n="jira.site"></label>
+          <input id="s-jira-site" type="text" spellcheck="false" class="mono" data-i18n-placeholder="jira.sitePlaceholder" />
+          <label for="s-jira-email" data-i18n="jira.email"></label>
+          <input id="s-jira-email" type="email" spellcheck="false" />
+          <label for="s-jira-token" data-i18n="jira.token"></label>
+          <input id="s-jira-token" type="password" spellcheck="false" autocomplete="off" />
+          <p class="hint"><span data-i18n="jira.tokenHint"></span> <a href="https://id.atlassian.com/manage-profile/security/api-tokens" class="external">id.atlassian.com</a></p>
+          <div class="folder-row">
+            <button type="button" id="s-jira-connect" data-i18n="jira.connect"></button>
+            <button type="button" id="s-jira-disconnect" class="link" data-i18n="jira.disconnect"></button>
+          </div>
+          <p id="s-jira-status" class="hint"></p>
         </section>
 
         <section class="settings-pane hidden" data-pane="remote">

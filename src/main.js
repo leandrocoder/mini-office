@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Notification, powerSaveBlocker, protocol, net } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification, powerSaveBlocker, protocol, net, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -29,6 +29,7 @@ const worktrees = require('./worktrees');
 const tokens = require('./tokens');
 const checkpoints = require('./checkpoints');
 const triggers = require('./triggers');
+const jira = require('./jira');
 const prs = require('./prs');
 const search = require('./search');
 const mcpAccess = require('./mcp-access');
@@ -40,6 +41,7 @@ const { createUploads } = require('./uploads');
 const { createRemoteUi } = require('./remote-ui');
 const QRCode = require('qrcode');
 const pages = require('./pages');
+const { htmlFiles, createArtifactIndex } = require('./artifacts');
 
 // O protocolo das páginas locais precisa ser registrado antes do app ficar pronto.
 pages.registerScheme(protocol);
@@ -431,6 +433,7 @@ function hookSettings(agent) {
       additionalDirectories: [uploads().ensureDir(agent.id), ensureArtifactsDir(agent)],
     },
     ...(disabledMcpjsonServers ? { disabledMcpjsonServers } : {}),
+    disableAgentView: true, // a sessão fica neste terminal (ver CLAUDE_CODE_DISABLE_AGENT_VIEW)
     hooks: {
       SessionStart: hook,
       UserPromptSubmit: hook,
@@ -733,6 +736,9 @@ function startAgent(agent, cols, rows, { resume = false } = {}) {
   const codex = providerOf(agent) === 'codex';
   const env = { ...shellEnv(), ...agentVars(agent) };
   if (codex && hookPort) env[providers.CODEX_HOOK_URL_ENV] = hookUrl(agent);
+  // Sem a lista de agentes do Claude Code: o ← num prompt vazio jogava a sessão para background,
+  // fora deste terminal (sem os hooks do app, sem o áudio) e o agente parecia parado.
+  if (providerOf(agent) === 'claude') env.CLAUDE_CODE_DISABLE_AGENT_VIEW = '1';
 
   const proc = pty.spawn(userShell, ['-l', '-i', '-c', agentScript(agent, resume)], {
     name: 'xterm-256color',
@@ -1531,7 +1537,7 @@ function teamTools(me) {
     {
       name: 'update_task',
       description:
-        "Edit a card on your office's task board. Pass the card id and at least one of title or details. A field you leave out stays as it is; details set to an empty string removes them. Does not move or start the card.",
+        "Edit a card on your office's task board. Pass the card id and at least one of title or details. A field you leave out stays as it is; details set to an empty string removes them. Does not move or start the card. Cards that come from Jira (they have a jira field in list_tasks) are read-only and can't be edited.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -1547,7 +1553,7 @@ function teamTools(me) {
     {
       name: 'move_task',
       description:
-        "Move a card to another column of your office's task board, at the end of that column. Columns: \"todo\" (To do), \"done\" (Done), \"me\" (assigned to the user), or an agent id from list_tasks to assign it to that agent. Moving to an agent column does not start the task, the user starts it from the board. Use \"done\" when the work is finished.",
+        "Move a card to another column of your office's task board, at the end of that column. Columns: \"todo\" (To do), \"done\" (Done), \"me\" (assigned to the user), or an agent id from list_tasks to assign it to that agent. Moving to an agent column does not start the task, the user starts it from the board. Use \"done\" when the work is finished. A card that comes from Jira also moves its Jira issue: To do -> To Do, an agent or the user -> In Progress, Done -> the office's review status (In Review).",
       inputSchema: {
         type: 'object',
         properties: {
@@ -1562,7 +1568,7 @@ function teamTools(me) {
     {
       name: 'delete_task',
       description:
-        "Delete a card from your office's task board for good, details included. Use it for cards that are wrong or replaced by another one. For finished work, prefer move_task to \"done\".",
+        "Delete a card from your office's task board for good, details included. Use it for cards that are wrong or replaced by another one. For finished work, prefer move_task to \"done\". Cards that come from Jira can't be deleted.",
       inputSchema: {
         type: 'object',
         properties: { card_id: { type: 'string', description: 'The card id, from list_tasks or add_task.' } },
@@ -1623,6 +1629,9 @@ function openPage(agent, input) {
   const file = pages.resolvePage(input, agent.cwd, os.homedir());
   const url = pages.allow(file);
   pages.watch(agent.id, file, (id) => send('page:changed', id));
+  try {
+    artifactsHub().noteOpened({ file, name: path.basename(file), agentId: agent.id, office: agent.cwd });
+  } catch {}
   send('page:open', agent.id, { url, file, name: path.basename(file) });
   return `Opened ${file} in the page panel.`;
 }
@@ -1639,38 +1648,48 @@ ipcMain.handle('page:openFile', (_e, id, input) => {
 
 ipcMain.on('page:close', (_e, id) => pages.unwatch(id));
 
-// Páginas HTML que o agente salvou na pasta de artefatos dele, as mais novas primeiro.
-ipcMain.handle('artifacts:list', (_e, id) => {
-  const agent = agents.find((a) => a.id === id);
-  if (!agent) return { dir: null, files: [] };
-  const dir = ensureArtifactsDir(agent);
-  const files = [];
-  const walk = (folder, depth) => {
-    let entries = [];
-    try {
-      entries = fs.readdirSync(folder, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      if (entry.name.startsWith('.')) continue;
-      const file = path.join(folder, entry.name);
-      if (entry.isDirectory() && depth < 2) walk(file, depth + 1);
-      else if (entry.isFile() && /\.html?$/i.test(entry.name)) {
-        try {
-          files.push({ name: path.relative(dir, file), file, mtime: fs.statSync(file).mtimeMs });
-        } catch {}
-      }
-    }
-  };
-  walk(dir, 0);
-  files.sort((a, b) => b.mtime - a.mtime);
-  return { dir, files: files.slice(0, 200) };
+// Artefatos do escritório: as páginas locais das pastas de artefatos e as publicadas no
+// claude.ai pelas sessões dos agentes, juntas no índice (ver artifacts.js).
+let artifactIndex = null;
+const artifactsHub = () => (artifactIndex ||= createArtifactIndex(path.join(dataDir, 'artifacts.json')));
+
+async function officeArtifacts(cwd) {
+  const root = path.join(dataDir, 'artifacts');
+  const locals = [];
+  let folders = [];
+  try {
+    folders = fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory());
+  } catch {}
+  for (const folder of folders) {
+    const owner = agents.find((a) => a.id === folder.name);
+    for (const f of htmlFiles(path.join(root, folder.name))) locals.push({ ...f, agentId: folder.name, office: owner?.cwd });
+  }
+  const sessions = agents
+    .filter((a) => providerOf(a) === 'claude')
+    .flatMap((a) => agentSessionFiles(a).map((file) => ({ file, agentId: a.id, office: a.cwd })));
+  const index = artifactsHub();
+  await index.refresh({ locals, sessions });
+  return index.list(cwd);
+}
+
+ipcMain.handle('artifacts:office', async (_e, cwd) => {
+  try {
+    return { items: await officeArtifacts(cwd) };
+  } catch (err) {
+    return { items: [], error: err.message };
+  }
 });
 
-ipcMain.on('artifacts:reveal', (_e, id) => {
-  const agent = agents.find((a) => a.id === id);
-  if (agent) shell.openPath(ensureArtifactsDir(agent));
+ipcMain.handle('artifacts:assign', (_e, key, patch) => {
+  const office = patch?.office;
+  const agentId = patch?.agentId;
+  if (agentId && !agents.some((a) => a.id === agentId)) return { error: 'agent not found' };
+  return { item: artifactsHub().assign(key, { office, agentId }) };
+});
+
+ipcMain.on('artifacts:revealFile', (_e, key) => {
+  const item = artifactsHub().get(key);
+  if (item?.kind === 'local' && fs.existsSync(item.file)) shell.showItemInFolder(item.file);
 });
 
 ipcMain.on('page:reveal', (_e, url) => {
@@ -1859,6 +1878,7 @@ function listTaskCards(caller) {
         ...(card.from ? { from: card.from } : {}),
         ...(card.trigger ? { trigger: card.trigger.type } : {}),
         ...(card.recurrence ? { recurrence: card.recurrence } : {}),
+        ...(card.jira ? { jira: { key: card.jira.key, url: card.jira.url, status: card.jira.status?.name || '', readOnly: true } } : {}),
       };
     }),
   };
@@ -1867,6 +1887,7 @@ function listTaskCards(caller) {
 function updateTaskCard(caller, id, { title: rawTitle, details: rawDetails }) {
   const cwd = caller.cwd;
   const card = boardCard(cwd, id);
+  if (card.jira) throw new Error(`"${card.title}" comes from Jira (${card.jira.key}) and is read-only here: edit it in Jira (${card.jira.url}). You can only move it, with move_task.`);
   if (rawTitle === undefined && rawDetails === undefined) throw new Error('Pass a title, details or both.');
   const title = rawTitle === undefined ? card.title : cleanCardTitle(rawTitle);
   if (!title) throw new Error('The title is empty.');
@@ -1890,13 +1911,15 @@ function moveTaskCard(caller, id, column) {
   if (startingCards.has(card.id)) throw new Error('This card is being delivered to an agent right now. Try again in a moment.');
   moveCard(cwd, card.id, column);
   pushBoard(cwd);
-  return `Moved "${card.title}" to ${target.name}.`;
+  const synced = card.jira && !card.jira.gone ? ` The Jira issue ${card.jira.key} follows; if Jira refuses the move, the card goes back.` : '';
+  return `Moved "${card.title}" to ${target.name}.${synced}`;
 }
 
 function deleteTaskCard(caller, id) {
   const cwd = caller.cwd;
   const card = boardCard(cwd, id);
   if (startingCards.has(card.id)) throw new Error('This card is being delivered to an agent right now. Try again in a moment.');
+  if (!jiraDeletable(card)) throw new Error(`"${card.title}" comes from Jira (${card.jira.key}) and can't be deleted here. It leaves the board on its own when the issue leaves the office's Jira filter. You can move it with move_task.`);
   deleteCard(cwd, card.id);
   pushBoard(cwd);
   return `Deleted "${card.title}".`;
@@ -2227,6 +2250,12 @@ ipcMain.handle('offices:update', (_e, cwd, patch) => {
   if (patch.autoQueue !== undefined) {
     if (patch.autoQueue) office.autoQueue = true;
     else delete office.autoQueue;
+  }
+  if (patch.jira !== undefined) {
+    const cfg = jira.cleanOfficeJira(patch.jira);
+    if (JSON.stringify(cfg) !== JSON.stringify(office.jira || null)) setTimeout(pollJira, 500);
+    if (cfg) office.jira = cfg;
+    else delete office.jira;
   }
   if (patch.hours !== undefined) {
     const hours = cleanHours(patch.hours, office.hours);
@@ -2777,7 +2806,7 @@ ipcMain.handle('boards:rename', (_e, cwd, id, rawTitle) => {
   const cards = boards[cwd] || [];
   const card = cards.find((c) => c.id === id);
   const title = cleanCardTitle(rawTitle);
-  if (!card || !title) return cards;
+  if (!card || !title || card.jira) return cards; // card do Jira: o título vem de lá
   card.title = title;
   return saveBoard(cwd, cards);
 });
@@ -2792,7 +2821,7 @@ ipcMain.handle('boards:save', (_e, cwd, id, { title: rawTitle, details: rawDetai
   const cards = boards[cwd] || [];
   const card = cards.find((c) => c.id === id);
   const title = cleanCardTitle(rawTitle);
-  if (!card || !title) return cards;
+  if (!card || !title || card.jira) return cards; // card do Jira: só dá para mover
   const details = cleanCardDetails(rawDetails);
   store.writeDetails(id, details);
   card.title = title;
@@ -2843,6 +2872,7 @@ function moveCard(cwd, id, column, beforeId) {
   const card = cards.find((c) => c.id === id);
   const validColumn = column === 'todo' || column === 'done' || column === 'me' || agents.some((a) => a.id === column && a.cwd === cwd);
   if (!card || !validColumn) return cards;
+  const from = card.column;
   if (card.column !== column) {
     // Quem terminou fica guardado, para as tarefas do funcionário mostrarem as concluídas dele.
     if (column === 'done' && card.column !== 'todo') card.doneBy = card.column;
@@ -2858,6 +2888,7 @@ function moveCard(cwd, id, column, beforeId) {
   rest.splice(at < 0 ? rest.length : at, 0, card);
   const saved = saveBoard(cwd, rest);
   updateKeepAwake();
+  if (card.jira && from !== column) pushJiraMove(cwd, card, from);
   return saved;
 }
 
@@ -3147,12 +3178,241 @@ function updateKeepAwake() {
   }
 }
 
-ipcMain.handle('boards:delete', (_e, cwd, id) => deleteCard(cwd, id));
+ipcMain.handle('boards:delete', (_e, cwd, id) => {
+  const card = (boards[cwd] || []).find((c) => c.id === id);
+  if (card && !jiraDeletable(card)) return boards[cwd];
+  return deleteCard(cwd, id);
+});
 
 function deleteCard(cwd, id) {
   const cards = saveBoard(cwd, (boards[cwd] || []).filter((c) => c.id !== id));
   store.writeDetails(id, '');
   return cards;
+}
+
+// ---------- Jira: as issues do filtro do escritório viram cards (ver jira.js) ----------
+// O título e a descrição vêm do Jira e não mudam aqui; mover o card faz a transition lá.
+// card.jira = { id, key, url, status: { name, category }, updated, gone?, error? }
+// gone: a issue saiu do filtro. O card fica parado, com o link, e aí dá para apagar.
+
+const JIRA_POLL_MS = 60 * 1000;
+let jiraConnFile = null;
+let jiraConnData = null; // { site, email, token } com o token já aberto
+const jiraOffices = new Map(); // cwd -> { error, checkedAt, count }
+const jiraPushing = new Set(); // ids dos cards com transition a caminho
+let pollingJira = false;
+
+// O token fica cifrado pelo sistema (Keychain no Mac). Sem isso, não guarda.
+function loadJiraConn() {
+  jiraConnFile = path.join(dataDir, 'jira.json');
+  try {
+    const saved = JSON.parse(fs.readFileSync(jiraConnFile, 'utf8'));
+    const token = saved.token && safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(saved.token, 'base64')) : '';
+    jiraConnData = { site: jira.cleanSite(saved.site), email: String(saved.email || ''), token };
+  } catch (err) {
+    if (err.code !== 'ENOENT') console.error('mini-office: jira connection', err);
+    jiraConnData = null;
+  }
+}
+
+function saveJiraConn(conn) {
+  if (!conn) {
+    fs.rmSync(jiraConnFile, { force: true });
+    jiraConnData = null;
+    return;
+  }
+  const token = safeStorage.encryptString(conn.token).toString('base64');
+  const tmp = `${jiraConnFile}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify({ site: conn.site, email: conn.email, token }, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, jiraConnFile);
+  jiraConnData = conn;
+}
+
+const jiraConn = () => (jiraConnData?.site && jiraConnData.email && jiraConnData.token ? jiraConnData : null);
+const jiraDeletable = (card) => !card.jira || !!card.jira.gone;
+
+ipcMain.handle('jira:get', () => ({
+  site: jiraConnData?.site || '',
+  email: jiraConnData?.email || '',
+  hasToken: !!jiraConnData?.token,
+  canEncrypt: safeStorage.isEncryptionAvailable(),
+}));
+
+// Testa antes de guardar: token errado não fica salvo. Sem token novo, usa o que já tem.
+ipcMain.handle('jira:connect', async (_e, raw) => {
+  const site = jira.cleanSite(raw?.site);
+  const email = String(raw?.email || '').trim();
+  const token = String(raw?.token || '').trim() || (jiraConnData?.site === site && jiraConnData?.email === email ? jiraConnData.token : '');
+  if (!site || !email || !token) return { error: 'missing' };
+  if (!safeStorage.isEncryptionAvailable()) return { error: 'noEncryption' };
+  try {
+    const me = await jira.myself({ site, email, token });
+    saveJiraConn({ site, email, token });
+    setTimeout(pollJira, 500);
+    return { ok: true, name: me?.displayName || email };
+  } catch (err) {
+    return { error: err.code || 'http', detail: err.message };
+  }
+});
+
+ipcMain.handle('jira:disconnect', () => {
+  saveJiraConn(null);
+  jiraOffices.clear();
+});
+
+ipcMain.handle('jira:office', (_e, cwd) => ({
+  connected: !!jiraConn(),
+  defaultDone: jira.DEFAULT_DONE_STATUS,
+  ...(jiraOffices.get(cwd) || {}),
+}));
+
+ipcMain.handle('jira:defaultJql', (_e, project) => {
+  const key = jira.cleanProject(project);
+  return key ? jira.defaultJql(key) : '';
+});
+
+async function pollJira() {
+  const conn = jiraConn();
+  if (pollingJira || !conn) return;
+  pollingJira = true;
+  try {
+    for (const cwd of new Set([...Object.keys(offices), ...Object.keys(boards)])) {
+      const cfg = offices[cwd]?.jira;
+      if (!cfg) {
+        if (unlinkJiraCards(cwd)) pushBoard(cwd); // o escritório deixou de usar o Jira
+        continue;
+      }
+      const before = JSON.stringify(boards[cwd] || []);
+      try {
+        const count = await syncJiraOffice(conn, cwd, cfg);
+        jiraOffices.set(cwd, { checkedAt: new Date().toISOString(), count });
+      } catch (err) {
+        console.error('mini-office: jira sync', cwd, err.message);
+        jiraOffices.set(cwd, { error: err.code || 'http', detail: err.message, checkedAt: new Date().toISOString() });
+      }
+      if (JSON.stringify(boards[cwd] || []) !== before) pushBoard(cwd);
+    }
+  } finally {
+    pollingJira = false;
+  }
+}
+
+function unlinkJiraCards(cwd) {
+  let changed = false;
+  for (const card of boards[cwd] || []) {
+    if (card.jira && !card.jira.gone) {
+      card.jira.gone = true;
+      changed = true;
+    }
+  }
+  if (changed) saveAgents();
+  return changed;
+}
+
+function writeJiraDetails(card, text) {
+  const details = cleanCardDetails(text);
+  store.writeDetails(card.id, details);
+  if (details) card.hasDetails = true;
+  else delete card.hasDetails;
+}
+
+// Traz a issue para o card. Uma transition a caminho manda mais que o status lido agora.
+function applyJiraIssue(cwd, card, issue, doneStatus) {
+  delete card.jira.gone;
+  card.jira.url = issue.url;
+  card.jira.key = issue.key;
+  if (issue.updated !== card.jira.updated) {
+    card.title = cleanCardTitle(issue.title) || issue.key;
+    writeJiraDetails(card, issue.details);
+    card.jira.updated = issue.updated;
+  }
+  if (jiraPushing.has(card.id)) return;
+  const statusChanged = issue.status.name !== card.jira.status?.name;
+  card.jira.status = issue.status;
+  if (!statusChanged) return;
+  delete card.jira.error;
+  const column = jira.columnFor(issue.status, card.column, doneStatus);
+  // Card sendo entregue a um agente agora: move no próximo sync.
+  if (column !== card.column && !startingCards.has(card.id)) moveCard(cwd, card.id, column);
+}
+
+async function syncJiraOffice(conn, cwd, cfg) {
+  const doneStatus = jira.doneStatusOf(cfg);
+  const issues = await jira.search(conn, jira.officeJql(cfg));
+  const before = JSON.stringify(boards[cwd] || []);
+  const linked = new Map((boards[cwd] || []).filter((c) => c.jira).map((c) => [c.jira.id, c]));
+  const added = [];
+  for (const issue of issues) {
+    const card = linked.get(issue.id);
+    if (card) {
+      linked.delete(issue.id);
+      applyJiraIssue(cwd, card, issue, doneStatus);
+      continue;
+    }
+    if (issue.status.category === 'done') continue; // já fechada: não entra
+    const fresh = {
+      id: crypto.randomUUID(),
+      title: cleanCardTitle(issue.title) || issue.key,
+      column: jira.columnFor(issue.status, null, doneStatus),
+      createdAt: new Date().toISOString(),
+      jira: { id: issue.id, key: issue.key, url: issue.url, status: issue.status, updated: issue.updated },
+    };
+    writeJiraDetails(fresh, issue.details); // o texto antes do quadro, como no boards:save
+    added.push(fresh);
+  }
+  // Saíram do filtro (fechadas, reatribuídas, apagadas): lê o status uma última vez.
+  for (const card of linked.values()) {
+    if (card.jira.gone || jiraPushing.has(card.id)) continue;
+    try {
+      applyJiraIssue(cwd, card, await jira.getIssue(conn, card.jira.key), doneStatus);
+    } catch (err) {
+      if (err.code !== 'notFound' && err.code !== 'forbidden') throw err;
+    }
+    card.jira.gone = true;
+  }
+  const cards = [...(boards[cwd] || []), ...added];
+  if (added.length || JSON.stringify(cards) !== before) saveBoard(cwd, cards);
+  return issues.length;
+}
+
+// O card mudou de coluna aqui: faz a transition no Jira. Se o Jira recusar, o card volta.
+async function pushJiraMove(cwd, card, from) {
+  const conn = jiraConn();
+  const cfg = offices[cwd]?.jira;
+  if (!conn || !cfg || card.jira.gone) return;
+  const doneStatus = jira.doneStatusOf(cfg);
+  const column = card.column;
+  if (jira.statusMatches(card.jira.status, column, doneStatus)) return;
+  jiraPushing.add(card.id);
+  try {
+    let list = await jira.transitions(conn, card.jira.key);
+    let tr = jira.pickTransition(list, column, doneStatus);
+    // Workflow que não deixa pular etapa (To Do -> In Review): passa pelo In Progress antes.
+    if (!tr && column !== 'me' && !jira.statusMatches(card.jira.status, 'me', doneStatus)) {
+      const step = jira.pickTransition(list, 'me', doneStatus);
+      if (step) {
+        await jira.transition(conn, card.jira.key, step.id);
+        card.jira.status = { name: step.name, category: step.category };
+        list = await jira.transitions(conn, card.jira.key);
+        tr = jira.pickTransition(list, column, doneStatus);
+      }
+    }
+    if (!tr) throw new jira.JiraError('noTransition');
+    await jira.transition(conn, card.jira.key, tr.id);
+    card.jira.status = { name: tr.name, category: tr.category };
+    delete card.jira.error;
+    jiraPushing.delete(card.id);
+    saveAgents();
+  } catch (err) {
+    console.error('mini-office: jira transition', card.jira.key, err.message);
+    jiraPushing.delete(card.id);
+    card.jira.error = err.code || 'http';
+    // Volta para a coluna que combina com o status de lá (sem nova transition).
+    const back = jira.statusMatches(card.jira.status, from, doneStatus) ? from : jira.columnFor(card.jira.status, from, doneStatus);
+    if (card.column === column && (boards[cwd] || []).includes(card)) moveCard(cwd, card.id, back);
+    else saveAgents();
+  }
+  pushBoard(cwd);
 }
 
 // Tag da tarefa em que o agente está (texto + link opcional). Não reinicia a sessão.
@@ -3703,6 +3963,8 @@ function remoteApi() {
           run: c.run?.state || null,
           tokens: c.run?.tokens || null,
           from: c.from || null,
+          jiraKey: c.jira?.key || null,
+          jiraUrl: c.jira?.url || null,
         }));
         return { cwd, name: officeName(cwd), columns, cards };
       }),
@@ -3811,6 +4073,9 @@ app.whenReady().then(async () => {
   setInterval(deliverReplies, 3000);
   setTimeout(pollTriggers, 20000);
   setInterval(pollTriggers, TRIGGER_POLL_MS);
+  loadJiraConn();
+  setTimeout(pollJira, 8000);
+  setInterval(pollJira, JIRA_POLL_MS);
   updateKeepAwake();
   if (SMOKE) runSmoke();
   app.on('activate', () => {

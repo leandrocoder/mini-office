@@ -1113,7 +1113,7 @@ function renderBoard() {
           return el(
             'div',
             { class: 'card' },
-            el('div', { class: 'card-title', text: `${card.recurring ? '↻ ' : ''}${card.title}` }),
+            el('div', { class: 'card-title', text: `${card.recurring ? '↻ ' : ''}${card.jiraKey ? `${card.jiraKey} · ` : ''}${card.title}` }),
             el(
               'div',
               { class: 'card-meta' },

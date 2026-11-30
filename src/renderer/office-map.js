@@ -1236,6 +1236,19 @@ window.OfficeMap = (() => {
     updateFollowBtn();
   }
 
+  // Clique no funcionário na lista: a câmera desliza até ele. Fora do escritório (não aparece
+  // no mapa), vai até a sala dele.
+  function focusPerson(id) {
+    if (!isOpen) return;
+    const p = people.get(id);
+    if (!p?.room) return;
+    follow = null;
+    target = p.visible
+      ? { x: p.room.ox + p.x, y: p.room.oy + p.y - 12, s: Math.max(cam.s, 3.5) }
+      : fitRoom(p.room);
+    updateFollowBtn();
+  }
+
   function close() {
     if (!isOpen) return;
     isOpen = false;
@@ -1295,5 +1308,5 @@ window.OfficeMap = (() => {
 
   const palette = { walls: WALLS, floors: FLOORS, sofas: SOFAS.map((h) => hsl(h, 35, 47)) };
 
-  return { init, open, close, refresh, relabel, preview, autoIndex, palette, isOpen: () => isOpen };
+  return { init, open, close, focusPerson, refresh, relabel, preview, autoIndex, palette, isOpen: () => isOpen };
 })();

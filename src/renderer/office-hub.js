@@ -75,13 +75,23 @@ const OfficeHub = (() => {
     for (const day of Object.keys(clock)) if (new Date(`${day}T00:00:00`).getTime() < limit) delete clock[day];
   }
 
+  // Com a janela escondida ou minimizada o Chromium segura os timers (até um tick por minuto),
+  // então somar CLOCK_TICK_MS fixo perdia tempo. Soma o tempo real desde o último tick,
+  // com um teto para não contar o Mac dormindo.
+  const CLOCK_MAX_GAP_MS = 3 * 60000;
+  let lastTick = Date.now();
+
   function tickClock() {
+    const now = Date.now();
+    const elapsed = Math.min(Math.max(now - lastTick, 0), CLOCK_MAX_GAP_MS);
+    lastTick = now;
+    if (!elapsed) return;
     const today = dayKey();
     let changed = false;
     for (const agent of agents.values()) {
       if (mapStatus(agent) !== 'working') continue;
       clock[today] ||= {};
-      clock[today][agent.def.id] = (clock[today][agent.def.id] || 0) + CLOCK_TICK_MS;
+      clock[today][agent.def.id] = (clock[today][agent.def.id] || 0) + elapsed;
       changed = true;
     }
     if (!changed) return;

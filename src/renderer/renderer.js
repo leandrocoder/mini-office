@@ -166,7 +166,10 @@ function renderItem(agent) {
       <button class="more" data-i18n-title="agent.options">⋯</button>`;
     item.draggable = true;
     setupAgentDrag(item, agent);
-    item.addEventListener('click', () => activate(agent.def.id));
+    item.addEventListener('click', () => {
+      activate(agent.def.id);
+      OfficeMap.focusPerson(agent.def.id);
+    });
     item.addEventListener('dblclick', (ev) => {
       // Fora do escritório, o duplo clique começa uma sessão nova; sem poder iniciar, abre a edição.
       if (agent.running || missingFolders.has(agent.def.cwd)) return openForm(agent.def.id);
@@ -884,8 +887,8 @@ let artifactsLoad = 0;
 function mountArtifacts(container, cwd) {
   if (artifactsEl.parentElement !== container) container.replaceChildren(artifactsEl);
   artifactsEl.classList.remove('hidden');
-  if (pageAgent && agents.get(pageAgent)?.def.cwd !== cwd) pageAgent = null;
   if (artifactsCwd === cwd) return;
+  if (pageAgent && agents.get(pageAgent)?.def.cwd !== cwd) pageAgent = null;
   artifactsCwd = cwd;
   renderPage(true);
 }
@@ -922,8 +925,10 @@ window.api.onPageOpen((id, page) => {
   if (!agent) return;
   agent.page = page;
   if (id !== activeId && id !== pageAgent) return;
+  const clicked = pageOpening;
+  pageOpening = false;
   pageAgent = id;
-  if (artifactsCwd === agent.def.cwd) renderPage(true);
+  if (artifactsCwd === agent.def.cwd || (clicked && artifactsCwd)) renderPage(true);
   else OfficeHub.open(agent.def.cwd, 'artifacts');
 });
 
@@ -931,56 +936,165 @@ window.api.onPageChanged((id) => {
   if (id === pageAgent && artifactsCwd && agents.get(id)?.page) renderPage(true);
 });
 
+// Filtro da lista: todos, só os publicados no claude.ai ou só os locais.
+let artifactsKind = 'all';
+let artifactsEditing = null; // chave do artefato com os seletores de agente e escritório abertos
+let pageOpening = false; // a pessoa clicou numa página da lista: ela abre aqui, mesmo de agente de outro escritório
+
+for (const button of document.querySelectorAll('#artifacts-filter .artifacts-kind')) {
+  button.addEventListener('click', () => {
+    artifactsKind = button.dataset.kind;
+    for (const b of document.querySelectorAll('#artifacts-filter .artifacts-kind')) {
+      b.setAttribute('aria-pressed', String(b === button));
+    }
+    loadArtifacts();
+  });
+}
+
+function artifactOption(value, label) {
+  const o = document.createElement('option');
+  o.value = value;
+  o.textContent = label;
+  return o;
+}
+
+// Seletores para trocar o agente e o escritório de um artefato.
+function artifactEditor(item, cwd) {
+  const box = document.createElement('div');
+  box.className = 'artifact-edit';
+  box.addEventListener('click', (ev) => ev.stopPropagation());
+
+  const agentLabel = document.createElement('label');
+  agentLabel.textContent = t('artifacts.agent');
+  const agentSelect = document.createElement('select');
+  agentSelect.title = t('artifacts.agentChange');
+  for (const [office, team] of groupedAgents()) {
+    if (!team.length) continue;
+    const group = document.createElement('optgroup');
+    group.label = officeOf(office).name;
+    group.append(...team.map((a) => artifactOption(a.def.id, a.def.name)));
+    if (office === cwd) agentSelect.prepend(group);
+    else agentSelect.append(group);
+  }
+  if (!agents.has(item.agentId)) agentSelect.prepend(artifactOption(item.agentId || '', t('artifacts.unknownAgent')));
+  agentSelect.value = item.agentId || '';
+  agentSelect.addEventListener('change', async () => {
+    await window.api.assignArtifact(item.key, { agentId: agentSelect.value });
+    loadArtifacts();
+  });
+
+  const officeLabel = document.createElement('label');
+  officeLabel.textContent = t('artifacts.office');
+  const officeSelect = document.createElement('select');
+  officeSelect.title = t('artifacts.officeChange');
+  officeSelect.append(...[...groupedAgents().keys()].map((office) => artifactOption(office, officeOf(office).name)));
+  officeSelect.value = cwd;
+  officeSelect.addEventListener('change', async () => {
+    await window.api.assignArtifact(item.key, { office: officeSelect.value });
+    artifactsEditing = null;
+    loadArtifacts();
+  });
+
+  agentLabel.append(agentSelect);
+  officeLabel.append(officeSelect);
+  box.append(agentLabel, officeLabel);
+  return box;
+}
+
 async function loadArtifacts() {
   const cwd = artifactsCwd;
   const list = document.getElementById('artifacts-list');
   const none = document.getElementById('artifacts-none');
   document.getElementById('artifacts-title').textContent = t('artifacts.officeTitle', { office: officeOf(cwd).name });
-  const team = groupedAgents().get(cwd) || [];
   const seq = ++artifactsLoad;
-  const results = await Promise.all(team.map((a) => window.api.listArtifacts(a.def.id).catch(() => null)));
+  const res = await window.api.officeArtifacts(cwd).catch(() => null);
   if (seq !== artifactsLoad || artifactsCwd !== cwd || pageView.hidden === false) return;
-  const files = team
-    .flatMap((agent, i) => (results[i]?.files || []).map((f) => ({ ...f, agent })))
-    .sort((a, b) => b.mtime - a.mtime);
-  none.hidden = files.length > 0;
+  const all = res?.items || [];
+  const items = all.filter((item) => artifactsKind === 'all' || item.kind === artifactsKind);
+  none.hidden = items.length > 0;
+  none.textContent = all.length ? t('artifacts.noneOfKind') : t('page.empty');
   list.replaceChildren(
-    ...files.map((f) => {
+    ...items.map((item) => {
+      const agent = agents.get(item.agentId);
+      const online = item.kind === 'online';
+      const wrap = document.createElement('div');
+      wrap.className = 'artifact-wrap';
       const row = document.createElement('div');
-      row.className = 'artifact-item';
-      row.title = f.file;
-      const img = document.createElement('img');
-      img.className = 'artifact-avatar';
-      img.alt = '';
-      img.draggable = false;
-      img.src = f.agent.item.querySelector('.avatar img').src;
-      img.title = f.agent.def.name;
+      row.className = `artifact-item ${item.kind}`;
+      row.title = online ? item.url : item.file;
+
+      const badge = document.createElement('span');
+      badge.className = `artifact-kind ${item.kind}`;
+      badge.textContent = online ? t('artifacts.online') : t('artifacts.local');
+      badge.title = online ? t('artifacts.onlineHint') : t('artifacts.localHint');
+
+      const owner = document.createElement('span');
+      owner.className = 'artifact-owner';
+      if (agent) {
+        const img = document.createElement('img');
+        img.className = 'artifact-avatar';
+        img.alt = '';
+        img.draggable = false;
+        img.src = agent.item.querySelector('.avatar img').src;
+        owner.append(img);
+      }
+      const ownerName = document.createElement('span');
+      ownerName.className = 'artifact-agent';
+      ownerName.textContent = agent ? agent.def.name : t('artifacts.unknownAgent');
+      owner.append(ownerName);
+      owner.title = t('artifacts.createdBy', { name: ownerName.textContent });
+
       const name = document.createElement('span');
       name.className = 'artifact-name';
-      name.textContent = f.name;
+      name.textContent = item.name;
       const when = document.createElement('span');
       when.className = 'artifact-when';
-      when.textContent = whenLabel(new Date(f.mtime).toISOString());
-      const folder = document.createElement('button');
-      folder.type = 'button';
-      folder.className = 'artifact-folder';
-      folder.textContent = '📁';
-      folder.title = t('artifacts.openFolder');
-      folder.setAttribute('aria-label', folder.title);
-      folder.addEventListener('click', (ev) => {
+      when.textContent = item.at ? whenLabel(new Date(item.at).toISOString()) : '';
+
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'artifact-action';
+      edit.textContent = '⇄';
+      edit.title = t('artifacts.edit');
+      edit.setAttribute('aria-label', edit.title);
+      edit.setAttribute('aria-expanded', String(artifactsEditing === item.key));
+      edit.addEventListener('click', (ev) => {
         ev.stopPropagation();
-        window.api.revealArtifacts(f.agent.def.id);
+        artifactsEditing = artifactsEditing === item.key ? null : item.key;
+        loadArtifacts();
       });
-      row.append(img, name, when, folder);
+      row.append(badge, name, owner, when, edit);
+
+      if (!online) {
+        const folder = document.createElement('button');
+        folder.type = 'button';
+        folder.className = 'artifact-action';
+        folder.textContent = '📁';
+        folder.title = t('artifacts.openFolder');
+        folder.setAttribute('aria-label', folder.title);
+        folder.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          window.api.revealArtifactFile(item.key);
+        });
+        row.append(folder);
+      }
+
       row.addEventListener('click', async () => {
-        pageAgent = f.agent.def.id;
-        const res = await window.api.openPage(f.agent.def.id, f.file);
-        if (res?.error) {
+        if (online) return window.api.openExternal(item.url);
+        const opener = agent || groupedAgents().get(cwd)?.[0];
+        if (!opener) return;
+        pageAgent = opener.def.id;
+        pageOpening = true;
+        const opened = await window.api.openPage(opener.def.id, item.file);
+        if (opened?.error) {
           pageAgent = null;
+          pageOpening = false;
           loadArtifacts();
         }
       });
-      return row;
+      wrap.append(row);
+      if (artifactsEditing === item.key) wrap.append(artifactEditor(item, cwd));
+      return wrap;
     }),
   );
 }
@@ -2260,6 +2374,34 @@ const oSetup = document.getElementById('o-setup');
 const oRun = document.getElementById('o-run');
 const oMcp = document.getElementById('o-mcp');
 const oAutoQueue = document.getElementById('o-autoqueue');
+const oJira = document.getElementById('o-jira');
+const oJiraOff = document.getElementById('o-jira-off');
+const oJiraProject = document.getElementById('o-jira-project');
+const oJiraJql = document.getElementById('o-jira-jql');
+const oJiraDone = document.getElementById('o-jira-done');
+const oJiraStatus = document.getElementById('o-jira-status');
+
+// O JQL vazio usa a sugestão do projeto, que aparece no campo como exemplo.
+async function paintJiraJqlHint() {
+  oJiraJql.placeholder = (await window.api.jiraDefaultJql(oJiraProject.value)) || t('jira.jqlPlaceholder');
+}
+oJiraProject.addEventListener('input', paintJiraJqlHint);
+
+async function loadOfficeJira(cwd, office) {
+  oJiraProject.value = office.jira?.project || '';
+  oJiraJql.value = office.jira?.jql || '';
+  oJiraStatus.textContent = '';
+  paintJiraJqlHint();
+  const info = await window.api.jiraOffice(cwd);
+  if (editingOffice !== cwd) return;
+  oJiraDone.placeholder = info.defaultDone;
+  oJiraDone.value = office.jira?.doneStatus || '';
+  // Sem conexão, mostra só o aviso, mas não apaga o que já estava configurado.
+  oJira.hidden = !info.connected && !office.jira;
+  oJiraOff.hidden = info.connected;
+  if (info.error) oJiraStatus.textContent = t(`jira.error.${info.error}`) + (info.detail ? ` (${info.detail})` : '');
+  else if (info.checkedAt) oJiraStatus.textContent = t('jira.officeSynced', { count: info.count, when: whenLabel(info.checkedAt) });
+}
 const oHoursOn = document.getElementById('o-hours-on');
 const oHoursBox = document.getElementById('o-hours');
 const oHoursStart = document.getElementById('o-hours-start');
@@ -2348,6 +2490,7 @@ function openOfficeForm(cwd) {
   oSetup.value = office.setupScript || '';
   oRun.value = office.runScript || '';
   oAutoQueue.checked = !!office.autoQueue;
+  loadOfficeJira(cwd, office);
   const hours = office.hours;
   oHoursOn.checked = !!hours?.on;
   oHoursBox.hidden = !oHoursOn.checked;
@@ -2489,6 +2632,7 @@ officeForm.addEventListener('submit', async (ev) => {
     setupScript: oSetup.value,
     runScript: oRun.value,
     autoQueue: oAutoQueue.checked,
+    jira: { project: oJiraProject.value, jql: oJiraJql.value, doneStatus: oJiraDone.value },
     hours,
     look: draftRoom,
     mcpAccess: draftMcp,
@@ -2539,6 +2683,48 @@ const sCheckpoints = document.getElementById('s-checkpoints');
 const sCheckpointsKeep = document.getElementById('s-checkpoints-keep');
 let draftWorktreeDir = ''; // '' = pasta padrão, dentro dos dados do app
 const sRemote = document.getElementById('s-remote');
+const sJiraSite = document.getElementById('s-jira-site');
+const sJiraEmail = document.getElementById('s-jira-email');
+const sJiraToken = document.getElementById('s-jira-token');
+const sJiraStatus = document.getElementById('s-jira-status');
+const sJiraDisconnect = document.getElementById('s-jira-disconnect');
+
+async function loadJiraSettings() {
+  const info = await window.api.jiraGet();
+  sJiraSite.value = info.site;
+  sJiraEmail.value = info.email;
+  sJiraToken.value = '';
+  sJiraToken.placeholder = info.hasToken ? t('jira.tokenSaved') : '';
+  sJiraDisconnect.hidden = !info.hasToken;
+  sJiraStatus.className = 'hint';
+  sJiraStatus.textContent = !info.canEncrypt ? t('jira.error.noEncryption') : info.hasToken ? t('jira.connected') : t('jira.notConnected');
+}
+
+document.getElementById('s-jira-connect').addEventListener('click', async (ev) => {
+  const btn = ev.currentTarget;
+  btn.disabled = true;
+  sJiraStatus.className = 'hint';
+  sJiraStatus.textContent = t('jira.connecting');
+  const result = await window.api.jiraConnect({ site: sJiraSite.value, email: sJiraEmail.value, token: sJiraToken.value });
+  btn.disabled = false;
+  if (result.ok) {
+    await loadJiraSettings();
+    sJiraStatus.textContent = t('jira.connectedAs', { name: result.name });
+  } else {
+    sJiraStatus.className = 'hint failed';
+    sJiraStatus.textContent = t(`jira.error.${result.error}`) + (result.detail ? ` (${result.detail})` : '');
+  }
+});
+
+sJiraDisconnect.addEventListener('click', async () => {
+  if (!confirm(t('jira.disconnectConfirm'))) return;
+  await window.api.jiraDisconnect();
+  loadJiraSettings();
+});
+document.querySelector('[data-pane="jira"] a.external').addEventListener('click', (ev) => {
+  ev.preventDefault();
+  window.api.openExternal(ev.currentTarget.href);
+});
 const remoteStatusEl = document.getElementById('remote-status');
 let draftCwd = null; // pasta escolhida no formulário (caminho absoluto ou com ~)
 
@@ -2601,6 +2787,7 @@ function openSettings() {
   fillSettingsForm(settings);
   showSettingsTab('general');
   window.api.remoteStatus().then(renderRemoteStatus);
+  loadJiraSettings();
   openPage(settingsModal);
   sLanguage.focus();
 }
@@ -3146,6 +3333,14 @@ const cEvery = document.getElementById('c-every');
 const cUnit = document.getElementById('c-unit');
 const cNext = document.getElementById('c-next');
 const cHandoff = document.getElementById('c-handoff');
+const cJira = document.getElementById('c-jira');
+const cJiraLink = document.getElementById('c-jira-link');
+const cExtras = document.getElementById('c-extras');
+const cSave = document.getElementById('c-save');
+cJiraLink.addEventListener('click', (ev) => {
+  ev.preventDefault();
+  if (cJiraLink.dataset.url) window.api.openExternal(cJiraLink.dataset.url);
+});
 let draftHandoff = []; // ids dos próximos (ou 'me'), na ordem
 
 // Passagem de bastão: uma lista de "e depois para", cada etapa um seletor. A última vazia
@@ -3227,6 +3422,15 @@ async function openCardForm(card) {
   cTrigger.value = card.trigger?.type || '';
   draftHandoff = [...(card.handoff || [])];
   autoNext = !rec;
+  // Card do Jira: só para ler; o conteúdo muda lá.
+  const fromJira = !!card.jira;
+  cJira.hidden = !fromJira;
+  cJiraLink.textContent = fromJira ? `${card.jira.key} ↗` : '';
+  cJiraLink.dataset.url = fromJira ? card.jira.url : '';
+  cName.readOnly = fromJira;
+  cDetails.readOnly = fromJira;
+  cExtras.hidden = fromJira;
+  cSave.hidden = fromJira;
   openedCard = { cwd, id: card.id, title: card.title, details, recurrence: rec, repeat: repeatSnapshot(), nextInput: cNext.value };
   renderHandoff();
   cardModal.classList.remove('hidden');
@@ -3386,6 +3590,31 @@ function renderCardStart(card, agent) {
   return btn;
 }
 
+// Selo com a chave da issue (abre no Jira) e, se for o caso, o aviso de erro ou de fora do filtro.
+function renderCardJira(card) {
+  const box = document.createElement('div');
+  box.className = 'card-jira-row';
+  const link = document.createElement('a');
+  link.className = 'card-jira';
+  link.href = card.jira.url;
+  link.textContent = card.jira.key;
+  link.title = [t('jira.open'), card.jira.status?.name].filter(Boolean).join(' · ');
+  link.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    window.api.openExternal(card.jira.url);
+  });
+  box.append(link);
+  const note = card.jira.error ? t(`jira.error.${card.jira.error}`) : card.jira.gone ? t('jira.gone') : '';
+  if (note) {
+    const warn = document.createElement('span');
+    warn.className = `card-jira-warn${card.jira.error ? ' failed' : ''}`;
+    warn.textContent = note;
+    box.append(warn);
+  }
+  return box;
+}
+
 function renderCard(card, agent) {
   const starting = startingCards.has(card.id);
   const el = document.createElement('div');
@@ -3395,7 +3624,7 @@ function renderCard(card, agent) {
   const text = document.createElement('span');
   text.className = 'card-text';
   text.textContent = card.title;
-  el.title = t('board.editHint');
+  el.title = card.jira ? t('jira.cardHint') : t('board.editHint');
   const del = document.createElement('button');
   del.type = 'button';
   del.className = 'card-delete';
@@ -3404,8 +3633,9 @@ function renderCard(card, agent) {
   del.addEventListener('click', () => {
     if (confirm(t('confirm.deleteCard', { title: card.title }))) boardDo(window.api.deleteCard(boardCwd, card.id));
   });
-  del.hidden = starting;
+  del.hidden = starting || (card.jira && !card.jira.gone); // card do Jira só sai quando sai do filtro
   el.append(text, del);
+  if (card.jira) el.appendChild(renderCardJira(card));
   if (card.hasDetails) {
     const mark = document.createElement('span');
     mark.className = 'card-details-mark';
@@ -3426,14 +3656,14 @@ function renderCard(card, agent) {
   if (agent) el.appendChild(renderCardStart(card, agent));
   else if (card.run) el.appendChild(renderCardRun(card));
   if ((card.recurrence || card.trigger) && card.run && agent) el.appendChild(renderCardRun(card));
-  const ignoresClick = (ev) => starting || ev.target.closest('button, .card-edit');
+  const ignoresClick = (ev) => starting || ev.target.closest('button, a, .card-edit');
   el.addEventListener('click', (ev) => {
     if (ignoresClick(ev) || ev.detail !== 1) return;
     clearTimeout(cardClickTimer);
     cardClickTimer = setTimeout(() => openCardForm(card), CARD_CLICK_MS);
   });
   el.addEventListener('dblclick', (ev) => {
-    if (ignoresClick(ev)) return;
+    if (ignoresClick(ev) || card.jira) return; // o título do Jira não muda aqui
     clearTimeout(cardClickTimer);
     editCard(el, card);
   });
