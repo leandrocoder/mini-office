@@ -1,717 +1,707 @@
 # Mini Office
 
-Terminal em Electron com uma lista lateral de agentes Claude ou Codex. Cada agente tem
-nome, profissão, pasta de trabalho e instruções de personalidade/atribuições, e é um shell
-de verdade (zsh de login, via node-pty) que já inicia o Claude Code ou o Codex CLI.
+An Electron terminal with a side list of Claude or Codex agents. Each agent has a name, a job
+title, a working folder and personality/role instructions, and is a real shell (login zsh, via
+node-pty) that starts Claude Code or the Codex CLI.
 
-Os agentes ficam agrupados por pasta: cada pasta é um **escritório**, com nome e
-descrição editáveis (✎ no cabeçalho; o + do cabeçalho cria um agente já naquela
-pasta). Clicar no cabeçalho recolhe/expande o escritório. Escritórios e agentes
-são reordenados arrastando (agentes só dentro do próprio escritório). A ordem e
-o estado recolhido ficam salvos.
+Agents are grouped by folder: each folder is an **office**, with an editable name and
+description (✎ on the header; the + on the header creates an agent already in that folder).
+Clicking the header collapses/expands the office. Offices and agents are reordered by dragging
+(agents only inside their own office). The order and the collapsed state are saved.
 
-Agentes e escritórios ficam salvos em `~/Library/Application Support/mini-office/data/`
-e voltam quando o app reabre (veja [Onde os dados ficam](#onde-os-dados-ficam)). As instruções vão para o Claude via
-`--append-system-prompt`, junto com o nome e a profissão.
+Agents and offices are saved in `~/Library/Application Support/mini-office/data/` and come back
+when the app reopens (see [Where the data lives](#where-the-data-lives)). The instructions go to
+Claude via `--append-system-prompt`, together with the name and job title.
 
-**Iniciar trabalho** sempre começa uma conversa nova. Embaixo dele, o link
-**Continuar a última sessão de onde parou** retoma a conversa anterior
-(`--resume`); ele só aparece se essa conversa ainda existe. O app guarda o ID da
-sessão em que o agente está a cada evento de hook (`session_id`). Assim, quando
-o agente inicia, retoma, compacta ou faz `/clear` (que cria uma sessão nova), o
-"continuar" aponta para a sessão certa. O reinício depois de editar o agente
-também continua a conversa.
+**Start working** always starts a new conversation. Below it, the link **Continue the last
+session where it left off** resumes the previous conversation (`--resume`); it only shows up if
+that conversation still exists. The app saves the ID of the agent's current session on every hook
+event (`session_id`). So when the agent starts, resumes, compacts or runs `/clear` (which creates
+a new session), "continue" points to the right session. The restart after editing the agent also
+continues the conversation.
 
-Modelo e effort são escolhidos por agente (`--model` / `--effort`; "Padrão do
-Claude" não passa nada). A combinação vira um nível de senioridade, mostrado antes do
-cargo na lista ("Senior · Software Engineer", ou só "Senior" sem cargo) e na tela de ausência. A pontuação é a do modelo (haiku 0, sonnet 2, opus 3, fable 4)
-mais a do effort (low 0 até max 4), e o padrão conta como opus/high. Os níveis ficam assim: 7 ou
-mais é **Principal**, 6 é **Staff**, 5 é **Senior**, 3 ou 4 é **Mid-level** e abaixo disso é **Junior**.
+Model and effort are picked per agent (`--model` / `--effort`; "Claude default" passes nothing).
+The combination becomes a seniority level, shown before the job title in the list ("Senior ·
+Software Engineer", or just "Senior" with no title) and on the away screen. The score is the
+model's (haiku 0, sonnet 2, opus 3, fable 4) plus the effort's (low 0 up to max 4), and the
+default counts as opus/high. The levels are: 7 or more is **Principal**, 6 is **Staff**, 5 is
+**Senior**, 3 or 4 is **Mid-level** and below that is **Junior**.
 
-Cada agente também tem um visual em pixel art (pele, cabelo, barba, olhos,
-roupa, sapatos e acessório), editado no formulário e mostrado na lista lateral.
-A arte vem do [Habblaud](https://github.com/marmottajr/habblaud) (MIT), copiada
-em `vendor/habblaud/` e compilada pelo `npm run build:avatar` (roda sozinho
-antes do `npm start`).
+Each agent also has a pixel art look (skin, hair, beard, eyes, clothes, shoes and accessory),
+edited in the form and shown in the side list. The art comes from
+[Habblaud](https://github.com/marmottajr/habblaud) (MIT), copied into `vendor/habblaud/` and
+built by `npm run build:avatar` (runs on its own before `npm start`).
 
-## Painel do escritório
+## Office panel
 
-Clicar no nome do escritório na lista lateral abre o painel dele no centro, com a conversa na
-direita (a setinha ▾ continua recolhendo o escritório). Tudo do escritório fica ali: tarefas, notas,
-artefatos, memória do Claude, ajustes e "contratar". Esc ou × fecha o painel.
+Clicking the office name in the side list opens its panel in the center, with the conversation on
+the right (the ▾ arrow still collapses the office). Everything about the office lives there: tasks,
+notes, artifacts, Claude memory, settings and "hire". Esc or × closes the panel.
 
-A conversa tem uma barra em cima com o avatar e o nome do funcionário (clique abre a ficha dele) e
-um × que fecha a conversa, deixando o painel na tela toda. Clicar num funcionário traz a conversa de
-volta. A borda entre os dois arrasta para mudar a largura. Abrir outro funcionário com o painel
-aberto troca o painel para o escritório dele.
+The conversation has a bar on top with the employee's avatar and name (click opens their profile)
+and a × that closes the conversation, leaving the panel full screen. Clicking an employee brings the
+conversation back. The border between the two can be dragged to change the width. Opening another
+employee with the panel open switches the panel to their office.
 
-- **Topo**: a sala desenhada com as cores do escritório, saudação, nome, descrição e pasta. Clicar
-  na sala abre o mapa dos escritórios já com esse escritório em foco.
-- **Números**: quem está trabalhando, tarefas abertas e concluídas hoje, PRs abertos (avisa se o CI
-  falha) e horas trabalhadas hoje com os tokens do dia.
-- **Visão geral**: um card por funcionário com status, o que está fazendo, horas do dia e tokens.
-  **Recado** manda um texto direto para ele sem abrir a conversa (entra como um pedido seu).
-  Ao lado, resumo do quadro, das últimas notas e dos PRs. **Mudanças** abre o diff do funcionário.
-- **Tarefas**: o quadro do escritório.
-- **Notas**: a lista de notas do escritório (veja [Notas](#notas)).
-- **Artefatos**: as páginas HTML de todos os funcionários do escritório, com o avatar de quem fez.
-  Clique abre a página ali mesmo; 📁 abre a pasta. Quando um funcionário usa `open_page`, o painel
-  abre nessa aba.
-- **Linha do tempo**: o que cada funcionário fez, com hora, agrupado por dia (chegou, ferramentas,
-  terminou, pediu aprovação, concluiu card, recebeu recado, saiu). Fica no aparelho, últimas 500.
-- **Funcionário do mês**: pódio e ranking do mês (10 pontos por card concluído, 1 ponto a cada 15
-  min trabalhados). O primeiro de cada escritório ganha uma 👑 na lista lateral.
+- **Top**: the room drawn with the office colors, greeting, name, description and folder. Clicking
+  the room opens the office map focused on this office.
+- **Numbers**: who is working, open tasks and tasks done today, open PRs (warns if CI fails) and
+  hours worked today with the day's tokens.
+- **Overview**: one card per employee with status, what they are doing, hours today and tokens.
+  **Message** sends a text straight to them without opening the conversation (it arrives as a
+  request from you). Next to it, a summary of the board, the latest notes and the PRs. **Changes**
+  opens the employee's diff.
+- **Tasks**: the office board.
+- **Notes**: the office's note list (see [Notes](#notes)).
+- **Artifacts**: the HTML pages from every employee in the office, with the avatar of who made it.
+  Click opens the page right there; 📁 opens the folder. When an employee uses `open_page`, the
+  panel opens on this tab.
+- **Timeline**: what each employee did, with time, grouped by day (arrived, tools, finished, asked
+  for approval, finished a card, got a message, left). Stays on the device, last 500.
+- **Employee of the month**: podium and ranking for the month (10 points per finished card, 1 point
+  per 15 min worked). The first in each office gets a 👑 in the side list.
 
-O relógio de ponto conta 10 s a cada 10 s em que o funcionário está trabalhando (mesmo critério do
-mapa) e guarda 70 dias no `data/ui.json`. O card ganha `doneAt` quando vai para Concluído.
+The time clock counts 10 s for every 10 s the employee is working (same rule as the map) and keeps
+70 days in `data/ui.json`. A card gets `doneAt` when it moves to Done.
 
-Outros recursos ligados ao painel:
+Other features tied to the panel:
 
-- **Paleta de comandos (⌘P)**: abre painel, quadro, notas, linha do tempo, ranking ou memória
-  de qualquer escritório, fala com ou inicia um funcionário, liga o modo foco, o som e mais.
-- **Modo foco**: o 🌙 na barra de baixo silencia o pulo no Dock e as notificações por 30 min, 1 h ou
-  2 h (cada clique avança). A bolinha na lista e o número no Dock continuam.
-- **Som**: um toque curto quando alguém termina ou chama você (Ajustes > Avisos, ou pela paleta).
-- **Confete** quando um card vai para Concluído.
+- **Command palette (⌘P)**: opens the panel, board, notes, timeline, ranking or memory of any
+  office, talks to or starts an employee, turns on focus mode, sound and more.
+- **Focus mode**: the 🌙 in the bottom bar silences the Dock bounce and notifications for 30 min,
+  1 h or 2 h (each click steps forward). The dot in the list and the Dock number stay.
+- **Sound**: a short chime when someone finishes or calls you (Settings > Alerts, or from the
+  palette).
+- **Confetti** when a card moves to Done.
 
-## Trabalho no automático
+## Autopilot work
 
-- **Fila automática** (Ajustes do escritório): quem está no escritório e livre pega sozinho o próximo
-  card da coluna dele, de cima para baixo. Recorrentes e com gatilho seguem a agenda própria.
-- **Aprovar sem abrir a conversa**: quando alguém pede aprovação, o card dele no painel do
-  escritório e no mapa mostra o que ele quer rodar, com **Aprovar** e **Negar**. No macOS a
-  notificação também traz os dois botões. Aprovar escolhe o "Yes" do menu na tela; negar escolhe o
-  "No" (ele para e espera você dizer o que fazer). Pergunta comum continua pedindo a conversa.
-- **Alerta de travado**: ⚠️ na lista, no painel e no mapa quando o funcionário chama a mesma
-  ferramenta com a mesma coisa 5 vezes seguidas, ou passa 20 min sem nenhum sinal com a tela ainda
-  mostrando que está trabalhando. Avisa uma vez por notificação e some quando ele avança.
-- **Passagem de bastão** (no card, "Ao terminar"): até 4 etapas, por exemplo Ana e depois Você.
-  Quando quem está com o card termina, ele vai para a coluna do próximo com a última mensagem de
-  quem terminou e começa assim que o próximo ficar livre (inicia ele se estiver fora). "Você"
-  encerra a sequência.
-- **Expediente** (Ajustes do escritório): horário e dias da semana. No começo, quem está fora entra.
-  No fim, quem está livre sai e quem está no meio de um pedido sai quando terminar. Cada ponta vale
-  uma vez por dia, então dá para iniciar alguém fora do horário. Só funciona com o app aberto.
+- **Automatic queue** (office settings): whoever is in the office and free picks up the next card
+  in their column on their own, top to bottom. Recurring and triggered cards follow their own
+  schedule.
+- **Approve without opening the conversation**: when someone asks for approval, their card in the
+  office panel and on the map shows what they want to run, with **Approve** and **Deny**. On macOS
+  the notification also has both buttons. Approve picks the "Yes" in the on-screen menu; deny picks
+  "No" (the agent stops and waits for you to say what to do). A regular question still needs the
+  conversation.
+- **Stuck alert**: ⚠️ in the list, the panel and the map when the employee calls the same tool with
+  the same input 5 times in a row, or goes 20 min without any signal while the screen still shows
+  it working. It notifies once and goes away when the agent moves on.
+- **Handoff** (on the card, "When it's done"): up to 4 steps, for example Ana and then You. When
+  whoever has the card finishes, it moves to the next one's column with the last message from who
+  finished, and starts as soon as the next one is free (starts them if they are out). "You" ends
+  the sequence.
+- **Work hours** (office settings): time and weekdays. At the start, whoever is out comes in. At
+  the end, whoever is free leaves and whoever is in the middle of a request leaves when done. Each
+  end fires once a day, so you can still start someone outside work hours. Only works with the app
+  open.
 
-## Claude ou Codex
+## Claude or Codex
 
-Cada agente escolhe a ferramenta no formulário, ao ser criado ou depois; a escolha já vem
-do ajuste **Ferramenta de IA padrão**. O comando de cada uma fica nos ajustes.
+Each agent picks the tool in the form, when created or later; the choice comes preset from the
+**Default AI tool** setting. The command for each one is in the settings.
 
-Uma conversa não passa de uma ferramenta para a outra. Na troca, a sessão atual, o modelo e o
-effort ficam guardados no agente (`parked`), ele começa uma conversa nova e, ao voltar, continua
-a que tinha lá. Se ele está trabalhando, salvar a troca reinicia a sessão.
+A conversation doesn't move from one tool to the other. On a switch, the current session, model and
+effort are kept in the agent (`parked`), it starts a new conversation and, when switching back, it
+continues the one it had there. If the agent is working, saving the switch restarts the session.
 
-No Codex, as mesmas coisas funcionam por outros caminhos (`src/providers.js`):
+In Codex the same things work through other paths (`src/providers.js`):
 
-- **Instruções**: `-c developer_instructions=...`. Ao continuar uma sessão, o Codex mantém as
-  instruções com que ela começou; instruções editadas só valem numa conversa nova.
-- **Hooks**: `-c hooks.<evento>=...`. Na primeira vez em cada instalação, o próprio Codex pergunta
-  se você confia neles (e na pasta, se ela for nova). Escolha **Trust all and continue**. O comando
-  é sempre o mesmo e pega a URL de `$MINI_OFFICE_HOOK_URL`, então a pergunta não volta. Sem confiar,
-  o agente funciona, mas fica sem atividade na lista e sem "continuar a última sessão".
-- **Pronto para receber tarefa**: o `SessionStart` do Codex só dispara no primeiro pedido, então o
-  app espera a sequência `OSC 7501;state=idle` que ele manda ao terminal.
-- **Sessão**: o Codex escolhe o id, que chega nos hooks depois do primeiro pedido. Sem pedido não
-  há sessão para continuar. Os arquivos ficam em `~/.codex*/sessions/`.
-- **Modelos**: a lista vem de `models_cache.json`, o cache do próprio Codex, lida ao abrir o app.
-  Eles contam como opus na senioridade.
-- **Tarefas em background**: o anel com o número de tarefas só existe para o Claude.
+- **Instructions**: `-c developer_instructions=...`. When continuing a session, Codex keeps the
+  instructions it started with; edited instructions only apply to a new conversation.
+- **Hooks**: `-c hooks.<event>=...`. The first time on each install, Codex itself asks if you trust
+  them (and the folder, if it is new). Pick **Trust all and continue**. The command is always the
+  same and reads the URL from `$MINI_OFFICE_HOOK_URL`, so the question doesn't come back. Without
+  trusting them the agent works, but has no activity in the list and no "continue the last session".
+- **Ready for a task**: Codex's `SessionStart` only fires on the first request, so the app waits for
+  the `OSC 7501;state=idle` sequence it sends to the terminal.
+- **Session**: Codex picks the id, which arrives in the hooks after the first request. With no
+  request there is no session to continue. The files live in `~/.codex*/sessions/`.
+- **Models**: the list comes from `models_cache.json`, Codex's own cache, read when the app opens.
+  They count as opus for seniority.
+- **Background tasks**: the ring with the number of tasks only exists for Claude.
 
-## Outra CLI
+## Other CLI
 
-Além de Claude e Codex, um agente pode usar **Outra CLI** (Gemini CLI, Aider, Amp, Cursor...). O
-comando fica no agente (ou o padrão, em Ajustes). `{model}` vira o modelo digitado no formulário (a
-opção some se ele estiver vazio) e `{persona_file}` um arquivo com nome, profissão e instruções. Ex.:
-`gemini -m {model}`, `aider --model {model} --read {persona_file}`, `amp`, `cursor-agent`.
+Besides Claude and Codex, an agent can use **Other CLI** (Gemini CLI, Aider, Amp, Cursor...). The
+command lives in the agent (or the default, in Settings). `{model}` becomes the model typed in the
+form (the option is dropped if it is empty) and `{persona_file}` a file with name, job title and
+instructions. E.g.: `gemini -m {model}`, `aider --model {model} --read {persona_file}`, `amp`,
+`cursor-agent`.
 
-Essas CLIs não mandam hooks, então o app lê o estado pelo terminal: pronto quando a saída para
-depois de abrir, trabalhando depois de um Enter, terminou depois de alguns segundos sem saída. Com
-isso funcionam a atividade, os avisos, o celular, o quadro e a entrega de tarefas. Não há "continuar
-a última sessão" nem as ferramentas da equipe (MCP).
+These CLIs don't send hooks, so the app reads the state from the terminal: ready when output stops
+after opening, working after an Enter, finished after a few seconds with no output. With that,
+activity, alerts, mobile, the board and task delivery work. There is no "continue the last session"
+and no team tools (MCP).
 
-## Atividade e últimas tarefas
+## Activity and recent tasks
 
-Cada sessão recebe hooks do Claude Code via `--settings` (SessionStart,
-UserPromptSubmit, PreToolUse, Notification, Stop, SubagentStop). Eles mandam o evento por
-`curl` para um servidor HTTP local do app (`127.0.0.1`, porta aleatória, com
-token). `src/activity.js` traduz o evento numa frase com emoji, mostrada embaixo
-da profissão (ex.: `🧪 Rodando testes`, `🎨 Desenhando styles.css`). Os pedidos
-enviados ao agente viram as "últimas tarefas" da tela de fora do expediente;
-para conversas anteriores a esse recurso, elas vêm do histórico `.jsonl` da
-sessão.
+Each session gets Claude Code hooks via `--settings` (SessionStart, UserPromptSubmit, PreToolUse,
+Notification, Stop, SubagentStop). They send the event with `curl` to a local HTTP server in the app
+(`127.0.0.1`, random port, with a token). `src/activity.js` turns the event into a sentence with an
+emoji, shown below the job title (e.g. `🧪 Running tests`, `🎨 Drawing styles.css`). Requests sent to
+the agent become the "recent tasks" on the off-duty screen; for conversations older than this
+feature, they come from the session's `.jsonl` history.
 
-Se um dia você configurar hooks próprios no `settings.json`, confira se eles
-continuam rodando nas sessões do Mini Office: a documentação não garante que o
-`hooks` do `--settings` soma com o do arquivo em vez de substituí-lo.
+If you ever set up your own hooks in `settings.json`, check that they still run in Mini Office
+sessions: the docs don't guarantee that the `hooks` from `--settings` add to the file's instead of
+replacing them.
 
-## Tarefas em background
+## Background tasks
 
-Quando o agente deixa algo rodando em background (comando com
-`run_in_background`, subagente assíncrono ou `Monitor`), aparece um anel verde
-girando ao lado do nome, com a quantidade se for mais de uma. Passar o mouse
-mostra quais são.
+When the agent leaves something running in the background (a command with `run_in_background`, an
+async subagent or `Monitor`), a spinning green ring shows up next to the name, with the count if
+there is more than one. Hovering shows which ones.
 
-Nenhum hook avisa quando essas tarefas terminam, então `src/background.js` lê o
-histórico `.jsonl` da sessão (a cada 2 segundos e a cada evento de hook, só o
-que entrou desde a última leitura). A tarefa abre quando o resultado da
-ferramenta traz o id dela e fecha quando chega o `<task-notification>` com
-status final, ou quando o Claude chama `TaskStop`/`KillShell` para ela. Ao
-iniciar ou encerrar o agente a lista zera, porque as tarefas morrem com a
-sessão.
+No hook fires when these tasks end, so `src/background.js` reads the session's `.jsonl` history
+(every 2 seconds and on every hook event, only what came in since the last read). A task opens when
+the tool result carries its id and closes when the `<task-notification>` with a final status
+arrives, or when Claude calls `TaskStop`/`KillShell` on it. When the agent starts or stops the list
+resets, because the tasks die with the session.
 
-Uma tarefa parada pela interface do Claude Code (sem passar pelo `TaskStop`) não
-deixa registro no histórico, então há mais duas checagens:
+A task stopped from the Claude Code UI (without going through `TaskStop`) leaves no record in the
+history, so there are two more checks:
 
-- **Comandos e `Monitor`**: a saída deles vai para `tasks/<id>.output`, e o
-  processo da tarefa mantém esse arquivo aberto enquanto roda. A cada 5
-  segundos o app pergunta ao `lsof` quem está com esses arquivos abertos; se
-  ninguém estiver, a tarefa acabou. Nos primeiros 5 segundos de cada tarefa
-  essa checagem não roda.
-- **Subagentes**: rodam dentro do processo do Claude, então não têm arquivo
-  para checar. Para eles vale o hook `SubagentStop`. Se o Claude Code não
-  disparar esse hook quando o subagente é parado pela interface, o anel dele
-  fica até a sessão acabar.
+- **Commands and `Monitor`**: their output goes to `tasks/<id>.output`, and the task's process keeps
+  that file open while it runs. Every 5 seconds the app asks `lsof` who has those files open; if
+  nobody does, the task is over. This check doesn't run in the first 5 seconds of each task.
+- **Subagents**: they run inside the Claude process, so there is no file to check. For them the
+  `SubagentStop` hook applies. If Claude Code doesn't fire that hook when the subagent is stopped
+  from the UI, its ring stays until the session ends.
 
-## Consumo das contas
+## Account usage
 
-O painel acima do rodapé da lista lateral mostra quanto de cada assinatura já foi usado nos
-limites de 5 horas e 7 dias, e quanto falta para cada um reiniciar. A barra fica laranja a partir
-de 75% e vermelha a partir de 90%. Passar o mouse na barra mostra a data do reinício e a da
-última atualização; passar no nome mostra o e-mail e o plano.
+The panel above the side list footer shows how much of each subscription has been used in the 5
+hour and 7 day limits, and how long until each one resets. The bar turns orange from 75% and red
+from 90%. Hovering the bar shows the reset date and the last update; hovering the name shows the
+email and the plan.
 
-O ícone de status no rodapé abre e fecha o painel. A cor dele segue o limite mais alto entre todas
-as contas, então o aviso continua visível com o painel fechado.
+The status icon in the footer opens and closes the panel. Its color follows the highest limit
+across all accounts, so the warning stays visible with the panel closed.
 
-Ao abrir o app, e depois a cada 15 minutos, `src/usage-probe.js` procura as instalações
-(`~/.claude`, `~/.claude-*`, `~/.codex`, `~/.codex-*`, `$CLAUDE_CONFIG_DIR`, `$CODEX_HOME`) e
-pergunta o consumo para as próprias CLIs, sem precisar de nenhum agente:
+When the app opens, and then every 15 minutes, `src/usage-probe.js` looks for installs
+(`~/.claude`, `~/.claude-*`, `~/.codex`, `~/.codex-*`, `$CLAUDE_CONFIG_DIR`, `$CODEX_HOME`) and asks
+the CLIs themselves for the usage, without needing any agent:
 
-- **Claude**: `claude auth status` e `claude -p /usage`. É um comando local, sem turno de
-  modelo e sem custo. O app lê o texto dessa saída, então uma mudança de formato na CLI
-  aparece como "Não foi possível ler o consumo".
-- **Codex**: `account/rateLimits/read` do `codex app-server`.
+- **Claude**: `claude auth status` and `claude -p /usage`. It is a local command, with no model turn
+  and no cost. The app parses the text output, so a format change in the CLI shows up as "Could not
+  read the usage".
+- **Codex**: `account/rateLimits/read` from `codex app-server`.
 
-O app não lê credenciais nem chama a API. Com os agentes rodando, o Claude também atualiza
-pelo `rate_limits` que entrega ao comando de status line: cada sessão recebe um `statusLine`
-via `--settings`, que manda esses dados para o servidor local do app e não imprime nada. Se
-você já tem uma status line própria no `settings.json` (de qualquer perfil ou do projeto), o
-app não mexe nela e o agente não manda esses dados.
+The app doesn't read credentials or call the API. With agents running, Claude also updates it
+through the `rate_limits` it hands to the status line command: each session gets a `statusLine` via
+`--settings`, which sends that data to the app's local server and prints nothing. If you already
+have your own status line in `settings.json` (from any profile or from the project), the app leaves
+it alone and the agent doesn't send that data.
 
-O ✎ ao lado do nome (aparece ao passar o mouse) define uma label para a conta. Labels e
-últimos valores ficam em `~/Library/Application Support/mini-office/data/usage.json`.
+The ✎ next to the name (shows on hover) sets a label for the account. Labels and the last values
+are kept in `~/Library/Application Support/mini-office/data/usage.json`.
 
-## Avisos
+## Alerts
 
-Quando um agente para e espera você (pede aprovação, faz uma pergunta ou
-termina o que estava fazendo), o app avisa:
+When an agent stops and waits for you (asks for approval, asks a question or finishes what it was
+doing), the app lets you know:
 
-- **Número no ícone do Dock**: quantos agentes estão esperando você.
-- **Balão de fala 💬 pulsando** no canto do avatar do agente na lista: ele tem algo para te falar.
-- **Ícone no card do agente**, do lado direito: 💬 balão laranja quando tem
-  resposta nova, ✋ quando pede aprovação e 🙋 quando faz uma pergunta. Some no
-  hover para dar lugar ao `⋯`.
-- **Ícone pulando no Dock**, só com a janela em segundo plano: pula até você
-  voltar ao app quando é pedido de aprovação ou pergunta, e uma vez só quando o
-  agente terminou.
-- **Notificação do sistema**, também só com a janela em segundo plano. Clicar
-  nela abre o agente.
+- **Number on the Dock icon**: how many agents are waiting for you.
+- **Pulsing 💬 speech bubble** on the corner of the agent's avatar in the list: it has something to
+  tell you.
+- **Icon on the agent's card**, on the right: orange 💬 bubble when there is a new reply, ✋ when it
+  asks for approval and 🙋 when it asks a question. It hides on hover to make room for `⋯`.
+- **Bouncing Dock icon**, only with the window in the background: bounces until you come back to the
+  app for an approval or a question, and once when the agent finished.
+- **System notification**, also only with the window in the background. Clicking it opens the agent.
 
-O aviso some quando você abre o agente com a janela em foco ou quando ele volta a
-trabalhar. Se você já está olhando para o agente, ele não avisa.
+The alert goes away when you open the agent with the window focused or when it goes back to work.
+If you are already looking at the agent, it doesn't alert.
 
-O Electron instalado pelo npm só tem assinatura ad hoc, e o macOS recusa
-notificações de apps assim (`UNErrorDomain error 1`). Quando isso acontece, o
-app manda a notificação pelo `osascript`: ela aparece normalmente, mas em nome
-do Editor de Scripts, e clicar nela não abre o agente. Se não aparecer nada,
-libere o Editor de Scripts em Ajustes do Sistema → Notificações.
+The Electron installed by npm only has an ad hoc signature, and macOS refuses notifications from
+such apps (`UNErrorDomain error 1`). When that happens, the app sends the notification through
+`osascript`: it shows up normally, but as Script Editor, and clicking it doesn't open the agent. If
+nothing shows up, allow Script Editor in System Settings → Notifications.
 
-## Branch separado (worktree) e mudanças
+## Separate branch (worktree) and changes
 
-No formulário do agente, **Trabalhar num branch separado (git worktree)** dá ao agente uma cópia
-própria do repositório, num branch `mini-office/<nome>-<id>` criado a partir do branch em que a
-pasta estava. Ela fica em `~/Library/Application Support/mini-office/data/worktrees/`. Se a pasta do
-agente é uma subpasta do repositório, ele trabalha na mesma subpasta dentro da cópia. Assim dois
-agentes na mesma pasta não brigam por arquivos, index e branch. Ligar ou desligar começa uma
-conversa nova, porque a sessão fica ligada à pasta. Na primeira vez numa cópia nova o Claude
-pergunta se confia na pasta (dá para responder pelo celular também).
+In the agent form, **Work on a separate branch (git worktree)** gives the agent its own copy of the
+repository, on a `mini-office/<name>-<id>` branch made from the branch the folder was on. It lives
+in `~/Library/Application Support/mini-office/data/worktrees/`. If the agent's folder is a subfolder
+of the repository, it works in the same subfolder inside the copy. This way two agents in the same
+folder don't fight over files, index and branch. Turning it on or off starts a new conversation,
+because the session is tied to the folder. The first time in a new copy Claude asks if you trust
+the folder (you can answer from your phone too).
 
-Desligar remove a cópia se não houver nada sem commit, e o branch fica. Demitir o agente faz o mesmo.
+Turning it off removes the copy if there is nothing uncommitted, and the branch stays. Firing the
+agent does the same.
 
-`⋯` → **Mudanças…** mostra o que o agente mudou: a lista de arquivos e o diff. Num agente com
-worktree, é tudo desde que o branch saiu da base (commits e trabalho sem commit), mais os commits
-do branch. Num agente sem worktree, só o que ainda não tem commit na pasta. Os botões:
+`⋯` → **Changes…** shows what the agent changed: the file list and the diff. For an agent with a
+worktree, it is everything since the branch left the base (commits and uncommitted work), plus the
+branch's commits. For an agent without a worktree, only what is still uncommitted in the folder.
+The buttons:
 
-- **Commit de tudo**: `git add -A` e commit com a mensagem do campo.
+- **Commit all**: `git add -A` and a commit with the message from the field.
 - **Push**: `git push -u origin <branch>`.
-- **Abrir PR**: push e `gh pr create --fill` contra o branch base, e abre o PR no navegador. Se o
-  branch já tem PR, abre o que existe. Precisa do GitHub CLI logado (`gh auth login`).
-- **Merge em <base>**: só com worktree. Faz `git merge --no-ff` do branch do agente na pasta
-  principal. Recusa se a pasta principal não está no branch base ou tem mudança sem commit, ou se o
-  agente tem trabalho sem commit. Com conflito, desfaz o merge e avisa.
+- **Open PR**: push and `gh pr create --fill` against the base branch, then opens the PR in the
+  browser. If the branch already has a PR, opens that one. Needs the GitHub CLI logged in
+  (`gh auth login`).
+- **Merge into <base>**: worktree only. Runs `git merge --no-ff` of the agent's branch in the main
+  folder. Refuses if the main folder isn't on the base branch or has uncommitted changes, or if the
+  agent has uncommitted work. On a conflict, it aborts the merge and tells you.
 
 ## Checkpoints
 
-A cada pedido que o agente recebe, o app tira uma foto da pasta de trabalho dele: os arquivos com
-e sem commit (os ignorados pelo `.gitignore` ficam de fora). A foto é um commit solto em
-`refs/mini-office/checkpoints/<agente>/`, então não mexe no branch, no index nem no stash. Se nada
-mudou desde a última, não cria outra. Ficam as 40 mais novas por agente.
+On every request the agent gets, the app takes a snapshot of its working folder: committed and
+uncommitted files (files ignored by `.gitignore` are left out). The snapshot is a loose commit in
+`refs/mini-office/checkpoints/<agent>/`, so it doesn't touch the branch, the index or the stash. If
+nothing changed since the last one, it doesn't create another. The 40 newest per agent are kept.
 
-Em **Mudanças…**, a lista **Checkpoints** mostra uma por pedido, com o texto dele. O ↺ deixa os
-arquivos e o branch como estavam naquela hora (commits do agente depois disso saem do branch).
-Antes de voltar, o app tira uma foto do estado atual, então dá para desfazer voltando para ela. Se
-outros agentes trabalham na mesma pasta (sem worktree), as mudanças deles voltam também.
+In **Changes…**, the **Checkpoints** list shows one per request, with its text. The ↺ puts the
+files and the branch back to how they were at that time (agent commits after that leave the
+branch). Before going back, the app takes a snapshot of the current state, so you can undo by going
+back to it. If other agents work in the same folder (no worktree), their changes go back too.
 
-## Scripts do escritório
+## Office scripts
 
-Nos dados do escritório (✎):
+In the office details (✎):
 
-- **Script de setup**: roda uma vez em cada worktree novo de agente, no terminal dele, antes de ele
-  começar. Ex.: `npm install` e `cp "$MINI_OFFICE_ROOT/.env" .`.
-- **Script para rodar o app**: `⋯` → **Rodar app** abre ele numa janela do Terminal, na pasta do agente.
+- **Setup script**: runs once in each new agent worktree, in the agent's terminal, before it starts.
+  E.g. `npm install` and `cp "$MINI_OFFICE_ROOT/.env" .`.
+- **Run app script**: `⋯` → **Run app** opens it in a Terminal window, in the agent's folder.
 
-Cada agente tem uma porta própria. O agente, o setup e o script de rodar recebem
-`MINI_OFFICE_PORT`, `MINI_OFFICE_ROOT` (a pasta principal do repositório) e `MINI_OFFICE_AGENT`;
-o de rodar recebe também `PORT`.
+Each agent has its own port. The agent, the setup script and the run script get `MINI_OFFICE_PORT`,
+`MINI_OFFICE_ROOT` (the repository's main folder) and `MINI_OFFICE_AGENT`; the run script also gets
+`PORT`.
 
-## Servidores MCP por agente
+## MCP servers per agent
 
-Nos dados do escritório (✎), **Servidores MCP desta pasta** lista os servidores que uma sessão ali
-enxerga: os do `.mcp.json` da pasta e os do Claude (só desta pasta ou de todas). Cada um fica para
-**Todos os agentes** ou **Só os agentes marcados**. Um servidor restrito não vai para agentes novos
-do escritório: é preciso marcar quem pode usar. Ex.: o WhatsApp só para a Nena.
+In the office details (✎), **MCP servers in this folder** lists the servers a session there can
+see: the ones from the folder's `.mcp.json` and Claude's (this folder only or all folders). Each one
+is set to **All agents** or **Only the checked agents**. A restricted server doesn't go to new agents
+in the office: you have to check who can use it. E.g. WhatsApp only for Nena.
 
-Para quem não tem acesso, a sessão recebe pelo `--settings` uma regra `deny` de `mcp__<servidor>`
-(as ferramentas dele somem) e, se o servidor vem do `.mcp.json`, `disabledMcpjsonServers` (ele nem
-conecta). Os arquivos da pasta e do Claude não mudam. Quem já está no escritório precisa reiniciar
-para valer, e o app oferece reiniciar na hora (a conversa continua). Vale para agentes do Claude.
+For agents without access, the session gets a `deny` rule for `mcp__<server>` through `--settings`
+(its tools disappear) and, if the server comes from `.mcp.json`, `disabledMcpjsonServers` (it doesn't
+even connect). The folder's and Claude's files don't change. Agents already in the office need to
+restart for it to apply, and the app offers to restart right away (the conversation continues).
+Applies to Claude agents.
 
-## Bloqueios de ferramentas
+## Tool blocks
 
-Regras de deny do Claude Code, uma por linha (`WebFetch`, `Bash`, `Write`, `Read(~/.ssh/**)`...), em
-dois níveis:
+Claude Code deny rules, one per line (`WebFetch`, `Bash`, `Write`, `Read(~/.ssh/**)`...), on two
+levels:
 
-- nos dados do escritório (✎), **Bloqueios de ferramentas** vale para **todos os agentes da pasta**;
-- nos ajustes de cada agente, o campo de mesmo nome vale **só para ele** e soma com o do escritório.
+- in the office details (✎), **Tool blocks** applies to **every agent in the folder**;
+- in each agent's settings, the field with the same name applies **only to that agent** and adds to
+  the office's.
 
-As regras vão para a sessão de cada agente pelo `--settings`.
+The rules go to each agent's session through `--settings`.
 
-Um `.claude/settings.json` na pasta vale para qualquer sessão aberta ali, e no Claude Code um deny
-vence qualquer permissão, então ele não deixa liberar um agente só. Os dois campos têm o botão
-**Trazer N regras do .claude/settings.json da pasta**, que copia as regras de deny de lá; ao salvar,
-elas saem do arquivo (o resto dele fica igual) e passam a valer só pelo app. Ex.: na pasta da Nena, que
-lê o WhatsApp, os bloqueios de internet e terminal ficam nos ajustes dela, e os outros agentes da pasta
-usam a internet. Quem está trabalhando precisa reiniciar para valer, e o app oferece reiniciar na hora.
+A `.claude/settings.json` in the folder applies to any session opened there, and in Claude Code a
+deny beats any permission, so it can't be lifted for a single agent. Both fields have the **Bring N
+rules from the folder's .claude/settings.json** button, which copies the deny rules from there; on
+save, they are removed from the file (the rest of it stays the same) and only apply through the app.
+E.g. in Nena's folder, who reads WhatsApp, the internet and terminal blocks live in her settings, and
+the other agents in the folder use the internet. Agents that are working need to restart for it to
+apply, and the app offers to restart right away.
 
-## Consumo de tokens
+## Token usage
 
-A tela de fora do escritório e o celular mostram quanto o agente gastou hoje, nos últimos 7 dias e
-no total, somando todas as sessões dele (o app guarda a lista). Cada card que termina mostra os tokens
-da execução dele. A conta é entrada nova + saída + escrita no cache, lida do histórico das sessões
-(`message.usage` no Claude, `token_count` no Codex). A leitura do cache fica de fora, porque é grande
-e barata. Não há valor em dólar.
+The off-duty screen and the phone show how much the agent spent today, in the last 7 days and in
+total, adding up all its sessions (the app keeps the list). Each finished card shows the tokens of
+its run. The count is new input + output + cache writes, read from the sessions' history
+(`message.usage` in Claude, `token_count` in Codex). Cache reads are left out, because they are
+large and cheap. There is no dollar value.
 
-## Busca no histórico
+## History search
 
-A busca do topo (`⌘K`), a partir de 3 letras, procura também nos pedidos e respostas de todas as
-sessões de todos os agentes e nos cards (título e detalhes), sem diferença de acento ou maiúscula.
-Clicar num resultado abre o agente ou o quadro.
+The top search (`⌘K`), from 3 letters on, also searches the requests and replies of every session of
+every agent and the cards (title and details), ignoring accents and case. Clicking a result opens the
+agent or the board.
 
-## Celular
+## Mobile
 
-Em **Ajustes → Celular** você liga o acesso pelo celular e aparece um QR code. Leia com a câmera
-e a página abre já pareada, no Wi-Fi ou no 4G, sem instalar nada no Mac nem no celular. No iPhone,
-**Compartilhar → Adicionar à Tela de Início** abre ela como um app.
+In **Settings → Mobile** you turn on phone access and a QR code shows up. Scan it with the camera and
+the page opens already paired, on Wi-Fi or 4G, with nothing to install on the Mac or the phone. On
+iPhone, **Share → Add to Home Screen** opens it like an app.
 
-Como conecta: no GitHub Pages (`https://leandrocoder.github.io/mini-office/app/`, publicado pelo
-workflow `.github/workflows/pages.yml`) fica só o carregador (`src/remote/index.html`, `loader.js`):
-ele pareia e conecta. A interface (`src/remote/ui`) vem dentro do app e o celular baixa do Mac pela
-rota `/api/ui` depois de conectar (`src/remote-ui.js`). O celular guarda a interface e o Mac só manda
-de novo quando ela muda, então a tela do celular é sempre a do app instalado, sem esperar deploy. No
-fim da lista de agentes aparece a hora e o commit do build do app. O QR code leva o
-id do Mac no servidor de signaling e o token de acesso no `#` do link, que não sai do celular. O
-Mac (uma janela invisível, `src/remote-host`) e o celular se encontram no servidor público do PeerJS
-(`0.peerjs.com`) e abrem um data channel WebRTC direto, cifrado com DTLS. Quando a rede não deixa a
-conexão direta, os dados passam cifrados pelo relay TURN do PeerJS. A API (`src/remote.js`) é a
-mesma de antes, só que pelo data channel.
+How it connects: GitHub Pages (`https://leandrocoder.github.io/mini-office/app/`, published by the
+`.github/workflows/pages.yml` workflow) only hosts the loader (`src/remote/index.html`, `loader.js`):
+it pairs and connects. The UI (`src/remote/ui`) ships inside the app and the phone downloads it from
+the Mac through the `/api/ui` route after connecting (`src/remote-ui.js`). The phone caches the UI
+and the Mac only sends it again when it changes, so the phone screen always matches the installed
+app, with no deploy wait. The build time and commit of the app show at the end of the agent list.
+The QR code carries the Mac's id on the signaling server and the access token in the link's `#`,
+which never leaves the phone. The Mac (a hidden window, `src/remote-host`) and the phone meet on the
+public PeerJS server (`0.peerjs.com`) and open a direct WebRTC data channel, encrypted with DTLS.
+When the network doesn't allow a direct connection, the data goes encrypted through the PeerJS TURN
+relay. The API (`src/remote.js`) is the same as before, just over the data channel.
 
-Mudou só a interface (`src/remote/ui`)? Basta reinstalar o app. Mudou o carregador? Publique no
-Pages (push na `main`). Se o contrato do `MoLoader` mudar, aumente `LOADER_VERSION` no `loader.js` e
-`MIN_LOADER` no `src/remote-ui.js`: o carregador velho mostra "recarregue a página".
+Only the UI changed (`src/remote/ui`)? Just reinstall the app. The loader changed? Publish to Pages
+(push to `main`). If the `MoLoader` contract changes, bump `LOADER_VERSION` in `loader.js` and
+`MIN_LOADER` in `src/remote-ui.js`: the old loader shows "reload the page".
 
-Para testar a página sem publicar: `npm run build:site`, sirva a pasta `site/` em `http://localhost`
-(o microfone e o WebCrypto pedem HTTPS ou localhost) e abra o app com
-`MINI_OFFICE_REMOTE_URL=http://localhost:<porta>/app/ npm start`.
+To test the page without publishing: `npm run build:site`, serve the `site/` folder on
+`http://localhost` (the microphone and WebCrypto need HTTPS or localhost) and open the app with
+`MINI_OFFICE_REMOTE_URL=http://localhost:<port>/app/ npm start`.
 
-Na página:
+On the page:
 
-- **Agentes**: a lista por escritório, com o que cada um está fazendo. Quem está esperando você
-  (aprovação, pergunta ou menu aberto na tela) sobe para **Esperando você**, e a página vibra e avisa
-  quando alguém novo entra ali.
-- **Um agente**: a ferramenta que ele quer usar (o comando, o arquivo), as opções do menu aberto
-  como botões, a tela do terminal, teclas (`↑` `↓` `⏎` `Esc` `Tab` `⇧Tab` `^C`) e um campo de texto.
-  **Enviar** manda o texto como um pedido seu (cola e aperta Enter, como uma tarefa do quadro);
-  **Só digitar** escreve no terminal sem Enter, para responder um "Other" de uma pergunta. O 🎤
-  ao lado transforma a fala em texto no campo, ao vivo (reconhecimento de fala do navegador); você
-  confere e toca em **Enviar**. Fora do escritório, dá para iniciar o trabalho ou continuar a
-  última sessão.
-- **Contratar e editar**: o **+** na lista abre o formulário de agente novo e o ⋮ de um agente tem
-  **Editar agente**. Dá para mudar visual, nome, profissão, instruções, ferramenta, modelo, effort e
-  o comando de outro CLI. Pasta, worktree e bloqueios ficam só no app desktop: o agente novo entra num
-  escritório que já existe (o worktree segue o padrão dos ajustes) e já começa trabalhando, como no
-  app. Se a edição pedir reinício, o app reinicia a sessão sozinho.
-- **Quadro**: os cards pendentes de cada escritório, com **Iniciar tarefa** nos que estão na coluna
-  de um agente.
+- **Agents**: the list by office, with what each one is doing. Whoever is waiting for you (approval,
+  question or a menu open on screen) moves up to **Waiting for you**, and the page vibrates and
+  alerts when someone new lands there.
+- **One agent**: the tool it wants to use (the command, the file), the options of the open menu as
+  buttons, the terminal screen, keys (`↑` `↓` `⏎` `Esc` `Tab` `⇧Tab` `^C`) and a text field. **Send**
+  sends the text as a request from you (pastes and presses Enter, like a board task); **Type only**
+  writes to the terminal without Enter, to answer an "Other" in a question. The 🎤 next to it turns
+  speech into text in the field, live (the browser's speech recognition); you check it and tap
+  **Send**. When the agent is out of the office, you can start work or continue the last session.
+- **Hire and edit**: the **+** in the list opens the new agent form and an agent's ⋮ has **Edit
+  agent**. You can change look, name, job title, instructions, tool, model, effort and the other CLI
+  command. Folder, worktree and blocks are only in the desktop app: the new agent joins an existing
+  office (the worktree follows the settings default) and starts working right away, like in the app.
+  If the edit needs a restart, the app restarts the session on its own.
+- **Board**: the pending cards of each office, with **Start task** on the ones in an agent's column.
 
-Como uma opção é escolhida: o app lê a tela do terminal (uma cópia invisível dele no processo
-principal, `src/screens.js`, com `@xterm/headless`) e acha o menu aberto (`src/menu.js`). Ao tocar
-numa opção, ele anda com as setas até ela, confere na tela que o cursor chegou lá e só então manda o
-Enter. Um Enter direto escolheria a opção marcada, que nem sempre é a de cima: no "confiar nesta
-pasta?" do Claude Code a marcada é **No, exit**. Se a tela mudar no meio, a escolha é cancelada e a
-página avisa. Funciona com os menus do Claude Code (aprovação, perguntas, menus sem número) e do Codex.
+How an option gets picked: the app reads the terminal screen (a hidden copy of it in the main
+process, `src/screens.js`, with `@xterm/headless`) and finds the open menu (`src/menu.js`). When you
+tap an option, it moves with the arrow keys to it, checks on screen that the cursor got there and
+only then sends Enter. A plain Enter would pick the highlighted option, which isn't always the top
+one: in Claude Code's "trust this folder?" the highlighted one is **No, exit**. If the screen changes
+midway, the choice is canceled and the page tells you. Works with Claude Code menus (approval,
+questions, unnumbered menus) and Codex menus.
 
-Segurança:
+Security:
 
-- O token nunca passa pela rede. Quando o canal abre, o Mac manda um nonce, o celular responde com
-  um HMAC do token sobre os nonces e os fingerprints DTLS das duas pontas, e o Mac responde com o
-  HMAC dele. Sem o token não entra, e o celular só manda pedidos depois de conferir a prova do Mac.
-  Se o signaling trocasse os SDPs para ficar no meio, os fingerprints vistos de cada lado seriam
-  outros e as provas não bateriam.
-- O token e o id do Mac ficam em `~/Library/Application Support/mini-office/data/remote.json`.
-  **Gerar código novo** troca o token e derruba na hora quem estava conectado.
-- Depende dos servidores gratuitos do PeerJS para os dois se encontrarem (e do relay quando a rede
-  bloqueia a conexão direta). Se eles caírem, o celular não conecta até voltarem.
+- The token never goes over the network. When the channel opens, the Mac sends a nonce, the phone
+  replies with an HMAC of the token over the nonces and the DTLS fingerprints of both ends, and the
+  Mac replies with its own HMAC. Without the token you can't get in, and the phone only sends
+  requests after checking the Mac's proof. If the signaling swapped the SDPs to sit in the middle,
+  the fingerprints seen on each side would be different and the proofs wouldn't match.
+- The token and the Mac's id are kept in
+  `~/Library/Application Support/mini-office/data/remote.json`. **Generate new code** swaps the
+  token and drops whoever was connected right away.
+- It depends on the free PeerJS servers for both ends to find each other (and on the relay when the
+  network blocks a direct connection). If they go down, the phone doesn't connect until they are
+  back.
 
-Limites: a página só recebe avisos enquanto está aberta (sem notificação push com o celular
-bloqueado) e precisa da janela do Mini Office aberta no Mac para iniciar um agente que está fora.
+Limits: the page only gets alerts while it is open (no push notification with the phone locked) and
+needs the Mini Office window open on the Mac to start an agent that is out.
 
-## Tarefa atual
+## Current task
 
-Em `⋯` → **Tarefa atual…** você põe uma tag no agente com um texto e, se quiser, um
-link (ex.: o card no Linear ou o PR). A tag aparece no card da lista e na tela de
-ausência, e clicar nela abre o link no navegador. Se você colar só o link no campo
-da tarefa, o texto é sugerido a partir dele. A tag fica salva junto com o agente e
-não reinicia a sessão.
+In `⋯` → **Current task…** you put a tag on the agent with a text and, optionally, a link (e.g. the
+Linear card or the PR). The tag shows on the list card and on the away screen, and clicking it opens
+the link in the browser. If you paste only the link in the task field, the text is suggested from
+it. The tag is saved with the agent and doesn't restart the session.
 
-## Eu
+## Me
 
-Você também tem um avatar, no rodapé da lista lateral. Clicar nele abre o editor de nome e
-aparência. Na primeira vez o nome é o primeiro nome da sua conta do macOS e a aparência é sorteada.
-Os dados ficam no `data/app.json` e valem para todos os escritórios.
+You also have an avatar, in the side list footer. Clicking it opens the name and look editor. The
+first time, the name is the first name of your macOS account and the look is random. The data lives
+in `data/app.json` and applies to every office.
 
-## Quadro de tarefas
+## Task board
 
-Cada escritório tem um quadro próprio, aberto pelo ícone de colunas no cabeçalho dele
-(aparece ao passar o mouse). As colunas são **A fazer**, uma para cada agente da pasta e
-**Concluído**. Digite na caixa de **A fazer** e aperte `Enter` para criar uma tarefa,
-arraste para mudar de coluna ou de posição, dê dois cliques para editar. `Esc` ou clicar
-num agente fecha o quadro.
+Each office has its own board, opened by the columns icon on its header (shows on hover). The
+columns are **To do**, one per agent in the folder and **Done**. Type in the **To do** box and press
+`Enter` to create a task, drag to change column or position, double click to edit. `Esc` or clicking
+an agent closes the board.
 
-Os chips acima das colunas filtram o quadro: clique em você ou em um ou mais agentes para ver
-só as colunas deles, e em **Todos** para voltar. **A fazer** e
-**Concluído** continuam sempre visíveis e completos, porque um card nessas colunas não guarda
-de qual agente veio. O filtro vale para cada escritório enquanto o app está aberto.
+The chips above the columns filter the board: click yourself or one or more agents to see only their
+columns, and **All** to go back. **To do** and **Done** always stay visible and complete, because a
+card in those columns doesn't keep which agent it came from. The filter applies per office while the
+app is open.
 
-Ao lado de **A fazer** fica a coluna **Base de carbono**, a do humano, com seu nome e seu avatar.
-Como você não pertence a uma pasta, ela aparece no quadro de todos os escritórios. Arraste um card
-para ela para atribuir a tarefa a você. Ela não tem **Iniciar tarefa**: quando terminar, mova o
-card para **Concluído**.
+Next to **To do** is the human's column, with your name and avatar. Since you don't belong to a
+folder, it shows on every office's board. Drag a card to it to assign the task to yourself. It has no
+**Start task**: when you are done, move the card to **Done**.
 
-Arrastar para a coluna de um agente só registra quem vai fazer. Para ele começar, clique
-em **Iniciar tarefa** no card: o título e os detalhes chegam ao agente como um pedido seu. Se ele estiver
-fora do escritório, o app inicia uma sessão nova antes. A entrega é recusada, com um aviso,
-se ele estiver parado numa aprovação ou pergunta sua. Mudar o card de coluna libera o botão
-de novo, e mover para **Concluído** continua manual.
+Dragging to an agent's column only records who will do it. For the agent to start, click **Start
+task** on the card: the title and details reach the agent as a request from you. If the agent is out
+of the office, the app starts a new session first. The delivery is refused, with a warning, if the
+agent is stuck on an approval or a question for you. Moving the card to another column enables the
+button again, and moving to **Done** stays manual.
 
-Se o agente for demitido, as tarefas dele voltam para **A fazer**. Um escritório sem agentes
-continua na lista enquanto tiver tarefa pendente (qualquer card fora de **Concluído**) ou notas
-do projeto. No lugar dos agentes aparece **Tarefas pendentes**, **Notas** ou **Tarefas pendentes e
-notas**: com tarefas, clicar abre o quadro; só com notas, abre as notas. Quando não sobra nada, ele
-sai da lista ao fechar o quadro ou as notas. Os cards concluídos continuam salvos e voltam a
-aparecer se um agente entrar nessa pasta. O quadro fica salvo no
-`board.json` do escritório, e acompanha a pasta se ela for renomeada.
+If the agent is fired, its tasks go back to **To do**. An office with no agents stays in the list as
+long as it has a pending task (any card outside **Done**) or project notes. In place of the agents it
+shows **Pending Tasks**, **Notes** or **Pending Tasks and Notes**: with tasks, clicking opens the
+board; with only notes, it opens the notes. When nothing is left, it leaves the list when you close
+the board or the notes. Done cards stay saved and show up again if an agent joins that folder. The
+board is saved in the office's `board.json`, and follows the folder if it is renamed.
 
-Um clique no card abre a tarefa, com o título e um texto longo de detalhes (até 100 mil caracteres).
-Dois cliques renomeiam direto no card. Um card com detalhes mostra um ícone de linhas.
+One click on the card opens the task, with the title and a long details text (up to 100 thousand
+characters). Double click renames it right on the card. A card with details shows a lines icon.
 
-### Estado dos cards
+### Card status
 
-Um card entregue a um agente (**Iniciar tarefa**, tarefa recorrente ou `send_task`) mostra o
-estado da execução, atualizado pelos hooks: **Na fila** (o agente ainda está terminando outro
-pedido), **Em andamento**, **Esperando você** (aprovação ou pergunta), **Terminou, revisar** e
-**Parou** (a sessão acabou antes). O pedido é reconhecido pelo texto quando chega ao agente, então
-um card entregue no meio de outro pedido só começa quando o Claude pega ele da fila. Mover para
-**Concluído** continua manual; mover para outra coluna limpa o estado.
+A card handed to an agent (**Start task**, recurring task or `send_task`) shows the run status,
+updated by the hooks: **In line** (the agent is still finishing another request), **Working**,
+**Waiting for you** (approval or question), **Finished, review** and **Stopped** (the session ended
+first). The request is matched by its text when it reaches the agent, so a card handed over in the
+middle of another request only starts when Claude takes it from the queue. Moving to **Done** stays
+manual; moving to another column clears the status.
 
-### Gatilhos do GitHub
+### GitHub triggers
 
-No card, **Rodar quando…** faz a tarefa rodar sozinha quando algo acontece no GitHub, no repositório
-do escritório: **a CI falhar num PR meu** (de novo a cada commit novo do PR), **um PR pedir minha
-revisão** ou **uma issue for atribuída a mim**. O app consulta o `gh` a cada 5 minutos. A primeira
-consulta só registra o que já existe; o que aparecer depois vai para o agente da coluna, junto com o
-título e o link do evento, quando ele estiver livre (como nas recorrentes). O card mostra se está
-vigiando, quantos eventos estão na fila ou o erro (ex.: `gh` não logado).
+On the card, **Run when…** makes the task run on its own when something happens on GitHub, in the
+office's repository: **CI fails on a PR of mine** (again on every new commit to the PR), **A PR asks
+for my review** or **An issue is assigned to me**. The app checks `gh` every 5 minutes. The first
+check only records what already exists; anything that shows up later goes to the column's agent,
+with the event title and link, when the agent is free (like recurring tasks). The card shows whether
+it is watching, how many events are queued or the error (e.g. `gh` not logged in).
 
-### Tarefas recorrentes
+### Recurring tasks
 
-Para uma tarefa rodar sozinha a cada x tempo, abra o card e marque **Repetir esta tarefa**. Escolha o
-intervalo (minutos, horas, dias ou semanas) e a **Próxima execução**, que também define o horário das
-seguintes: com "a cada 1 dia" e próxima às 09:00, ela roda todo dia às 09:00. Depois arraste o card
-para a coluna de um agente. O card não sai da coluna depois de executar, e **Executar agora** roda
-na hora sem mudar a agenda.
+To make a task run on its own every x time, open the card and check **Repeat this task**. Pick the
+interval (minutes, hours, days or weeks) and the **Next run**, which also sets the time of the
+following ones: with "every 1 day" and next at 09:00, it runs every day at 09:00. Then drag the card
+to an agent's column. The card doesn't leave the column after running, and **Run now** runs it right
+away without changing the schedule.
 
-Quem controla é o app, então a agenda só anda com ele aberto e com o Mac acordado. Regras:
+The app is in charge, so the schedule only moves with it open and the Mac awake. Rules:
 
-- **Agente fora do escritório:** o app inicia uma sessão nova, como no **Iniciar tarefa**. Rodando, a
-  tarefa entra na mesma conversa, que vai acumulando contexto.
-- **Agente ocupado:** a tarefa espera ele terminar o pedido atual, responder uma aprovação sua ou
-  você terminar de digitar no terminal dele. Execuções nunca se sobrepõem. Se você interromper o
-  agente com `Esc`, a espera pode durar até 10 minutos, porque o Claude Code não avisa a interrupção.
-  Um rascunho seu segura a entrega por até 5 minutos; depois disso ele iria junto com a tarefa.
-- **App fechado ou Mac dormindo:** o que venceu nesse tempo roda uma vez ao voltar, não uma para cada
-  horário perdido.
-- **Falha na entrega** (pasta sumiu, agente não ficou pronto): o card mostra o motivo, você recebe um
-  aviso e o app tenta de novo a cada 10 minutos, sem mudar o horário das próximas.
-- **Pausar:** mova o card para **A fazer**, **Base de carbono** ou **Concluído**. Ao voltar para um
-  agente, o que passou nesse meio tempo não roda. Para desligar, desmarque **Repetir esta tarefa**.
+- **Agent out of the office:** the app starts a new session, like **Start task**. While running, the
+  task goes into the same conversation, which keeps piling up context.
+- **Agent busy:** the task waits for it to finish the current request, for you to answer an approval
+  or for you to finish typing in its terminal. Runs never overlap. If you interrupt the agent with
+  `Esc`, the wait can last up to 10 minutes, because Claude Code doesn't report the interrupt. A draft
+  of yours holds the delivery for up to 5 minutes; after that it would go along with the task.
+- **App closed or Mac asleep:** whatever came due in that time runs once when it comes back, not once
+  per missed time.
+- **Delivery failure** (folder gone, agent didn't get ready): the card shows the reason, you get an
+  alert and the app retries every 10 minutes, without changing the time of the next runs.
+- **Pause:** move the card to **To do**, the human's column or **Done**. When it goes back to an
+  agent, what was missed in between doesn't run. To turn it off, uncheck **Repeat this task**.
 
-A agenda fica no próprio card, no `board.json`.
+The schedule lives in the card itself, in `board.json`.
 
-## Onde os dados ficam
+## Where the data lives
 
-Tudo que o app grava fica numa pasta só, `~/Library/Application Support/mini-office/data/`
-(no Windows, `%APPDATA%\mini-office\data\`; no Linux, `~/.config/mini-office/data/`), em JSON e
-Markdown que dá para abrir em qualquer editor:
+Everything the app writes is in a single folder, `~/Library/Application Support/mini-office/data/`
+(on Windows, `%APPDATA%\mini-office\data\`; on Linux, `~/.config/mini-office/data/`), in JSON and
+Markdown you can open in any editor:
 
 ```
 data/
-  settings.json               ajustes
-  app.json                    seu perfil e a ordem dos agentes e escritórios
-  agents/<id>.json            um agente
-  offices/<hash>/office.json  nome, descrição e notas do escritório
-  offices/<hash>/board.json   cards do quadro
-  task-details/<cardId>.md    texto longo de cada tarefa, em texto puro
-  ui.json                     painel: timeline, horas trabalhadas, larguras, aba aberta
-  usage.json                  consumo das contas
-  remote.json                 token do acesso pelo celular
-  artifacts/<agentId>/        páginas que os agentes geram
-  uploads/<agentId>/          arquivos mandados pelo celular
-  personas/<agentId>.md       persona da "Outra CLI"
-  worktrees/                  worktrees dos agentes
-  corrupt/                    arquivos que não deu para ler
+  settings.json               settings
+  app.json                    your profile and the order of agents and offices
+  agents/<id>.json            one agent
+  offices/<hash>/office.json  office name, description and notes
+  offices/<hash>/board.json   board cards
+  task-details/<cardId>.md    long text of each task, as plain text
+  ui.json                     panel: timeline, hours worked, widths, open tab
+  usage.json                  account usage
+  remote.json                 phone access token
+  artifacts/<agentId>/        pages the agents generate
+  uploads/<agentId>/          files sent from the phone
+  personas/<agentId>.md       "Other CLI" persona
+  worktrees/                  agent worktrees
+  corrupt/                    files that could not be read
 ```
 
-O resto da pasta `mini-office/` (Cache, Local Storage, GPUCache...) é do Electron e não guarda dados
-seus. Para fazer backup, basta copiar a `data/`. As conversas com os agentes ficam no Claude Code
-(`~/.claude/projects/`), fora do app.
+The rest of the `mini-office/` folder (Cache, Local Storage, GPUCache...) belongs to Electron and
+holds none of your data. To back up, just copy `data/`. The conversations with the agents live in
+Claude Code (`~/.claude/projects/`), outside the app.
 
-Versões antigas guardavam esses arquivos soltos em `mini-office/` e os agentes em `mini-office/store/`.
-Na primeira abertura o app move tudo para `data/`. Worktrees antigas ficam onde estão, porque o git
-guarda o caminho delas; as novas já vão para `data/worktrees/`.
+Older versions kept these files loose in `mini-office/` and the agents in `mini-office/store/`. On
+first launch the app moves everything to `data/`. Old worktrees stay where they are, because git
+stores their path; new ones go to `data/worktrees/`.
 
-Salvar regrava só os arquivos que mudaram. Um arquivo ilegível vai para `data/corrupt/`, o app avisa
-e carrega todo o resto. Na primeira abertura, o antigo `agents.json` é convertido e fica guardado como
-`agents.json.v1.bak`. Se a conversão falhar, o app continua usando o `agents.json` e tenta de novo na
-próxima abertura.
+Saving only rewrites the files that changed. An unreadable file goes to `data/corrupt/`, the app
+warns you and loads everything else. On first launch, the old `agents.json` is converted and kept as
+`agents.json.v1.bak`. If the conversion fails, the app keeps using `agents.json` and tries again on
+the next launch.
 
-## Notas
+## Notes
 
-Cada escritório tem uma lista de notas, na aba **Notas** do painel do escritório. Cada nota mostra
-o avatar de quem escreveu (você ou um funcionário); a primeira linha vira o título. **+ Nova nota**
-cria uma nota sua, e uma nota nova deixada vazia some. As bolinhas em cima da lista filtram por
-autor. `⋯` → **Notas…** no card do funcionário abre a lista já filtrada nas notas dele. Salva
-sozinho enquanto você digita.
+Each office has a list of notes, in the **Notes** tab of the office panel. Each note shows the avatar
+of who wrote it (you or an employee); the first line becomes the title. **+ New note** creates a note
+of yours, and a new note left empty disappears. The dots above the list filter by author. `⋯` →
+**Notes…** on the employee's card opens the list already filtered to their notes. It saves on its
+own while you type.
 
-As notas ficam no `office.json` do escritório, acompanham a pasta se ela for renomeada e continuam
-lá se o autor for demitido. As notas antigas (um texto por projeto e um por agente) viram notas da
-lista na primeira abertura, com o autor certo.
+Notes live in the office's `office.json`, follow the folder if it is renamed and stay there if the
+author is fired. The old notes (one text per project and one per agent) become list notes on first
+launch, with the right author.
 
-## Memória do Claude
+## Claude memory
 
-O ícone de arquivo no cabeçalho do escritório abre a memória que o Claude Code guardou
-para a pasta dele (`<perfil>/projects/<pasta>/memory`), em todos os perfis (`~/.claude`,
-`~/.claude-personal`...). À esquerda fica a lista na ordem do `MEMORY.md`, com nome,
-descrição e tipo; memórias citadas no índice sem arquivo aparecem apagadas, e as que
-não estão no índice vão para o fim. À direita, o arquivo inteiro como no editor do VS Code,
-com cores no Markdown e números de linha (não é preview). Só leitura. A tela atualiza
-sozinha quando os arquivos mudam, e o ↻ recarrega.
+The file icon on the office header opens the memory Claude Code saved for its folder
+(`<profile>/projects/<folder>/memory`), across all profiles (`~/.claude`, `~/.claude-personal`...).
+On the left is the list in `MEMORY.md` order, with name, description and type; memories mentioned in
+the index with no file show up dimmed, and the ones not in the index go to the end. On the right, the
+whole file like in the VS Code editor, with Markdown colors and line numbers (it isn't a preview).
+Read only. The screen updates on its own when the files change, and ↻ reloads.
 
-## Barra de cima
+## Top bar
 
-A barra de cima segura a janela para arrastar. À esquerda ficam **voltar** e
-**avançar** (`⌘[` e `⌘]`), que andam pelos agentes na ordem em que você abriu.
+The top bar is the window's drag handle. On the left are **back** and **forward** (`⌘[` and `⌘]`),
+which step through agents in the order you opened them.
 
-No meio fica a busca de agentes (`⌘K` ou `Ctrl+K`), por nome, profissão, escritório e
-tarefa atual. Digite o nome e aperte `Enter` para abrir o agente; `↑`/`↓` escolhe outro
-resultado e `Esc` fecha.
+In the middle is the agent search (`⌘K` or `Ctrl+K`), by name, job title, office and current task.
+Type the name and press `Enter` to open the agent; `↑`/`↓` picks another result and `Esc` closes.
 
-## Equipe: agentes passando tarefas
+## Team: agents handing off tasks
 
-Cada agente recebe estas ferramentas do Mini Office (MCP, sem pedir aprovação):
-- `list_agents`: lista os colegas, inclusive os que estão fora do escritório;
-- `send_task`: passa uma tarefa para um colega. Se ele estiver fora, o app inicia
-  uma conversa nova e envia. A tarefa começa direto e vira um card na coluna dele no quadro
-  ("de <quem pediu>"). Quando ele termina, quem pediu recebe a resposta final dele como um
-  pedido novo, começando com `[Mini Office reply]`. A resposta espera quem pediu ficar livre
-  (sem pedido em andamento, sem pergunta sua aberta, sem rascunho seu no campo). Com
-  `reply: false`, não volta nada. Se o colega sair do escritório antes de terminar, quem pediu
-  fica sabendo.
-- `add_task`: cria um card na coluna To-do do quadro do escritório do agente, com
-  título e detalhes opcionais em Markdown, sem começar a tarefa. Devolve o id do card;
-- `list_tasks`: lista os cards e as colunas do quadro do escritório, com id, título,
-  coluna, detalhes e datas;
-- `update_task`: muda o título e/ou os detalhes de um card;
-- `move_task`: move um card para To-do, Feito, a coluna do humano ou a de um agente.
-  Mover para a coluna de um agente não começa a tarefa;
-- `delete_task`: apaga um card e os detalhes dele;
-- `read_notes` / `edit_notes`: leem e escrevem as notas do escritório (ou de outro
-  escritório pela pasta). Sem `note_id`, `edit_notes` cria uma nota nova com o agente
-  como autor; com `note_id` troca o texto todo, acrescenta no fim ou apaga (texto
-  vazio). Em Ajustes → Agentes você escolhe se o agente mexe só nas notas que ele
-  escreveu, em todas do escritório dele ou nas de qualquer escritório.
-- `set_current_task`: define a tarefa atual (texto curto + link opcional) que aparece
-  embaixo do nome de um agente. Sem `agent_id` é a do próprio agente; com o id, a de
-  um colega. Texto e link vazios limpam.
+Each agent gets these Mini Office tools (MCP, no approval needed):
 
-Em **Ajustes → Agentes** você escolhe se cada agente enxerga todos os agentes ou só
-os da mesma pasta, e quais notas ele pode ler e editar: só as próprias; as próprias e
-as do projeto (padrão); também as dos outros agentes do projeto; ou também as de
-outros projetos e dos agentes de lá. Agentes que já estavam rodando quando essas ferramentas entraram
-precisam reiniciar para recebê-las.
+- `list_agents`: lists the coworkers, including the ones out of the office;
+- `send_task`: hands a task to a coworker. If they are out, the app starts a new conversation and
+  sends it. The task starts right away and becomes a card in their column on the board ("from <who
+  asked>"). When they finish, whoever asked gets their final reply as a new request, starting with
+  `[Mini Office reply]`. The reply waits for the asker to be free (no request in progress, no open
+  question for you, no draft of yours in the field). With `reply: false`, nothing comes back. If the
+  coworker leaves the office before finishing, the asker is told.
+- `add_task`: creates a card in the To-do column of the agent's office board, with a title and
+  optional Markdown details, without starting the task. Returns the card id;
+- `list_tasks`: lists the cards and columns of the office board, with id, title, column, details and
+  dates;
+- `update_task`: changes a card's title and/or details;
+- `move_task`: moves a card to To-do, Done, the human's column or an agent's column. Moving to an
+  agent's column doesn't start the task;
+- `delete_task`: deletes a card and its details;
+- `read_notes` / `edit_notes`: read and write the office notes (or another office's, by folder).
+  Without `note_id`, `edit_notes` creates a new note with the agent as author; with `note_id` it
+  replaces the whole text, appends to the end or deletes (empty text). In Settings → Agents you pick
+  whether the agent edits only the notes it wrote, all notes in its office or the ones in any office.
+- `set_current_task`: sets the current task (short text + optional link) shown below an agent's
+  name. Without `agent_id` it is the agent's own; with the id, a coworker's. Empty text and link
+  clear it.
 
-Para não virar uma corrente, um agente cujo último pedido veio de outro agente não
-pode passar a tarefa adiante. A entrega também é recusada, e quem enviou fica sabendo,
-quando o colega está parado numa aprovação ou pergunta sua, porque o Enter da
-tarefa responderia a ela.
+In **Settings → Agents** you pick whether each agent sees every agent or only the ones in the same
+folder, and which notes it can read and edit: only its own; its own and the project's (default); also
+the other project agents' notes; or also the ones from other projects and their agents. Agents that
+were already running when these tools came in need to restart to get them.
 
-## Rodar
+To avoid a chain, an agent whose last request came from another agent can't pass the task along.
+The delivery is also refused, and the sender is told, when the coworker is stuck on an approval or a
+question for you, because the task's Enter would answer it.
+
+## Run
 
 ```sh
 npm install
 npm start
 ```
 
-Para gerar o `.app` e instalar em `/Applications` (fecha o app aberto, troca pelo novo e reabre),
-numa janela separada do Terminal:
+To build the `.app` and install it in `/Applications` (closes the open app, swaps in the new one and
+reopens it), in a separate Terminal window:
 
 ```sh
-./build.sh              # build de dev
-./build-production.sh   # build protegido
+./build.sh              # dev build
+./build-production.sh   # protected build
 ```
 
-O build de dev não protege o código e grava um `dev.json` no app com a pasta `src/remote/ui`
-do repositório. O app lê a interface do celular de lá, então mudar o `app.js` ou o `styles.css`
-dela só pede recarregar a página no celular, sem build. O build de produção não tem esse arquivo
-e lê só a interface que vem no app.
+The dev build doesn't protect the code and writes a `dev.json` into the app with the repo's
+`src/remote/ui` folder. The app reads the phone UI from there, so changing its `app.js` or
+`styles.css` only needs a page reload on the phone, no build. The production build doesn't have that
+file and only reads the UI bundled in the app.
 
-Por baixo eles chamam `npm run install:app` e `npm run install:app:production`. O `npm run package`
-e o `npm run package:production` só geram o app em `dist/` (`scripts/package.js`). O `node-pty`
-fica fora do `app.asar` porque o `spawn-helper` precisa ser um arquivo de verdade.
+Under the hood they call `npm run install:app` and `npm run install:app:production`.
+`npm run package` and `npm run package:production` only build the app into `dist/`
+(`scripts/package.js`). `node-pty` stays outside `app.asar` because `spawn-helper` has to be a real
+file.
 
-### Proteção do build
+### Build protection
 
-O código é proprietário (ver `LICENSE`). O `npm run package:production` protege o app:
+The code is proprietary (see `LICENSE`). `npm run package:production` protects the app:
 
-- **Bytecode**: os arquivos do processo principal (`src/*.js`) viram bytecode V8 (`.jsc`, com o
-  `bytenode`), compilado pelo próprio Electron. No app só ficam os `.jsc` e um stub que carrega cada um.
-- **Ofuscação**: renderer, preloads e a janela do celular vão ofuscados (`javascript-obfuscator`).
-  A interface do celular (`src/remote/ui/app.js`) vai ofuscada no app, e o carregador no GitHub
-  Pages também (`npm run build:site`).
-- **Electron Fuses**: não roda como Node (`ELECTRON_RUN_AS_NODE`), ignora `NODE_OPTIONS` e
-  `--inspect`, só carrega o app do `app.asar` e confere o digest dele ao abrir. Se alguém mudar
-  um byte do `app.asar`, o app não abre (`ASAR Integrity Violation`), mesmo reassinando.
-- **Assinatura ad-hoc** (sem Developer ID por enquanto). Quem baixar pelo navegador precisa liberar
-  em Ajustes do Sistema → Privacidade e Segurança → **Abrir mesmo assim** na primeira vez.
+- **Bytecode**: the main process files (`src/*.js`) become V8 bytecode (`.jsc`, with `bytenode`),
+  compiled by Electron itself. The app only ships the `.jsc` files and a stub that loads each one.
+- **Obfuscation**: renderer, preloads and the phone window are obfuscated (`javascript-obfuscator`).
+  The phone UI (`src/remote/ui/app.js`) is obfuscated in the app, and so is the loader on GitHub
+  Pages (`npm run build:site`).
+- **Electron Fuses**: doesn't run as Node (`ELECTRON_RUN_AS_NODE`), ignores `NODE_OPTIONS` and
+  `--inspect`, only loads the app from `app.asar` and checks its digest on launch. If someone changes
+  a byte of `app.asar`, the app doesn't open (`ASAR Integrity Violation`), even after re-signing.
+- **Ad-hoc signature** (no Developer ID for now). Anyone downloading through the browser has to
+  allow it in System Settings → Privacy & Security → **Open Anyway** the first time.
 
-No fim, o script abre o app empacotado num perfil temporário (`MINI_OFFICE_SMOKE=<pasta>`), confere
-se a janela e a janela invisível do celular carregaram sem erro e falha o build se não.
+At the end, the script opens the packaged app in a temporary profile (`MINI_OFFICE_SMOKE=<folder>`),
+checks that the window and the hidden phone window loaded without errors and fails the build if not.
 
-Nada disso deixa o código impossível de ler, só caro. A proteção de verdade é a licença.
+None of this makes the code impossible to read, only expensive. The real protection is the license.
 
-## Uso
+## Usage
 
-- `+` ou `⌘T`: novo agente (nome, profissão, pasta e instruções)
-- `⋯` no agente: Editar, Finalizar expediente (encerra a sessão do Claude e
-  mantém o agente na lista) e Demitir (tira o agente da lista)
-- Duplo clique: inicia uma sessão nova se o agente estiver fora do escritório; se já estiver
-  trabalhando, edita o agente
-- `⌘,`: ajustes
-- `⌘K` ou `Ctrl+K`: buscar um agente; `⌘[` / `⌘]`: voltar e avançar entre agentes
-- Agente fora do expediente mostra "não está no escritório", o botão
-  **Iniciar trabalho** (conversa nova) e o link **Continuar a última sessão**;
-  o Claude só sobe quando você clica em um deles
-- Arrastar arquivos para o terminal: cola o caminho escapado
-- `Shift+Enter`: nova linha no prompt do Claude Code
+- `+` or `⌘T`: new agent (name, job title, folder and instructions)
+- `⋯` on the agent: Edit, End shift (ends the Claude session and keeps the agent in the list) and
+  Fire (removes the agent from the list)
+- Double click: starts a new session if the agent is out of the office; if it is already working,
+  edits the agent
+- `⌘,`: settings
+- `⌘K` or `Ctrl+K`: search for an agent; `⌘[` / `⌘]`: back and forward between agents
+- An off-duty agent shows "is not in the office", the **Start working** button (new conversation)
+  and the **Continue the last session** link; Claude only starts when you click one of them
+- Dragging files into the terminal: pastes the escaped path
+- `Shift+Enter`: new line in the Claude Code prompt
 
-## Idiomas
+## Languages
 
-O app vem em inglês e pode ser trocado para português ou espanhol em
-**Ajustes → Geral → Idioma**. A troca vale na hora, sem reiniciar as sessões.
+The app ships in English and can be switched to Portuguese or Spanish in **Settings → General →
+Language**. The switch applies right away, without restarting the sessions.
 
-Cada idioma é um arquivo em `src/locales/<código>.json`, com chaves simples
-(`"menu.fire": "Fire"`). `{nome}` no texto é trocado pelo valor na hora de
-mostrar (`"away.title": "{name} is not in the office"`). O `en.json` é o
-padrão: chave que faltar em outro idioma aparece em inglês.
+Each language is a file in `src/locales/<code>.json`, with flat keys (`"menu.fire": "Fire"`).
+`{name}` in the text is replaced by the value when shown
+(`"away.title": "{name} is not in the office"`). `en.json` is the default: a key missing in another
+language shows in English.
 
-Para incluir um idioma novo, copie o `en.json` para `<código>.json` (ex.:
-`fr.json`), troque o `_meta` (`name` aparece no seletor, `locale` formata datas
-e horas) e traduza os valores. Ele aparece sozinho na lista de idiomas.
+To add a new language, copy `en.json` to `<code>.json` (e.g. `fr.json`), change `_meta` (`name`
+shows in the picker, `locale` formats dates and times) and translate the values. It shows up in the
+language list on its own.
 
-Todo texto novo precisa entrar em **todos** os arquivos de idioma. No HTML, use
-`data-i18n` (texto), `data-i18n-title`, `data-i18n-placeholder`,
-`data-i18n-aria-label` ou `data-i18n-html`; no código, `t('chave', { ... })`.
-O `npm run check:i18n` confere se todos os idiomas têm as mesmas chaves e se
-toda chave usada no código existe. Ele roda sozinho antes do `npm run package`
-e barra o build se faltar alguma.
+Every new text has to go into **all** language files. In HTML, use `data-i18n` (text),
+`data-i18n-title`, `data-i18n-placeholder`, `data-i18n-aria-label` or `data-i18n-html`; in code,
+`t('key', { ... })`. `npm run check:i18n` checks that all languages have the same keys and that
+every key used in the code exists. It runs on its own before `npm run package` and blocks the build
+if any is missing.
 
-O texto que o app manda para o Claude junto com as instruções do agente
-(`persona.*`) também segue o idioma escolhido.
+The text the app sends to Claude along with the agent's instructions (`persona.*`) also follows the
+chosen language.
 
-## Ajustes
+## Settings
 
-O ⚙︎ no topo da lista (ou `⌘,`) abre os ajustes do app:
+The ⚙︎ at the top of the list (or `⌘,`) opens the app settings:
 
-- **Agentes**: os comandos do Claude e do Codex, a ferramenta, a pasta sugerida para novos
-  agentes e o modelo/effort que já vêm escolhidos no formulário de novo agente.
-- **Terminal**: fonte, tamanho, linhas de histórico e cursor piscando. Muda na
-  hora em todos os terminais abertos.
-- **Geral**: idioma e **Manter o Mac acordado** enquanto houver tarefas recorrentes ou com gatilho
-  na coluna de um agente (impede só o sono por inatividade; fechar a tampa ainda faz dormir).
-- **Git**: se agentes novos já começam num branch separado, a pasta dos worktrees (vale para
-  cópias novas), o prefixo do branch (`mini-office/` por padrão; vale para branches novos), abrir
-  PRs como rascunho, e se o app tira um checkpoint a cada pedido e quantos guarda por agente.
-- **Celular**: liga o acesso pelo celular e mostra o QR code.
-- **Avisos**: liga ou desliga o número no Dock, o ícone pulando e a notificação
-  do sistema. O balão 💬 no avatar e o ícone no card aparecem sempre.
+- **Agents**: the Claude and Codex commands, the tool, the suggested folder for new agents and the
+  model/effort preselected in the new agent form.
+- **Terminal**: font, size, scrollback lines and blinking cursor. Changes right away in every open
+  terminal.
+- **General**: language and **Keep the Mac awake** while there are recurring or triggered tasks in an
+  agent's column (only prevents idle sleep; closing the lid still puts it to sleep).
+- **Git**: whether new agents start on a separate branch, the worktrees folder (applies to new
+  copies), the branch prefix (`mini-office/` by default; applies to new branches), opening PRs as
+  drafts, and whether the app takes a checkpoint on every request and how many it keeps per agent.
+- **Mobile**: turns on phone access and shows the QR code.
+- **Alerts**: turns the Dock number, the bouncing icon and the system notification on or off. The 💬
+  bubble on the avatar and the icon on the card always show.
 
-Os ajustes ficam em `~/Library/Application Support/mini-office/data/settings.json`.
-**Restaurar padrões** volta para os valores do `config.json`.
+Settings are saved in `~/Library/Application Support/mini-office/data/settings.json`. **Restore
+defaults** goes back to the values in `config.json`.
 
 ### `config.json`
 
-Valores iniciais dos ajustes (vale o que não foi mudado na tela de ajustes):
+Initial setting values (applies to whatever wasn't changed on the settings screen):
 
-- `agentCommand`: comando que cada agente executa ao abrir. `{args}` é trocado
-  pelos argumentos do agente (nome, instruções, sessão). Roda dentro de um zsh
-  interativo, então aliases e funções do `.zshrc` funcionam.
-- `defaultCwd`: pasta sugerida no seletor.
+- `agentCommand`: command each agent runs when it opens. `{args}` is replaced by the agent's
+  arguments (name, instructions, session). It runs inside an interactive zsh, so aliases and
+  functions from `.zshrc` work.
+- `defaultCwd`: suggested folder in the picker.
 
-## Estrutura
+## Structure
 
-- `src/main.js`: janela, PTYs e IPC (processo principal)
-- `src/i18n.js` e `src/locales/*.json`: idiomas do app
-- `scripts/check-i18n.js`: confere se todos os idiomas têm as mesmas chaves
-- `src/mcp.js`: servidor MCP mínimo das ferramentas da equipe
-- `src/remote.js`, `src/remote-ui.js` e `src/remote/`: servidor, carregador (`src/remote/`) e interface (`src/remote/ui`) do acesso pelo celular
-- `src/tokens.js`, `src/checkpoints.js`, `src/triggers.js`, `src/search.js`: consumo, checkpoints, gatilhos do GitHub e busca no histórico
-- `src/runs.js`: execuções acompanhadas (estado dos cards e resposta do `send_task`)
-- `src/worktrees.js`: worktree por agente, diff, commit, push, PR e merge
-- `src/screens.js` e `src/menu.js`: cópia da tela de cada terminal e leitura do menu de opções aberto
-- `src/background.js`: tarefas em background de cada agente (lidas do histórico da sessão)
-- `src/preload.js`: ponte segura entre a interface e o processo principal
-- `src/renderer/`: interface (lista lateral + xterm.js)
-- `build/icon.png` e `build/icon.icns`: ícone do app (o `.png` vai para o Dock no `npm start`; o `.icns` é o ícone do app empacotado)
-- `src/renderer/assets/logo.png`: logo do topo do menu lateral
-- `docs/`: landing page do projeto, publicada no GitHub Pages (só em inglês; não entra no app)
-- `scripts/postinstall.js`: baixa o Electron e corrige a permissão do
-  `spawn-helper` do node-pty (o npm 11 bloqueia scripts de instalação)
+- `src/main.js`: window, PTYs and IPC (main process)
+- `src/i18n.js` and `src/locales/*.json`: app languages
+- `scripts/check-i18n.js`: checks that all languages have the same keys
+- `src/mcp.js`: minimal MCP server for the team tools
+- `src/remote.js`, `src/remote-ui.js` and `src/remote/`: server, loader (`src/remote/`) and UI (`src/remote/ui`) for phone access
+- `src/tokens.js`, `src/checkpoints.js`, `src/triggers.js`, `src/search.js`: usage, checkpoints, GitHub triggers and history search
+- `src/runs.js`: tracked runs (card status and the `send_task` reply)
+- `src/worktrees.js`: per-agent worktree, diff, commit, push, PR and merge
+- `src/screens.js` and `src/menu.js`: copy of each terminal's screen and reading of the open options menu
+- `src/background.js`: each agent's background tasks (read from the session history)
+- `src/preload.js`: safe bridge between the UI and the main process
+- `src/renderer/`: UI (side list + xterm.js)
+- `build/icon.png` and `build/icon.icns`: app icon (the `.png` goes to the Dock on `npm start`; the `.icns` is the packaged app's icon)
+- `src/renderer/assets/logo.png`: logo at the top of the side menu
+- `docs/`: the project landing page, published on GitHub Pages (English only; not part of the app)
+- `scripts/postinstall.js`: downloads Electron and fixes the permission of node-pty's
+  `spawn-helper` (npm 11 blocks install scripts)
