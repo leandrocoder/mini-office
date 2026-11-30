@@ -6,6 +6,7 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { parseClaudeUsage, readCodexWindows } = require('./usage');
+const { defaultShell } = require('./platform');
 
 const TIMEOUT = 30000;
 
@@ -70,7 +71,7 @@ function run(cmd, args, options) {
 
 // O app aberto pelo Finder não herda o PATH do terminal, onde as CLIs estão.
 async function loginPath(env) {
-  const shell = env.SHELL || '/bin/zsh';
+  const shell = defaultShell(env);
   const out = await run(shell, ['-lic', 'printf "__MO_PATH__%s__MO_END__" "$PATH"'], { env });
   return out?.match(/__MO_PATH__(.*)__MO_END__/s)?.[1] || env.PATH;
 }

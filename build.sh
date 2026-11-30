@@ -18,6 +18,20 @@ for arg in "$@"; do
   esac
 done
 
+# Linux: não há o Terminal do macOS. Roda o build aqui mesmo, fecha o app instalado (o
+# scripts/linux/install.sh espera ele salvar o estado) e reabre no fim.
+if [ "$(uname)" = Linux ]; then
+  cd "$DIR" || exit 1
+  if [ "$PRODUCTION" = 1 ]; then
+    npm run install:app:production || { echo "Build failed."; exit 1; }
+  else
+    npm run install:app || { echo "Build failed."; exit 1; }
+  fi
+  nohup "$HOME/.local/opt/mini-office/mini-office" >/dev/null 2>&1 &
+  echo "Mini Office installed and reopened."
+  exit 0
+fi
+
 if [ "$RUN" = 0 ]; then
   EXTRA=""
   [ "$PRODUCTION" = 1 ] && EXTRA=" --production"

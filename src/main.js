@@ -24,6 +24,7 @@ const memory = require('./memory');
 const usage = require('./usage');
 const usageProbe = require('./usage-probe');
 const i18n = require('./i18n');
+const platform = require('./platform');
 const screens = require('./screens');
 const worktrees = require('./worktrees');
 const tokens = require('./tokens');
@@ -70,9 +71,11 @@ let usageFile = null;
 
 // O config.json do projeto dá os valores iniciais; o que você muda na tela de
 // ajustes fica em <data>/settings.json e vale por cima dele.
+// "platforms": { "linux": {...} } troca valores só naquele sistema (o resto vale para todos).
 function bundledConfig() {
   try {
-    return JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config.json'), 'utf8'));
+    const { platforms, ...config } = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config.json'), 'utf8'));
+    return { ...config, ...(platforms?.[process.platform] || {}) };
   } catch {
     return {};
   }
@@ -217,12 +220,8 @@ function migrateNotes() {
 const PLACEHOLDER_ME_NAMES = ['Me', 'Eu', 'Yo'];
 
 function systemFirstName() {
-  let fullName = '';
-  try {
-    fullName = execFileSync('/usr/bin/id', ['-F'], { encoding: 'utf8' }).trim();
-  } catch {
-    // sem nome completo no sistema: fica com o usuário
-  }
+  // sem nome completo no sistema: fica com o usuário
+  const fullName = platform.systemFullName();
   return (fullName || os.userInfo().username).split(/\s+/)[0];
 }
 
@@ -730,7 +729,7 @@ function moveClaudeProject(from, to) {
 function startAgent(agent, cols, rows, { resume = false } = {}) {
   if (running.has(agent.id)) return true;
   if (folderMissing(agent.cwd)) return false;
-  const userShell = process.env.SHELL || '/bin/zsh';
+  const userShell = platform.defaultShell();
   const cwd = workDir(agent);
   if (folderMissing(cwd)) return false;
   const codex = providerOf(agent) === 'codex';
@@ -2486,6 +2485,17 @@ ipcMain.handle('agents:run', async (_e, id) => {
   const vars = { ...agentVars(agent), PORT: String(agentPort(agent)) };
   const exports = Object.entries(vars).map(([k, v]) => `${k}=${shellQuote(v)}`).join(' ');
   const command = `cd ${shellQuote(workDir(agent))} && export ${exports} && ${script}`;
+  if (!platform.isMac) {
+    // Linux: abre o terminal do sistema (o comando vai como argumento, nunca montado em texto de shell
+    // além do shellQuote).
+    const term = platform.linuxTerminal(command, { env: shellEnv(), quote: shellQuote });
+    if (!term) return { error: 'failed' };
+    return new Promise((resolve) => {
+      const child = execFile(term.file, term.args, { env: shellEnv(), cwd: workDir(agent) }, () => {});
+      child.once('error', () => resolve({ error: 'failed' }));
+      child.once('spawn', () => resolve({ ok: true, port: vars.PORT }));
+    });
+  }
   // O comando vai como argumento, nunca dentro do texto do AppleScript.
   const apple = 'on run argv\ntell application "Terminal"\ndo script (item 1 of argv)\nactivate\nend tell\nend run';
   return new Promise((resolve) =>
