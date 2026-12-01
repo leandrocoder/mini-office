@@ -1,4 +1,5 @@
-// Gera o Mini Office.app em dist/. Com --production, o código vai protegido:
+// Gera o Mini Office.app em dist/ (no Linux, a pasta dist/Mini Office-linux-<arch>/ com o
+// executável mini-office). Com --production, o código vai protegido:
 // - processo principal (src/*.js) compilado em bytecode V8, sem o código-fonte;
 // - renderer, preloads e a janela do celular ofuscados;
 // - Electron Fuses: sem rodar como Node, sem NODE_OPTIONS nem --inspect, e o app só abre
@@ -19,6 +20,8 @@ const root = path.join(__dirname, '..');
 const PRODUCTION = process.argv.includes('--production');
 const electronBin = require('electron'); // caminho do Electron de desenvolvimento (mesma versão do app)
 const electronVersion = require('electron/package.json').version;
+const MAC = process.platform === 'darwin';
+const LINUX_BIN = 'mini-office';
 
 // Arquivos que rodam no navegador (renderer, preloads, janela invisível do celular).
 const OBFUSCATE = ['src/preload.js', 'src/renderer/renderer.js', 'src/renderer/office-map.js', 'src/renderer/office-hub.js', 'src/remote-host/host.js', 'src/remote-host/preload.js', 'src/remote/rtc.js', 'src/remote/ui/app.js'];
@@ -86,9 +89,13 @@ async function prepare({ buildPath }) {
 
 function smokeTest(appPath) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'mini-office-smoke-'));
-  const bin = path.join(appPath, 'Contents', 'MacOS', 'Mini Office');
+  const bin = MAC ? path.join(appPath, 'Contents', 'MacOS', 'Mini Office') : path.join(appPath, LINUX_BIN);
+  // Linux: o chrome-sandbox do build ainda não é do root (e o Ubuntu 24.04+ bloqueia o sandbox
+  // sem um perfil do AppArmor). O teste só abre o app num perfil temporário e fecha, então roda
+  // sem sandbox; o app instalado usa o sandbox (ver scripts/linux/install.sh).
+  const args = MAC ? [] : ['--no-sandbox'];
   try {
-    const out = execFileSync(bin, [], {
+    const out = execFileSync(bin, args, {
       env: { ...process.env, MINI_OFFICE_SMOKE: profile },
       encoding: 'utf8',
       timeout: 60000,
@@ -106,23 +113,25 @@ function smokeTest(appPath) {
   const [appDir] = await packager({
     dir: root,
     name: 'Mini Office',
-    platform: 'darwin',
-    arch: 'arm64',
+    platform: MAC ? 'darwin' : 'linux',
+    arch: MAC ? 'arm64' : process.arch,
     out: path.join(root, 'dist'),
     overwrite: true,
-    icon: path.join(root, 'build', 'icon.icns'),
+    icon: path.join(root, 'build', MAC ? 'icon.icns' : 'icon.png'),
     appBundleId: 'com.leandro.mini-office',
+    ...(MAC ? {} : { executableName: LINUX_BIN }),
     electronVersion,
     asar: { unpackDir: 'node_modules/node-pty' },
     ignore: [/^\/dist/, /^\/docs/, /^\/vendor/, /^\/scripts/, /^\/test/, /^\/site/, /^\/\.github/, /^\/README\.md$/],
     afterCopy: [prepare],
   });
-  const appPath = path.join(appDir, 'Mini Office.app');
+  const appPath = MAC ? path.join(appDir, 'Mini Office.app') : appDir;
 
   if (PRODUCTION)
-    await flipFuses(appPath, {
+    // No Mac os Fuses vão no .app; no Linux, direto no executável.
+    await flipFuses(MAC ? appPath : path.join(appPath, LINUX_BIN), {
       version: FuseVersion.V1,
-      resetAdHocDarwinSignature: true,
+      resetAdHocDarwinSignature: MAC,
       [FuseV1Options.RunAsNode]: false,
       [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
       [FuseV1Options.EnableNodeCliInspectArguments]: false,
@@ -132,8 +141,11 @@ function smokeTest(appPath) {
     });
 
   // Assinatura ad-hoc do pacote inteiro: o Apple Silicon não abre binário sem assinatura válida.
-  execFileSync('codesign', ['--force', '--deep', '--sign', '-', appPath], { stdio: 'inherit' });
-  execFileSync('codesign', ['--verify', '--deep', '--strict', appPath], { stdio: 'inherit' });
+  // No Linux não há assinatura de app.
+  if (MAC) {
+    execFileSync('codesign', ['--force', '--deep', '--sign', '-', appPath], { stdio: 'inherit' });
+    execFileSync('codesign', ['--verify', '--deep', '--strict', appPath], { stdio: 'inherit' });
+  }
 
   smokeTest(appPath);
   const kind = PRODUCTION ? 'produção: protegido, Fuses ligados' : 'dev: sem proteção, interface do celular lida do repositório';
