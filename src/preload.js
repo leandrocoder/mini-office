@@ -39,6 +39,14 @@ function uiAll() {
   return uiCache;
 }
 
+// <html class="platform-darwin|linux|win32">: the CSS uses it for the window chrome
+// (traffic lights on the left on Mac, window buttons on the right elsewhere).
+function markPlatform() {
+  document.documentElement?.classList.add(`platform-${process.platform}`);
+}
+if (document.documentElement) markPlatform();
+else window.addEventListener('DOMContentLoaded', markPlatform, { once: true });
+
 contextBridge.exposeInMainWorld('api', {
   ui: {
     get: (key) => uiAll()[key] ?? null,

@@ -2011,6 +2011,25 @@ function killAll() {
 
 // ---------- Janela ----------
 
+// The app's own top bar (#topbar, 40px) takes the place of the system title bar.
+// Mac: traffic lights inside the bar. Linux/Windows: no system frame, and the window
+// buttons (minimize, maximize, close) are drawn over the right end of the bar in its colors,
+// like VS Code. The menu stays reachable with Alt, and its shortcuts keep working.
+function windowChrome() {
+  if (platform.isMac) {
+    return {
+      titleBarStyle: 'hiddenInset',
+      trafficLightPosition: { x: 14, y: 14 }, // centralizado na barra de cima (40px)
+    };
+  }
+  return {
+    titleBarStyle: 'hidden',
+    // 39px: leaves the bar's 1px bottom border visible under the buttons.
+    titleBarOverlay: { color: '#141517', symbolColor: '#d8dae0', height: 39 },
+    autoHideMenuBar: true,
+  };
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1300,
@@ -2018,8 +2037,7 @@ function createWindow() {
     minWidth: 700,
     minHeight: 400,
     backgroundColor: '#1a1b1e',
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 14, y: 14 }, // centralizado na barra de cima (40px)
+    ...windowChrome(),
     icon: APP_ICON,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

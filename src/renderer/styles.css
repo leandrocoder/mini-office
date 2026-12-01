@@ -67,6 +67,19 @@ button {
   padding-left: 70px;
 }
 
+/* Linux/Windows: no traffic lights on the left. The window buttons are drawn over the right
+   end of the bar (titleBarOverlay in main.js), so the bar keeps that space free. The env()
+   values come from the Window Controls Overlay; 140px is the fallback if they're missing. */
+.platform-linux .tb-left,
+.platform-win32 .tb-left {
+  padding-left: 0;
+}
+
+.platform-linux #topbar,
+.platform-win32 #topbar {
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 140px)) + 12px);
+}
+
 .tb-button {
   -webkit-app-region: no-drag;
   width: 28px;

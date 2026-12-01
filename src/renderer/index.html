@@ -60,7 +60,9 @@
       <main id="main">
         <!-- A conversa: na direita quando o painel do escritório está aberto. -->
         <section id="convo">
-          <div id="convo-bar">
+          <!-- hidden until an agent is open (paintConvoBar shows it); with no agents the
+               empty avatar would show as a blank square. -->
+          <div id="convo-bar" hidden>
             <div id="convo-who">
               <img id="convo-avatar" alt="" draggable="false" />
               <span id="convo-name"></span>
