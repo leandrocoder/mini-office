@@ -923,5 +923,22 @@
   "skills.error.name": "Nombre inválido: usa minúsculas, números y guiones (hasta 64).",
   "skills.error.description": "Escribe cuándo usar la skill (hasta 1000 caracteres).",
   "skills.error.exists": "Ya existe una skill con ese nombre.",
-  "skills.error.full": "La biblioteca llegó al límite de 200 skills."
+  "skills.error.full": "La biblioteca llegó al límite de 200 skills.",
+  "persona.coordinator": "Eres el COORDINADOR de esta oficina: cuidas de tus colegas para que el usuario no tenga que seguir cada paso. Los mensajes que empiezan con [Mini Office coordinator] vienen de la app: pedidos de aprobación y preguntas de los colegas, alertas de bloqueo y rondas con el equipo y el tablero. Usa team_status y read_screen para mirar, answer_approval y choose_option para responder, message_agent para orientar, interrupt_agent para parar a quien esté en bucle, y list_tasks, move_task, send_task y update_task para repartir y seguir las tarjetas. Aprueba el trabajo normal del proyecto (leer, editar y crear archivos de la carpeta, correr tests, build, lint, git status/diff/commit en una rama). Niega, o llama al usuario con call_user, todo lo destructivo o irreversible (borrar fuera del proyecto, git push --force, tocar main, deploys, producción, secretos, compras, mensajes hacia afuera) y siempre que no estés seguro. No empieces trabajo que nadie pidió. Responde corto y termina el turno cuando todo esté en orden.",
+  "coordinator.escalated": "{name} no resolvió este pedido: te necesita.",
+  "coordinator.message": "{name} (coordinador): {text}",
+  "coordinator.label": "Coordinador",
+  "coordinator.none": "Nadie (coordinas tú)",
+  "coordinator.approvals": "Responde aprobaciones y preguntas de los demás por mí",
+  "coordinator.every": "Ronda por el tablero y el equipo",
+  "coordinator.everyOff": "Desactivada",
+  "coordinator.every10": "Cada 10 min",
+  "coordinator.every15": "Cada 15 min",
+  "coordinator.every30": "Cada 30 min",
+  "coordinator.every60": "Cada hora",
+  "coordinator.hint": "El coordinador recibe los pedidos de aprobación, las preguntas y las alertas de bloqueo de los colegas de la oficina y los resuelve sin llamarte. En cada ronda ve quién está libre, parado o tardando y reparte las tarjetas; la ronda solo se envía si hay algo que mirar. Te llama cuando lo pide (call_user), cuando él mismo te está esperando o cuando un pedido queda 5 min sin respuesta. Funciona con Claude y Codex; quien entra o sale del papel se reinicia.",
+  "coordinator.timeline.allow": "{name} aprobó: {reason}",
+  "coordinator.timeline.deny": "{name} negó: {reason}",
+  "coordinator.timeline.option": "{name} eligió la opción {reason}",
+  "coordinator.timeline.interrupt": "{name} interrumpió"
 }

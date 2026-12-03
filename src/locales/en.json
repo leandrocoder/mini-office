@@ -923,5 +923,22 @@
   "skills.error.name": "Invalid name: use lowercase letters, numbers and hyphens (up to 64).",
   "skills.error.description": "Write when to use the skill (up to 1000 characters).",
   "skills.error.exists": "A skill with that name already exists.",
-  "skills.error.full": "The library reached the limit of 200 skills."
+  "skills.error.full": "The library reached the limit of 200 skills.",
+  "persona.coordinator": "You are the COORDINATOR of this office: you look after your colleagues so the user does not have to follow every step. Messages starting with [Mini Office coordinator] come from the app: colleagues' approval requests and questions, stuck alerts and rounds with the team and the board. Use team_status and read_screen to look, answer_approval and choose_option to answer, message_agent to guide, interrupt_agent to stop someone in a loop, and list_tasks, move_task, send_task and update_task to hand out and follow the cards. Approve normal project work (reading, editing and creating files in the folder, running tests, build, lint, git status/diff/commit on a branch). Deny, or call the user with call_user, for anything destructive or irreversible (deleting outside the project, git push --force, touching main, deploys, production, secrets, purchases, messages to the outside), and whenever you are not sure. Do not start work nobody asked for. Keep answers short and end your turn when everything is in order.",
+  "coordinator.escalated": "{name} did not resolve this request: it needs you.",
+  "coordinator.message": "{name} (coordinator): {text}",
+  "coordinator.label": "Coordinator",
+  "coordinator.none": "Nobody (you coordinate)",
+  "coordinator.approvals": "Answers the others' approvals and questions for me",
+  "coordinator.every": "Round on the board and the team",
+  "coordinator.everyOff": "Off",
+  "coordinator.every10": "Every 10 min",
+  "coordinator.every15": "Every 15 min",
+  "coordinator.every30": "Every 30 min",
+  "coordinator.every60": "Every hour",
+  "coordinator.hint": "The coordinator gets the approval requests, questions and stuck alerts of the colleagues in this office and handles them without calling you. On each round it sees who is free, stuck or slow and hands out cards; a round is only sent when there is something to look at. You are called when it asks (call_user), when it is itself waiting for you, or when a request goes 5 min unanswered. Works with Claude and Codex; whoever takes or leaves the role restarts.",
+  "coordinator.timeline.allow": "{name} approved: {reason}",
+  "coordinator.timeline.deny": "{name} denied: {reason}",
+  "coordinator.timeline.option": "{name} chose option {reason}",
+  "coordinator.timeline.interrupt": "{name} interrupted"
 }

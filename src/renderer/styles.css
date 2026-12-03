@@ -5794,3 +5794,14 @@ canvas.confetti {
 .skill-editor-actions .spacer {
   flex: 1;
 }
+
+/* ---------- Coordenador ---------- */
+
+#o-coordinator-box:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+
+#o-coordinator-every {
+  align-self: flex-start;
+}

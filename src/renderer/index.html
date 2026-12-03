@@ -555,6 +555,21 @@
         <label class="check"><input id="o-autoqueue" type="checkbox" /> <span data-i18n="officeForm.autoQueue"></span></label>
         <p class="hint" data-i18n="officeForm.autoQueueHint"></p>
 
+        <label for="o-coordinator" data-i18n="coordinator.label"></label>
+        <select id="o-coordinator"></select>
+        <div id="o-coordinator-box" hidden>
+          <label class="check"><input id="o-coordinator-approvals" type="checkbox" /> <span data-i18n="coordinator.approvals"></span></label>
+          <label for="o-coordinator-every" data-i18n="coordinator.every"></label>
+          <select id="o-coordinator-every">
+            <option value="0" data-i18n="coordinator.everyOff"></option>
+            <option value="10" data-i18n="coordinator.every10"></option>
+            <option value="15" data-i18n="coordinator.every15"></option>
+            <option value="30" data-i18n="coordinator.every30"></option>
+            <option value="60" data-i18n="coordinator.every60"></option>
+          </select>
+        </div>
+        <p class="hint" data-i18n="coordinator.hint"></p>
+
         <label for="o-jira-project" data-i18n="jira.office"></label>
         <div id="o-jira-off" class="hint" data-i18n="jira.officeNotConnected"></div>
         <div id="o-jira">

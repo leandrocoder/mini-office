@@ -2514,6 +2514,7 @@ function openOfficeForm(cwd) {
   officeRulesImport.reset(cwd);
   draftOfficeSkills = cloneSkills(office.skills);
   loadOfficeSkills(cwd);
+  fillCoordinator(cwd, office.coordinator);
   openPage(officeModal);
   oName.focus();
   oName.select();
@@ -2618,6 +2619,34 @@ function rulesImporter(textarea, button, label) {
 
 const officeRulesImport = rulesImporter(oRules, document.getElementById('o-rules-import'), 'officeForm.rulesImport');
 const agentRulesImport = rulesImporter(fRules, document.getElementById('f-rules-import'), 'form.rulesImport');
+
+// ---------- Coordenador do escritório ----------
+// Um funcionário que cuida dos outros: responde aprovações e perguntas no seu lugar e faz
+// rondas no quadro. Você só é chamado se ele não resolver.
+
+const oCoordinator = document.getElementById('o-coordinator');
+const oCoordinatorBox = document.getElementById('o-coordinator-box');
+const oCoordinatorApprovals = document.getElementById('o-coordinator-approvals');
+const oCoordinatorEvery = document.getElementById('o-coordinator-every');
+
+function fillCoordinator(cwd, config) {
+  const team = [...agents.values()].filter((a) => a.def.cwd === cwd && a.def.provider !== 'custom');
+  oCoordinator.replaceChildren(new Option(t('coordinator.none'), ''), ...team.map((a) => new Option(a.def.name, a.def.id)));
+  oCoordinator.value = team.some((a) => a.def.id === config?.agentId) ? config.agentId : '';
+  oCoordinatorApprovals.checked = config ? config.approvals !== false : true;
+  oCoordinatorEvery.value = String(config?.everyMinutes ?? 15);
+  if (!oCoordinatorEvery.value) oCoordinatorEvery.value = '15';
+  oCoordinatorBox.hidden = !oCoordinator.value;
+}
+
+oCoordinator.addEventListener('change', () => {
+  oCoordinatorBox.hidden = !oCoordinator.value;
+});
+
+const formCoordinator = () =>
+  oCoordinator.value
+    ? { agentId: oCoordinator.value, approvals: oCoordinatorApprovals.checked, everyMinutes: Number(oCoordinatorEvery.value) }
+    : null;
 
 // ---------- Skills e plugins ----------
 // Biblioteca (skills escritas no app, editadas nos Ajustes) e o que já está instalado no
@@ -2855,6 +2884,7 @@ officeForm.addEventListener('submit', async (ev) => {
     mcpAccess: draftMcp,
     toolRules: oRules.value,
     skills: draftOfficeSkills,
+    coordinator: formCoordinator(),
     removeFromProject: importedRules,
   });
   offices[cwd] = office;
