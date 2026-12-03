@@ -215,3 +215,13 @@ test('a first run without any data starts empty and saves', (t) => {
   store.save(store.data);
   assert.equal(openStore(dir).data.me.name, 'New');
 });
+
+test('a stray file in the offices folder (like .DS_Store) is not read as an office', (t) => {
+  const dir = userData(t);
+  writeLegacy(dir, sample());
+  openStore(dir);
+  fs.writeFileSync(path.join(dir, 'offices', '.DS_Store'), 'binary');
+  const store = openStore(dir);
+  assert.deepEqual(store.problems, []);
+  assert.ok(Object.keys(store.data.offices).length > 0);
+});

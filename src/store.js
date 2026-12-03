@@ -121,6 +121,8 @@ function readTree(root) {
   const boards = {};
   for (const name of entries('offices')) {
     const dir = `offices/${name}`;
+    // O Finder deixa um .DS_Store aqui; só pastas são escritórios.
+    if (!fs.statSync(path.join(root, dir), { throwIfNoEntry: false })?.isDirectory()) continue;
     removeLeftovers(dir);
     const office = readChunk(`${dir}/office.json`, VALID.office);
     if (office?.office) offices[office.cwd] = office.office;
