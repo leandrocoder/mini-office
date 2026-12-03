@@ -25,12 +25,12 @@
 
   // Antes de a interface chegar não há textos traduzidos: estas telas ficam em inglês.
   const TEXT = {
-    pairHow: 'Open Mini Office on your Mac, go to Settings > Mobile and scan the QR code.',
+    pairHow: 'Open Mini Office on your computer, go to Settings > Mobile and scan the QR code.',
     pairExpired: 'This access code is no longer valid. Scan the QR code again.',
     connecting: 'Connecting to Mini Office…',
-    unreachable: 'Mini Office is not reachable. Check that it is open on your Mac with mobile access turned on. Trying again…',
+    unreachable: 'Mini Office is not reachable. Check that it is open on your computer with mobile access turned on. Trying again…',
     noBrowser: 'This browser cannot connect to Mini Office.',
-    macOld: 'Mini Office on your Mac is out of date. Update it and open this page again.',
+    macOld: 'Mini Office on your computer is out of date. Update it and open this page again.',
     pageOld: 'This page is out of date.',
     reload: 'Reload',
     learn: 'What is Mini Office? →',
