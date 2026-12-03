@@ -4,7 +4,7 @@
 // - renderer, preloads e a janela do celular ofuscados;
 // - Electron Fuses: sem rodar como Node, sem NODE_OPTIONS nem --inspect, e o app só abre
 //   se o app.asar estiver intacto (o digest dele vai no binário);
-// - assinatura ad-hoc no fim (sem Developer ID por enquanto).
+// - signed at the end with a local self-signed certificate (no Developer ID yet).
 // Sem --production (build de dev) nada disso, a não ser a assinatura: o app lê a interface do
 // celular direto do src/remote/ui do repositório (ver dev.json abaixo e src/remote-ui.js).
 // Depois confere o app abrindo ele num perfil temporário (MINI_OFFICE_SMOKE).
@@ -91,6 +91,20 @@ async function prepare({ buildPath }) {
   });
 }
 
+// The same certificate on every build keeps the app's identity, so macOS keeps the permissions
+// it was given (scripts/mac/signing-identity.sh creates it once). Without it, ad-hoc ("-"): it
+// changes every build and macOS asks for the permissions again after each update.
+const SIGNING_NAME = 'Mini Office Local Signing';
+function signingIdentity() {
+  try {
+    execFileSync('bash', [path.join(__dirname, 'mac', 'signing-identity.sh')], { stdio: 'inherit' });
+    return SIGNING_NAME;
+  } catch {
+    console.warn(`Signing ad-hoc: "${SIGNING_NAME}" is not ready, so macOS will ask for the permissions again.`);
+    return '-';
+  }
+}
+
 function smokeTest(appPath) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'mini-office-smoke-'));
   const bin = MAC ? path.join(appPath, 'Contents', 'MacOS', 'Mini Office') : path.join(appPath, LINUX_BIN);
@@ -144,10 +158,9 @@ function smokeTest(appPath) {
       [FuseV1Options.EnableCookieEncryption]: true,
     });
 
-  // Assinatura ad-hoc do pacote inteiro: o Apple Silicon não abre binário sem assinatura válida.
-  // No Linux não há assinatura de app.
+  // Signs the whole bundle: Apple Silicon doesnt open an unsigned binary. Linux has no app signing.
   if (MAC) {
-    execFileSync('codesign', ['--force', '--deep', '--sign', '-', appPath], { stdio: 'inherit' });
+    execFileSync('codesign', ['--force', '--deep', '--sign', signingIdentity(), appPath], { stdio: 'inherit' });
     execFileSync('codesign', ['--verify', '--deep', '--strict', appPath], { stdio: 'inherit' });
   }
 

@@ -483,6 +483,24 @@ function setUiValue(key, value) {
   else uiState[key] = value;
 }
 
+// Agents with an open session, so the next launch (after a quit, an update or a crash)
+// reopens the same conversations. Kept up to date as sessions start and stop; quitting
+// stops every session, so it freezes the list first.
+const OPEN_SESSIONS_KEY = 'openSessions';
+let quitting = false;
+
+function saveOpenSessions() {
+  if (quitting || !uiFile) return;
+  setUiValue(OPEN_SESSIONS_KEY, [...running.keys()]);
+  if (!uiTimer) uiTimer = setTimeout(writeUi, 1000);
+}
+
+function freezeOpenSessions() {
+  if (quitting) return;
+  saveOpenSessions();
+  quitting = true;
+}
+
 ipcMain.on('ui:load', (e) => {
   e.returnValue = uiState;
 });
@@ -771,6 +789,7 @@ function startAgent(agent, cols, rows, { resume = false } = {}) {
     // Ignora a saída de um processo que já foi substituído (reinício).
     if (running.get(agent.id) !== proc) return;
     running.delete(agent.id);
+    saveOpenSessions();
     agentGone(agent.id);
     setActivity(agent.id, null);
     if (background.reset(agent.id)) sendBackground(agent.id);
@@ -778,6 +797,7 @@ function startAgent(agent, cols, rows, { resume = false } = {}) {
   });
 
   running.set(agent.id, proc);
+  saveOpenSessions();
   background.baseline(agent.id, codex ? null : sessionFileOf(agent));
   sendBackground(agent.id);
   remoteAgentsChanged();
@@ -788,6 +808,7 @@ function stopAgent(id) {
   const proc = running.get(id);
   if (!proc) return;
   running.delete(id);
+  saveOpenSessions();
   workRepos.delete(id);
   agentGone(id);
   setActivity(id, null);
@@ -4183,11 +4204,13 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
+  freezeOpenSessions();
   killAll();
   app.quit();
 });
 
 app.on('before-quit', () => {
+  freezeOpenSessions();
   if (uiTimer) writeUi();
   killAll();
   closeRemoteWindow();

@@ -42,6 +42,7 @@ const THEME = {
 };
 
 const LAST_ACTIVE_KEY = 'lastActive';
+const OPEN_SESSIONS_KEY = 'openSessions'; // written by the main process (src/main.js)
 
 // ---------- Idioma ----------
 
@@ -1321,7 +1322,9 @@ async function startWork(id, resume = false) {
 
 // Outro agente passou uma tarefa para este, que estava fora: inicia sem tirar você de
 // onde está. O terminal escondido fica do tamanho do que está aberto.
-window.api.onAutoStart(async (id, { resume = false } = {}) => {
+window.api.onAutoStart((id, { resume = false } = {}) => autoStart(id, resume));
+
+async function autoStart(id, resume) {
   const agent = agents.get(id);
   if (!agent || agent.running) return;
   ensureTerminal(agent);
@@ -1337,7 +1340,20 @@ window.api.onAutoStart(async (id, { resume = false } = {}) => {
     if (open) agent.term.resize(open.cols, open.rows);
   }
   if (!(await window.api.startAgent(id, agent.term.cols, agent.term.rows, resume))) await startRefused(agent);
-});
+}
+
+// Reopens the conversations that were open when the app last closed (quit, update or crash).
+function restoreOpenSessions() {
+  let ids = [];
+  try {
+    ids = window.api.ui.get(OPEN_SESSIONS_KEY) || [];
+  } catch {}
+  if (!Array.isArray(ids)) return;
+  for (const id of ids) {
+    const agent = agents.get(id);
+    if (agent && !missingFolders.has(agent.def.cwd)) autoStart(id, true);
+  }
+}
 
 awayStart.addEventListener('click', () => startWork(activeId));
 awayRelink.addEventListener('click', () => pickRenamedFolder(agents.get(activeId).def.cwd));
@@ -5107,4 +5123,5 @@ window.api.onPendingOffices((cwds) => {
   } catch {}
   const first = agents.has(last) ? last : orderedIds()[0];
   if (first) activate(first);
+  restoreOpenSessions();
 })();

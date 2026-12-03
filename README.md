@@ -662,8 +662,15 @@ The code is proprietary (see `LICENSE`). `npm run package:production` protects t
 - **Electron Fuses**: doesn't run as Node (`ELECTRON_RUN_AS_NODE`), ignores `NODE_OPTIONS` and
   `--inspect`, only loads the app from `app.asar` and checks its digest on launch. If someone changes
   a byte of `app.asar`, the app doesn't open (`ASAR Integrity Violation`), even after re-signing.
-- **Ad-hoc signature** (no Developer ID for now). Anyone downloading through the browser has to
+- **Local signature** (no Developer ID for now). Anyone downloading through the browser has to
   allow it in System Settings → Privacy & Security → **Open Anyway** the first time.
+
+Both builds (dev and production) are signed on the Mac with **Mini Office Local Signing**, a
+self-signed certificate in the login keychain. `scripts/mac/signing-identity.sh` creates it on the
+first build and trusts it for code signing (macOS asks for your password once). With the same
+certificate on every build the app keeps its identity, so macOS keeps the permissions you gave it
+(folders, notifications, keychain) after an update. If the certificate can't be set up, the build
+falls back to an ad-hoc signature, which changes every build and makes macOS ask again.
 
 At the end, the script opens the packaged app in a temporary profile (`MINI_OFFICE_SMOKE=<folder>`),
 checks that the window and the hidden phone window loaded without errors and fails the build if not.
@@ -726,6 +733,11 @@ uncommitted changes. Otherwise it runs `git pull --ff-only`, `npm install` and `
 which closes the app, builds, installs and reopens it. A production build updates with
 `--production`. On Windows, or when the repo can't be found, the app only explains how to update by
 hand. You can also run `./update.sh` yourself.
+
+The app reopens the conversations that were open when it closed, so after an update (or a normal
+quit, or a crash) you continue where you stopped. The main process keeps the list of agents with a
+running session in `ui.json` (`openSessions`), and on launch the interface starts each of them again
+with `--resume`. An agent you sent home before closing stays out.
 
 To test the flow, push any commit to main and wait for the Pages workflow to finish. "Check now" in
 Settings → About picks it up right away.
