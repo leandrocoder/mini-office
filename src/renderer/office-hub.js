@@ -877,15 +877,6 @@ const OfficeHub = (() => {
     paintLive();
   });
 
-  // O coordenador resolveu algo por você: fica na linha do tempo de quem recebeu.
-  window.api.onCoordinatorActed(({ coordinator, agent: id, action, reason }) => {
-    const agent = agents.get(id);
-    const boss = agents.get(coordinator)?.def.name || '?';
-    const emoji = { allow: '👍', deny: '✋', option: '☑️', interrupt: '⏹️' }[action] || '🧭';
-    if (agent) record(agent, emoji, t(`coordinator.timeline.${action}`, { name: boss, reason: reason || '' }), 'said');
-    paintLive();
-  });
-
   window.api.onShiftEnded((id) => {
     const agent = agents.get(id);
     if (agent) record(agent, '🌇', t('hours.timelineLeft'), 'left');
