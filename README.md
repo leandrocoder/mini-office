@@ -96,6 +96,33 @@ Other features tied to the panel:
   end fires once a day, so you can still start someone outside work hours. Only works with the app
   open.
 
+## Coordinator
+
+In the office details (✎), **Coordinator** picks one employee of the office to manage the others for
+you, so you don't have to approve every step:
+
+- **Approvals and questions**: when a colleague asks for approval or asks a question (including
+  multiple-choice ones), it goes to the coordinator instead of calling you, with the tool, the command,
+  the menu options and the last lines of the screen. The coordinator decides with `answer_approval`,
+  `choose_option` or `message_agent`. Its persona tells it to approve normal project work and to deny,
+  or call you, for anything destructive or irreversible (deleting outside the project, force push,
+  main, deploys, production, secrets) and whenever it is not sure.
+- **Stuck alerts** (loop or no signal) go to it too; it can look with `read_screen`, stop with
+  `interrupt_agent` and redirect with `message_agent`.
+- **Rounds** (every 10, 15, 30 or 60 min, or off): a summary of the team (free, working, waiting,
+  stuck, out) and the open cards. It is only sent when something needs attention and the situation
+  changed since the last round: cards in To do while someone is free, cards running for over 2 h,
+  finished cards waiting for review, someone waiting or stuck. The coordinator hands out cards with
+  `move_task`/`send_task`, reviews finished ones and helps whoever is stuck.
+- **You are still called** when the coordinator uses `call_user`, when it is itself waiting for you,
+  or when a request it got stays unanswered for 5 min.
+
+Messages pile up while the coordinator is busy and go in one message when it is free; an approval
+brings it to the office if it is out, a round does not. What it decides shows in the office
+timeline. Its tools (`team_status`, `read_screen`, `answer_approval`, `choose_option`,
+`message_agent`, `interrupt_agent`, `call_user`) only exist for the coordinator and only reach
+colleagues in its own office. Works with Claude and Codex; whoever takes or leaves the role restarts.
+
 ## Claude or Codex
 
 Each agent picks the tool in the form, when created or later; the choice comes preset from the
@@ -302,6 +329,35 @@ E.g. in Nena's folder, who reads WhatsApp, the internet and terminal blocks live
 the other agents in the folder use the internet. Agents that are working need to restart for it to
 apply, and the app offers to restart right away.
 
+## Skills and plugins
+
+**Library** (Settings > Skills): skills written in the app, each with a name, a "when to use it"
+description and Markdown instructions. They are saved in `data/skills/<name>/SKILL.md`.
+
+Who gets what is picked on two levels, like tool blocks:
+
+- in the office details (✎), the checked library skills apply to **every agent in the folder**, and
+  each installed plugin or skill can be turned on or off for all of them;
+- in the agent's **Skills** tab, the agent adds more library skills and can change any installed item
+  just for themselves ("As in the office" keeps the office's choice).
+
+**Installed** items are what Claude Code or Codex already has: plugins from
+`~/.claude/plugins/installed_plugins.json`, skills in `~/.claude/skills/` and in the folder's
+`.claude/skills/`, and Codex skills in `~/.codex/skills/`, `~/.agents/skills/` and the folder's
+`.agents/skills/`. Your config files are not changed; everything applies only to the session:
+
+- **Claude**: the agent's library skills go into a local plugin built at every start
+  (`data/agent-skills/<agentId>/`, passed with `--plugin-dir`), so they show up as `/office:<name>`.
+  Plugins turned on or off go in `enabledPlugins` and skills in `skillOverrides` (plus a
+  `Skill(<name>)` deny when off), all in `--settings`.
+- **Codex**: it only reads skills from its own folders, so the app copies the library skills that some
+  Codex agent uses to `~/.codex/skills/mini-office-<name>/` (and removes them when nobody uses them).
+  Each Codex agent gets `-c skills.config=[...]` turning off the ones it doesn't have and the
+  installed ones turned off for it.
+- The "Other CLI" gets neither.
+
+Agents that are working need to restart for a change to apply; the app offers to restart.
+
 ## Token usage
 
 The off-duty screen and the phone show how much the agent spent today, in the last 7 days and in
@@ -493,6 +549,8 @@ data/
   artifacts/<agentId>/        pages the agents generate
   uploads/<agentId>/          files sent from the phone
   personas/<agentId>.md       "Other CLI" persona
+  skills/<name>/SKILL.md      skill library
+  agent-skills/<agentId>/     local plugin with the agent's skills (rebuilt at every start)
   worktrees/                  agent worktrees
   corrupt/                    files that could not be read
 ```

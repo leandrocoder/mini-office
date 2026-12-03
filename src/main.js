@@ -35,6 +35,8 @@ const prs = require('./prs');
 const search = require('./search');
 const mcpAccess = require('./mcp-access');
 const toolRules = require('./tool-rules');
+const skills = require('./skills');
+const coordinator = require('./coordinator');
 const { createRuns, lastAssistantText, clip } = require('./runs');
 const { keysTo } = require('./menu');
 const remote = require('./remote');
@@ -256,6 +258,7 @@ function publicAgent(a) {
     effort: a.effort || '',
     command: a.command || '',
     toolRules: a.toolRules || [],
+    skills: a.skills || null,
     // Modelo e effort que ele tinha na outra ferramenta, para o formulário oferecer de volta.
     parked: Object.fromEntries(
       Object.entries(a.parked || {}).map(([provider, p]) => [provider, { model: p.model || '', effort: p.effort || '' }]),
@@ -368,6 +371,7 @@ function buildPersona(agent) {
   const lines = [t('persona.intro', { name: agent.name })];
   if (profession) lines.push(t('persona.profession', { profession }));
   if (hookPort && providerOf(agent) !== 'custom') lines.push(t('persona.team')); // a outra CLI não tem as ferramentas
+  if (hookPort && providerOf(agent) !== 'custom' && isCoordinator(agent)) lines.push('', t('persona.coordinator'));
   if (instructions) {
     lines.push(
       '',
@@ -398,6 +402,14 @@ const TEAM_TOOLS = [
   'edit_notes',
   'set_current_task',
   'open_page',
+  // Só aparecem para o coordenador do escritório.
+  'team_status',
+  'read_screen',
+  'answer_approval',
+  'choose_option',
+  'message_agent',
+  'interrupt_agent',
+  'call_user',
 ];
 
 const mcpUrl = (agent) => `http://127.0.0.1:${hookPort}/mcp/${hookToken}/${agent.id}`;
@@ -413,7 +425,7 @@ function mcpConfig(agent) {
 
 // Hooks que avisam o Mini Office do que o agente está fazendo. A saída vai
 // para /dev/null: no UserPromptSubmit ela entraria no contexto do Claude.
-function hookSettings(agent) {
+function hookSettings(agent, skillSession = {}) {
   const command = `curl -s -m 2 -o /dev/null -X POST -H 'Content-Type: application/json' --data-binary @- ${hookUrl(agent)} >/dev/null 2>&1 || true`;
   const hook = [{ hooks: [{ type: 'command', command }] }];
   const toolHook = [{ matcher: '*', hooks: [{ type: 'command', command }] }];
@@ -421,7 +433,7 @@ function hookSettings(agent) {
   const { deny: mcpDeny = [], disabledMcpjsonServers } = mcpAccess.blockSettings(mcpAccess.deniedFor(offices[agent.cwd]?.mcpAccess, agent.id));
   // Bloqueios de ferramentas: os do escritório mais os do agente.
   const ruleDeny = toolRules.rulesFor(offices[agent.cwd], agent);
-  const deny = [...new Set([...mcpDeny, ...ruleDeny])];
+  const deny = [...new Set([...mcpDeny, ...ruleDeny, ...(skillSession.deny || [])])];
   return JSON.stringify({
     // As ferramentas da equipe não pedem aprovação: delegar é o trabalho delas.
     permissions: {
@@ -432,6 +444,9 @@ function hookSettings(agent) {
       additionalDirectories: [uploads().ensureDir(agent.id), ensureArtifactsDir(agent)],
     },
     ...(disabledMcpjsonServers ? { disabledMcpjsonServers } : {}),
+    // Plugins e skills ligados ou desligados no escritório ou no agente (ver skills.js).
+    ...(Object.keys(skillSession.enabledPlugins || {}).length ? { enabledPlugins: skillSession.enabledPlugins } : {}),
+    ...(Object.keys(skillSession.skillOverrides || {}).length ? { skillOverrides: skillSession.skillOverrides } : {}),
     disableAgentView: true, // a sessão fica neste terminal (ver CLAUDE_CODE_DISABLE_AGENT_VIEW)
     hooks: {
       SessionStart: hook,
@@ -563,6 +578,35 @@ function statusLineSetting() {
   };
 }
 
+// ---------- Skills e plugins ----------
+
+const skillLibraryDir = () => path.join(dataDir, 'skills');
+const agentSkillsDir = (agent) => path.join(dataDir, 'agent-skills', agent.id);
+const agentSkills = (agent) => skills.effective(offices[agent.cwd], agent);
+
+// Plugin local com as skills da biblioteca do agente e o que muda nos instalados.
+function claudeSkills(agent) {
+  try {
+    return skills.claudeSession(agentSkills(agent), skillLibraryDir(), agentSkillsDir(agent));
+  } catch (err) {
+    console.warn('[skills] não montou o plugin', err.message);
+    return {};
+  }
+}
+
+// Copia para o Codex as skills da biblioteca que os agentes dele usam. Devolve os nomes.
+function syncCodexSkills() {
+  const names = agents.filter((a) => providerOf(a) === 'codex').flatMap((a) => agentSkills(a).library);
+  try {
+    return skills.syncCodex(skillLibraryDir(), [...codexHomes()], names);
+  } catch (err) {
+    console.warn('[skills] não copiou para o Codex', err.message);
+    return [];
+  }
+}
+
+const codexSkills = (agent) => skills.codexConfig(agentSkills(agent), syncCodexSkills());
+
 // Modelo e effort escolhidos no formulário ('' = padrão da ferramenta).
 const pick = (v, list) => (list.includes(v) ? v : '');
 
@@ -571,7 +615,9 @@ function claudeArgs(agent, resume) {
   const args = ['-n', agent.name];
   if (agent.model) args.push('--model', agent.model);
   if (agent.effort) args.push('--effort', agent.effort);
-  if (hookPort) args.push('--settings', hookSettings(agent), '--mcp-config', mcpConfig(agent));
+  const skillSession = claudeSkills(agent);
+  if (skillSession.pluginDir) args.push('--plugin-dir', skillSession.pluginDir);
+  if (hookPort) args.push('--settings', hookSettings(agent, skillSession), '--mcp-config', mcpConfig(agent));
   const persona = buildPersona(agent);
   if (persona) args.push('--append-system-prompt', persona);
 
@@ -606,6 +652,7 @@ function codexAgentArgs(agent, resume) {
     persona: buildPersona(agent),
     resumeId,
     mcpUrl: hookPort ? mcpUrl(agent) : null,
+    skillsConfig: codexSkills(agent),
   });
   return args.map(shellQuote).join(' ');
 }
@@ -988,6 +1035,8 @@ function onHook(agentId, rawEvent) {
       // O "waiting for your input" de quando fica parado repete o Stop, que já avisou.
       if (!/waiting for your input/i.test(event.message || '')) {
         const kind = /permiss|permission|approv/i.test(event.message || '') ? 'approval' : 'question';
+        // O coordenador do escritório cuida disso; você só é chamado se ele não resolver.
+        if (handToCoordinator(agent, kind)) break;
         requestAttention(agent, { kind, urgent: true, body: `${next.emoji} ${next.text}` });
         // Você já estava olhando para ele: nem chega a ficar "Chamando você".
         if (!attention.has(agentId)) markSeen(agentId);
@@ -998,8 +1047,16 @@ function onHook(agentId, rawEvent) {
       requestAttention(agent, { kind: 'reply', urgent: false, body: last ? t('notify.finished', { task: last }) : `${next.emoji} ${next.text}` });
       break;
     }
-    case 'UserPromptSubmit':
     case 'PreToolUse':
+      // Pergunta com opções (AskUserQuestion): também é com o coordenador.
+      if (ASKS_USER.has(event.tool_name) && !event.agent_id) {
+        clearAttention(agentId);
+        setTimeout(() => waitingForUser.has(agentId) && handToCoordinator(agent, 'question'), 1500);
+        break;
+      }
+      clearAttention(agentId);
+      break;
+    case 'UserPromptSubmit':
     case 'SessionStart':
       clearAttention(agentId); // voltou a trabalhar
       break;
@@ -1053,6 +1110,7 @@ function markReady(id) {
 }
 
 function trackTeamState(id, event) {
+  noteFree(id, event);
   if (openTurns.has(id)) openTurns.set(id, Date.now());
   if (['SessionStart', 'UserPromptSubmit', 'Stop'].includes(event.hook_event_name)) resetStuck(id);
   else if (stuck.get(id) === 'slow' && !event.agent_id) setStuck(id, null); // voltou a dar sinal
@@ -1104,6 +1162,7 @@ function setStuck(id, kind) {
   else stuck.delete(id);
   send('agent:stuck', id, kind);
   const agent = findAgent(id);
+  if (kind && agent && tellCoordinator(agent, { type: 'stuck', kind })) return;
   if (!kind || !agent || windowFocused() || Date.now() < quietUntil || !settings.notifications) return;
   notify(id, agent.name, t(`stuck.notify.${kind}`));
 }
@@ -1172,6 +1231,305 @@ async function answerApproval(id, allow) {
 
 ipcMain.handle('agents:answer', (_e, id, allow) => answerApproval(String(id), !!allow));
 ipcMain.handle('agents:pendingTool', (_e, id) => (running.has(id) ? lastTool.get(id) || null : null));
+
+// ---------- Coordenador do escritório ----------
+// Um agente escolhido nos detalhes do escritório cuida dos outros: recebe os pedidos de
+// aprovação e as perguntas deles (em vez de você), os alertas de travado e, de tempos em
+// tempos, uma ronda com a equipe e o quadro. Ele responde pelas ferramentas de coordenador.
+// Se ele não resolver em ESCALATE_MS, ou não puder (está esperando você), você é chamado.
+
+const ESCALATE_MS = 5 * 60 * 1000;
+const coordinatorInbox = new Map(); // coordenadorId -> [itens]
+const handedOver = new Map(); // agentId -> { at, notified, kind }: pedido que o coordenador recebeu
+const freeSince = new Map(); // agentId -> desde quando está sem pedido
+const lastRound = new Map(); // cwd -> { at, digest }
+
+function coordinatorOf(cwd) {
+  const config = coordinator.cleanConfig(offices[cwd]?.coordinator);
+  const agent = config && findAgent(config.agentId);
+  return agent && agent.cwd === cwd && providerOf(agent) !== 'custom' ? { config, agent } : null;
+}
+
+const isCoordinator = (agent) => !!agent && coordinatorOf(agent.cwd)?.agent.id === agent.id;
+
+function noteFree(id, event) {
+  if (event.agent_id) return;
+  if (event.hook_event_name === 'Stop' || event.hook_event_name === 'SessionStart') freeSince.set(id, Date.now());
+  else if (event.hook_event_name === 'UserPromptSubmit') freeSince.delete(id);
+}
+
+// Põe o item na caixa do coordenador da pasta. Devolve false se não há quem receba.
+function tellCoordinator(agent, item) {
+  const c = coordinatorOf(agent.cwd);
+  if (!c || c.agent.id === agent.id || waitingForUser.has(c.agent.id) || folderMissing(c.agent.cwd)) return false;
+  const screen = screens.text(agent.id, 80);
+  const full = {
+    agentId: agent.id,
+    name: agent.name,
+    task: agent.task?.title || agent.tasks?.[0]?.text || '',
+    screen: screen ? coordinator.screenTail(screen.lines) : '',
+    ...item,
+  };
+  // Um pedido novo do mesmo agente substitui o anterior que ainda não foi entregue.
+  const list = (coordinatorInbox.get(c.agent.id) || []).filter((x) => !(x.agentId === agent.id && x.type === full.type));
+  coordinatorInbox.set(c.agent.id, [...list, full]);
+  return true;
+}
+
+// Pedido de aprovação ou pergunta de alguém do escritório. Devolve true se o coordenador cuida.
+function handToCoordinator(agent, kind) {
+  const c = coordinatorOf(agent.cwd);
+  if (!c?.config.approvals) return false;
+  if (handedOver.has(agent.id)) return true; // já com ele
+  const menu = screens.menu(agent.id);
+  if (!tellCoordinator(agent, { type: kind, tool: lastTool.get(agent.id) || null, menu })) return false;
+  handedOver.set(agent.id, { at: Date.now(), notified: false, kind });
+  return true;
+}
+
+// Retrato da equipe (sem o coordenador) e do quadro, para a ronda e para team_status.
+function officeSnapshot(cwd, exceptId) {
+  const columnName = (col) =>
+    col === 'todo' ? 'To do' : col === 'done' ? 'Done' : col === 'me' ? `${me.name} (the user)` : findAgent(col)?.name || col;
+  const time = (iso) => (iso ? Date.parse(iso) || null : null);
+  return {
+    now: Date.now(),
+    agents: agents
+      .filter((a) => a.cwd === cwd && a.id !== exceptId)
+      .map((a) => ({
+        id: a.id,
+        name: a.name,
+        profession: a.profession || '',
+        inOffice: running.has(a.id),
+        doing: running.has(a.id) && openTurns.has(a.id) ? activity.get(a.id)?.text || '' : '',
+        waiting: waitingForUser.has(a.id),
+        stuck: stuck.get(a.id) || null,
+        idleSince: running.has(a.id) && !openTurns.has(a.id) ? freeSince.get(a.id) || null : null,
+        card: a.task?.title || '',
+      })),
+    cards: (boards[cwd] || []).map((c) => ({
+      id: c.id,
+      title: c.title,
+      column: c.column,
+      columnName: columnName(c.column),
+      startedAt: time(c.startedAt),
+      runState: c.run?.state || null,
+    })),
+  };
+}
+
+// Entrega a caixa de entrada quando o coordenador está livre. Pedidos de aprovação o
+// chamam ao escritório se estiver fora; a ronda só vai para quem está no escritório.
+let deliveringCoordinator = false;
+async function deliverToCoordinators() {
+  if (deliveringCoordinator) return;
+  deliveringCoordinator = true;
+  try {
+    for (const [coordId, items] of [...coordinatorInbox]) {
+      const coord = findAgent(coordId);
+      // Pedidos já resolvidos (alguém respondeu na tela) não vão mais.
+      const live = items.filter((x) => x.type === 'round' || x.type === 'stuck' || waitingForUser.has(x.agentId));
+      if (!coord || !isCoordinator(coord) || !live.length) {
+        coordinatorInbox.delete(coordId);
+        continue;
+      }
+      if (waitingForUser.has(coordId)) continue;
+      if (!live.some((x) => x.type !== 'round') && !running.has(coordId)) {
+        coordinatorInbox.delete(coordId);
+        continue;
+      }
+      if (running.has(coordId) && !freeForRecurring(coordId)) continue;
+      coordinatorInbox.delete(coordId);
+      deliveringTo.add(coordId);
+      try {
+        const { error } = await deliverToAgent(coord, cleanTask(coordinator.formatInbox(live)));
+        if (error) coordinatorInbox.set(coordId, [...live, ...(coordinatorInbox.get(coordId) || [])]);
+        else openTurns.set(coordId, Date.now());
+      } finally {
+        deliveringTo.delete(coordId);
+      }
+    }
+  } finally {
+    deliveringCoordinator = false;
+  }
+}
+
+// Ronda: de tempos em tempos, se há algo para olhar e a situação mudou desde a última.
+function coordinatorRounds() {
+  const now = Date.now();
+  for (const cwd of Object.keys(offices)) {
+    const c = coordinatorOf(cwd);
+    if (!c || !c.config.everyMinutes || !running.has(c.agent.id)) continue;
+    const last = lastRound.get(cwd);
+    if (last && now - last.at < c.config.everyMinutes * 60000) continue;
+    const snapshot = officeSnapshot(cwd, c.agent.id);
+    const digest = coordinator.digest(snapshot);
+    lastRound.set(cwd, { at: now, digest });
+    if (!coordinator.issues(snapshot).length || digest === last?.digest) continue;
+    const list = (coordinatorInbox.get(c.agent.id) || []).filter((x) => x.type !== 'round');
+    coordinatorInbox.set(c.agent.id, [...list, { type: 'round', snapshot }]);
+  }
+}
+
+// O coordenador não resolveu a tempo: chama você como antes.
+function escalateHandedOver() {
+  const now = Date.now();
+  for (const [id, h] of [...handedOver]) {
+    const agent = findAgent(id);
+    if (!agent || !running.has(id) || !waitingForUser.has(id)) {
+      handedOver.delete(id);
+      continue;
+    }
+    const coord = coordinatorOf(agent.cwd)?.agent;
+    const blocked = !coord || waitingForUser.has(coord.id);
+    if (h.notified || (!blocked && now - h.at < ESCALATE_MS)) continue;
+    h.notified = true;
+    requestAttention(agent, { kind: h.kind, urgent: true, body: t('coordinator.escalated', { name: coord?.name || '?' }) });
+  }
+}
+
+setInterval(() => {
+  coordinatorRounds();
+  escalateHandedOver();
+  deliverToCoordinators();
+}, 5000).unref?.();
+
+// Alguém do escritório que o coordenador pode comandar.
+function teamMate(me, agentId) {
+  const target = findAgent(String(agentId || ''));
+  if (!target || target.cwd !== me.cwd || target.id === me.id) throw new Error('No colleague with this id in your office. Use team_status to get the ids.');
+  return target;
+}
+
+function coordinatorTools(me) {
+  const idParam = { agent_id: { type: 'string', description: 'The colleague id, from team_status.' } };
+  return [
+    {
+      name: 'team_status',
+      description:
+        'Coordinator only. Snapshot of your office: each colleague (in or out of the office, what they are doing, waiting for an answer, stuck, free since when, current card) and every open card on the board with its column and state.',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      run: async () => coordinator.formatRound(officeSnapshot(me.cwd, me.id)),
+    },
+    {
+      name: 'read_screen',
+      description: "Coordinator only. The last lines of a colleague's terminal, plus the options of any menu open on it.",
+      inputSchema: {
+        type: 'object',
+        properties: { ...idParam, lines: { type: 'number', description: 'How many lines, default 60, max 300.' } },
+        required: ['agent_id'],
+        additionalProperties: false,
+      },
+      run: async ({ agent_id, lines }) => {
+        const target = teamMate(me, agent_id);
+        if (!running.has(target.id)) return `${target.name} is out of the office.`;
+        const n = Math.min(Math.max(Number(lines) || 60, 5), 300);
+        const screen = screens.text(target.id, n);
+        const menu = screens.menu(target.id);
+        const options = menu?.options?.length ? `\n\nOpen menu:\n${menu.options.map((o) => `${o.n}. ${o.label}`).join('\n')}` : '';
+        const pending = waitingForUser.has(target.id) ? `\n\n${target.name} is waiting for an answer.` : '';
+        return `${coordinator.screenTail(screen?.lines || [], n)}${options}${pending}`;
+      },
+    },
+    {
+      name: 'answer_approval',
+      description:
+        'Coordinator only. Answer a permission request a colleague is showing: allow true picks "Yes", false picks "No" (they stop and wait; then tell them what to do with message_agent). Deny anything destructive, irreversible, outside the project or touching secrets, and use call_user when unsure.',
+      inputSchema: {
+        type: 'object',
+        properties: { ...idParam, allow: { type: 'boolean' }, reason: { type: 'string', description: 'One line on why, kept in the timeline.' } },
+        required: ['agent_id', 'allow'],
+        additionalProperties: false,
+      },
+      run: async ({ agent_id, allow, reason }) => {
+        const target = teamMate(me, agent_id);
+        const tool = lastTool.get(target.id)?.tool || '';
+        const result = await answerApproval(target.id, !!allow);
+        if (result.error) throw new Error(`Could not answer (${result.error}). Look with read_screen; the request may be gone or be a question (use choose_option).`);
+        handedOver.delete(target.id);
+        send('coordinator:acted', { coordinator: me.id, agent: target.id, action: allow ? 'allow' : 'deny', reason: clip(String(reason || tool), 200) });
+        return `${allow ? 'Allowed' : 'Denied'} for ${target.name}.`;
+      },
+    },
+    {
+      name: 'choose_option',
+      description: 'Coordinator only. Pick option number n of the menu open on a colleague\'s screen (questions, plan approval, multiple choice). See the options with read_screen.',
+      inputSchema: {
+        type: 'object',
+        properties: { ...idParam, option: { type: 'number', description: 'The option number shown on screen.' } },
+        required: ['agent_id', 'option'],
+        additionalProperties: false,
+      },
+      run: async ({ agent_id, option }) => {
+        const target = teamMate(me, agent_id);
+        const result = await chooseMenuOption(target.id, Number(option));
+        if (result.error) throw new Error(`Could not choose (${result.error}). Look with read_screen.`);
+        handedOver.delete(target.id);
+        send('coordinator:acted', { coordinator: me.id, agent: target.id, action: 'option', reason: String(option) });
+        return `Chose option ${option} for ${target.name}.`;
+      },
+    },
+    {
+      name: 'message_agent',
+      description:
+        'Coordinator only. Type a message to a colleague as a new request, as if from the user (guidance, a nudge, an answer to a question asked in plain text). Not while a menu is open: use choose_option or answer_approval first.',
+      inputSchema: {
+        type: 'object',
+        properties: { ...idParam, text: { type: 'string' } },
+        required: ['agent_id', 'text'],
+        additionalProperties: false,
+      },
+      run: async ({ agent_id, text }) => {
+        const target = teamMate(me, agent_id);
+        const message = cleanTask(text);
+        if (!message) throw new Error('The message is empty.');
+        if (deliveringTo.has(target.id)) throw new Error(`${target.name} is receiving something else right now. Try again in a moment.`);
+        deliveringTo.add(target.id);
+        try {
+          const { error } = await deliverToAgent(target, t('coordinator.message', { name: me.name, text: message }));
+          if (error) throw new Error(`Not delivered (${error}).`);
+          openTurns.set(target.id, Date.now());
+        } finally {
+          deliveringTo.delete(target.id);
+        }
+        return `Delivered to ${target.name}.`;
+      },
+    },
+    {
+      name: 'interrupt_agent',
+      description: 'Coordinator only. Press Esc on a colleague\'s terminal to stop what they are doing (for a loop or a wrong path). Then use message_agent to redirect them.',
+      inputSchema: { type: 'object', properties: idParam, required: ['agent_id'], additionalProperties: false },
+      run: async ({ agent_id }) => {
+        const target = teamMate(me, agent_id);
+        const proc = running.get(target.id);
+        if (!proc) return `${target.name} is out of the office.`;
+        proc.write('\x1b');
+        resetStuck(target.id);
+        send('coordinator:acted', { coordinator: me.id, agent: target.id, action: 'interrupt', reason: '' });
+        return `Interrupted ${target.name}.`;
+      },
+    },
+    {
+      name: 'call_user',
+      description:
+        'Coordinator only. Call the user (notification and a dot in the list) for something only they can decide: a risky approval, a product decision, missing access. Say what you need in one or two lines.',
+      inputSchema: {
+        type: 'object',
+        properties: { message: { type: 'string' }, agent_id: { type: 'string', description: 'Optional: the colleague this is about; the user is called on them.' } },
+        required: ['message'],
+        additionalProperties: false,
+      },
+      run: async ({ message, agent_id }) => {
+        const about = agent_id ? teamMate(me, agent_id) : me;
+        const h = handedOver.get(about.id);
+        if (h) h.notified = true;
+        attention.delete(about.id); // a chamada do coordenador vale mais que o aviso anterior
+        requestAttention(about, { kind: 'question', urgent: true, body: `${me.name}: ${clip(cleanTask(message), 300)}` });
+        return 'The user was called. Go on with other work or end your turn.';
+      },
+    },
+  ];
+}
 
 function waitUntilReady(id) {
   if (readyAgents.has(id)) return Promise.resolve(true);
@@ -1485,6 +1843,7 @@ setInterval(() => {
 
 function teamTools(me) {
   return [
+    ...(isCoordinator(me) ? coordinatorTools(me) : []),
     {
       name: 'list_agents',
       description:
@@ -2250,17 +2609,38 @@ ipcMain.handle('offices:update', (_e, cwd, patch) => {
   const here = agents.filter((a) => a.cwd === cwd);
   const blocked = (a) => [mcpAccess.deniedFor(office.mcpAccess, a.id).join(), toolRules.rulesFor(office, a).join()].join('|');
   const before = new Map(here.map((a) => [a.id, blocked(a)]));
+  const skillSig = (a) => skills.signature(skills.effective(office, a));
+  const beforeSkills = new Map(here.map((a) => [a.id, skillSig(a)]));
   if (patch.mcpAccess !== undefined) office.mcpAccess = mcpAccess.cleanAccess(patch.mcpAccess, here.map((a) => a.id));
   if (patch.toolRules !== undefined) {
     const rules = toolRules.cleanRules(patch.toolRules);
     if (rules.length) office.toolRules = rules;
     else delete office.toolRules;
   }
+  // Coordenador: quem entra ou sai do papel muda de persona e de ferramentas (reinicia).
+  const coordBefore = coordinator.cleanConfig(office.coordinator)?.agentId || null;
+  if (patch.coordinator !== undefined) {
+    const config = coordinator.cleanConfig(patch.coordinator, here.map((a) => a.id));
+    if (config) office.coordinator = config;
+    else delete office.coordinator;
+  }
+  const coordAfter = coordinator.cleanConfig(office.coordinator)?.agentId || null;
+  const coordChanged = new Set(coordBefore !== coordAfter ? [coordBefore, coordAfter].filter(Boolean) : []);
+  if (patch.skills !== undefined) {
+    const config = skills.cleanConfig(patch.skills);
+    if (config) office.skills = config;
+    else delete office.skills;
+  }
   // Regras importadas do .claude/settings.json da pasta: saem de lá (agora valem só pelo escritório).
   const { changed: projectChanged, error: projectError } = dropFromProject(cwd, patch.removeFromProject);
   // Quem está trabalhando só pega a mudança ao reiniciar.
   const affected = here
-    .filter((a) => running.has(a.id) && providerOf(a) === 'claude' && (projectChanged || before.get(a.id) !== blocked(a)))
+    .filter(
+      (a) =>
+        running.has(a.id) &&
+        ((providerOf(a) === 'claude' && (projectChanged || before.get(a.id) !== blocked(a))) ||
+          (providerOf(a) !== 'custom' && (beforeSkills.get(a.id) !== skillSig(a) || coordChanged.has(a.id)))),
+    )
     .map((a) => a.id);
   if (patch.setupScript !== undefined) office.setupScript = String(patch.setupScript).trim().slice(0, 4000);
   if (patch.runScript !== undefined) office.runScript = String(patch.runScript).trim().slice(0, 1000);
@@ -2291,6 +2671,7 @@ ipcMain.handle('offices:update', (_e, cwd, patch) => {
   }
   offices[cwd] = office;
   saveAgents();
+  if (patch.skills !== undefined) syncCodexSkills();
   return { office, affected, projectError };
 });
 
@@ -2319,6 +2700,51 @@ const runningClaudeIn = (cwd, except) =>
 ipcMain.handle('rules:project', (_e, cwd) => (typeof cwd === 'string' && cwd ? toolRules.projectDeny(cwd) : []));
 
 ipcMain.handle('mcp:servers', (_e, cwd) => (typeof cwd === 'string' && cwd ? mcpAccess.listServers(cwd, claudeJsonFiles()) : []));
+
+// ---------- Biblioteca de skills ----------
+
+ipcMain.handle('skills:library', () => skills.listLibrary(skillLibraryDir()));
+
+// Plugins e skills que as sessões desta pasta já recebem do Claude Code e do Codex.
+ipcMain.handle('skills:installed', (_e, cwd) =>
+  skills.listInstalled({
+    cwd: typeof cwd === 'string' && cwd ? cwd : null,
+    claudeDirs: [...claudeConfigDirs()].filter((d) => !d.endsWith('.json')),
+    codexHomes: [...codexHomes()],
+    home: os.homedir(),
+  }),
+);
+
+// Troca o nome da skill nas escolhas dos escritórios e dos agentes (null = tira).
+function renameSkillEverywhere(from, to) {
+  const fix = (holder) => {
+    const config = skills.cleanConfig(holder.skills);
+    if (!config || !config.library.includes(from)) return;
+    config.library = [...new Set(config.library.map((n) => (n === from ? to : n)).filter(Boolean))];
+    const clean = skills.cleanConfig(config);
+    if (clean) holder.skills = clean;
+    else delete holder.skills;
+  };
+  Object.values(offices).forEach(fix);
+  agents.forEach(fix);
+  saveAgents();
+}
+
+ipcMain.handle('skills:save', (_e, skill) => {
+  const result = skills.saveSkill(skillLibraryDir(), skill || {});
+  if (result.skill && skill.previous && skill.previous !== result.skill.name) renameSkillEverywhere(skill.previous, result.skill.name);
+  if (result.skill) syncCodexSkills();
+  return result;
+});
+
+ipcMain.handle('skills:delete', (_e, name) => {
+  const removed = skills.deleteSkill(skillLibraryDir(), String(name));
+  if (removed) {
+    renameSkillEverywhere(String(name), null);
+    syncCodexSkills();
+  }
+  return removed;
+});
 
 // A pasta do escritório foi renomeada ou movida: passa os agentes, os dados do escritório
 // e o histórico do Claude Code para o caminho novo.
@@ -2374,7 +2800,7 @@ ipcMain.handle('agents:codexModels', () => providers.codexModels(codexHomes()));
 
 ipcMain.handle('agents:create', (_e, def) => createAgent(def));
 
-async function createAgent({ name, cwd, profession, instructions, appearance, provider, model, effort, isolated, command, toolRules: rules, removeFromProject }) {
+async function createAgent({ name, cwd, profession, instructions, appearance, provider, model, effort, isolated, command, toolRules: rules, skills: skillConfig, removeFromProject }) {
   const chosen = pick(provider, PROVIDERS) || 'claude';
   const agent = {
     id: crypto.randomUUID(),
@@ -2392,6 +2818,8 @@ async function createAgent({ name, cwd, profession, instructions, appearance, pr
   };
   const ownRules = toolRules.cleanRules(rules);
   if (ownRules.length) agent.toolRules = ownRules;
+  const ownSkills = skills.cleanConfig(skillConfig);
+  if (ownSkills) agent.skills = ownSkills;
   const project = dropFromProject(cwd, removeFromProject);
   const worktreeError = isolated ? await setIsolation(agent, true) : null;
   agents.push(agent);
@@ -2423,6 +2851,8 @@ async function updateAgent(id, patch) {
   if (moved) agent.sessionId = null;
   const command = patch.command !== undefined ? String(patch.command).trim().slice(0, 1000) : agent.command || '';
   const ownRules = patch.toolRules !== undefined ? toolRules.cleanRules(patch.toolRules) : agent.toolRules || [];
+  const ownSkills = patch.skills !== undefined ? skills.cleanConfig(patch.skills) : skills.cleanConfig(agent.skills);
+  const skillsChanged = JSON.stringify(ownSkills) !== JSON.stringify(skills.cleanConfig(agent.skills));
   const project = dropFromProject(agent.cwd, patch.removeFromProject);
   const needsRestart =
     running.has(id) &&
@@ -2430,6 +2860,7 @@ async function updateAgent(id, patch) {
       moved ||
       (agent.command || '') !== command ||
       (agent.toolRules || []).join('\n') !== ownRules.join('\n') ||
+      skillsChanged ||
       project.changed ||
       agent.name !== name ||
       agent.instructions !== instructions ||
@@ -2445,8 +2876,11 @@ async function updateAgent(id, patch) {
   agent.command = command;
   if (ownRules.length) agent.toolRules = ownRules;
   else delete agent.toolRules;
+  if (ownSkills) agent.skills = ownSkills;
+  else delete agent.skills;
   if (patch.appearance) agent.appearance = patch.appearance;
   saveAgents();
+  if (skillsChanged || switching) syncCodexSkills();
   const affected = project.changed ? runningClaudeIn(agent.cwd, id) : [];
   return { agent: publicAgent(agent), needsRestart, worktreeError, affected, projectError: project.error };
 }
@@ -3480,8 +3914,10 @@ ipcMain.handle('agents:delete', async (_e, id) => {
     delete card.startedAt;
   }
   agents = agents.filter((a) => a.id !== id);
+  if (leaving) fs.rmSync(agentSkillsDir(leaving), { recursive: true, force: true });
   screens.close(id);
   saveAgents();
+  if (leaving && providerOf(leaving) === 'codex') syncCodexSkills();
   remoteAgentsChanged();
 });
 

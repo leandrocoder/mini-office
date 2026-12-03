@@ -66,7 +66,8 @@ function codexHookConfig(event, withMatcher) {
 }
 
 // resumeId: sessão para continuar. mcpUrl: null quando o servidor de hooks não subiu.
-function codexArgs({ model, effort, persona, resumeId, mcpUrl }) {
+// skillsConfig: valor de -c com as skills ligadas/desligadas (ver skills.codexConfig).
+function codexArgs({ model, effort, persona, resumeId, mcpUrl, skillsConfig }) {
   // Sem o daemon compartilhado: cada agente precisa de um processo com o próprio ambiente.
   const args = ['--no-daemon'];
   if (resumeId) args.push('resume', resumeId);
@@ -74,6 +75,7 @@ function codexArgs({ model, effort, persona, resumeId, mcpUrl }) {
   const config = (value) => args.push('-c', value);
   if (effort) config(`model_reasoning_effort=${toml(effort)}`);
   if (persona) config(`developer_instructions=${toml(persona)}`);
+  if (skillsConfig) config(skillsConfig);
   if (mcpUrl) {
     config(`mcp_servers.mini-office.url=${toml(mcpUrl)}`);
     // As ferramentas da equipe não pedem aprovação: delegar é o trabalho delas.
