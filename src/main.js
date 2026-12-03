@@ -2189,7 +2189,8 @@ ipcMain.handle('updates:install', async () => {
     cancelId: 1,
   });
   if (response !== 0) return { error: 'cancelled' };
-  const command = `${shellQuote(script)}${src.production ? ' --production' : ''}`;
+  const want = updates?.get()?.remote?.commit || '';
+  const command = `${shellQuote(script)}${src.production ? ' --production' : ''}${want ? ` --commit ${want}` : ''}`;
   const failed = async () => {
     await dialog.showMessageBox(win, { type: 'warning', message: t('updates.terminalFailed'), detail: t('updates.manualDetail') });
     return { error: 'failed' };

@@ -3,14 +3,20 @@
 # The app runs this in a new terminal window when you click "Update available".
 #   ./update.sh               dev build (like ./build.sh)
 #   ./update.sh --production  protected build (like ./build-production.sh)
+#   --commit <sha>            the commit the app saw on GitHub: stops if the pull doesnt bring it
 # It stops without changing anything if the repo is not on main or has uncommitted changes.
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$DIR" || exit 1
 
 EXTRA=""
-for arg in "$@"; do
-  [ "$arg" = --production ] && EXTRA="--production"
+WANT=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --production) EXTRA="--production" ;;
+    --commit) WANT="$2"; shift ;;
+  esac
+  shift
 done
 
 fail() {
@@ -30,6 +36,11 @@ BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" || fail "this folder is 
 
 echo "Downloading the last version of main..."
 git pull --ff-only origin main || fail "git pull failed (see above)."
+# The app checks main on GitHub, but this repo pulls from its own origin (it can be a local
+# copy). Without this check it would rebuild the same version and still show the update.
+if [ -n "$WANT" ] && ! git merge-base --is-ancestor "$WANT" HEAD 2>/dev/null; then
+  fail "the new version ($WANT) is not on origin yet. This repo pulls from $(git remote get-url origin), update that first."
+fi
 echo
 
 echo "Installing packages..."
