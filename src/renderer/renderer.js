@@ -2675,6 +2675,7 @@ const sLanguage = document.getElementById('s-language');
 const sVisibility = document.getElementById('s-visibility');
 const sNotesAccess = document.getElementById('s-notes-access');
 const sKeepAwake = document.getElementById('s-keep-awake');
+const sUpdateCheck = document.getElementById('s-update-check');
 const sWorktreeDefault = document.getElementById('s-worktree-default');
 const sWorktreeDir = document.getElementById('s-worktree-dir');
 const sBranchPrefix = document.getElementById('s-branch-prefix');
@@ -2767,6 +2768,7 @@ function fillSettingsForm(s) {
   sNotify.checked = s.notifications;
   sRemote.checked = s.remoteEnabled;
   sKeepAwake.checked = s.keepAwake;
+  sUpdateCheck.checked = s.updateCheck;
   sWorktreeDefault.checked = s.worktreeDefault;
   paintWorktreeDir(s.worktreeDir);
   sBranchPrefix.value = s.branchPrefix;
@@ -2833,6 +2835,7 @@ settingsForm.addEventListener('submit', async (ev) => {
       notifications: sNotify.checked,
       remoteEnabled: sRemote.checked,
       keepAwake: sKeepAwake.checked,
+      updateCheck: sUpdateCheck.checked,
       worktreeDefault: sWorktreeDefault.checked,
       worktreeDir: draftWorktreeDir,
       branchPrefix: sBranchPrefix.value,
@@ -4985,6 +4988,7 @@ window.api.onMemoryChanged((cwd) => {
 function relocalize(bundle) {
   i18n = bundle;
   applyI18n();
+  renderUpdates();
   bLadder.replaceChildren(); // a régua da aba Cérebro é remontada no idioma novo
   for (const agent of agents.values()) {
     const news = agent.item.querySelector('.news');
@@ -5018,6 +5022,53 @@ function relocalize(bundle) {
 
 window.api.onI18n(relocalize);
 
+// ---------- Updates ----------
+// The main process checks version.json on GitHub Pages (src/updates.js). With a newer main,
+// a button shows up in the top bar; it starts the update. Settings > About has the details.
+
+const updateBadge = document.getElementById('update-badge');
+const updatesStatus = document.getElementById('updates-status');
+const updatesCheckBtn = document.getElementById('updates-check');
+const updatesChangesBtn = document.getElementById('updates-changes');
+const updatesInstallBtn = document.getElementById('updates-install');
+let updatesState = null;
+
+const shortWhen = (iso) => new Date(iso).toLocaleString(i18n.locale, { dateStyle: 'short', timeStyle: 'short' });
+
+function renderUpdates() {
+  const u = updatesState;
+  const local = u?.local;
+  document.getElementById('about-build').textContent = local?.commit
+    ? `${local.commit} · ${shortWhen(local.committedAt || local.at)}`
+    : t('updates.unknownBuild');
+  updateBadge.classList.toggle('hidden', !u?.available);
+  updatesChangesBtn.classList.toggle('hidden', !u?.available);
+  updatesInstallBtn.classList.toggle('hidden', !u?.available);
+  updatesCheckBtn.disabled = !!u?.checking;
+  updatesStatus.classList.toggle('available', !!u?.available);
+  if (!u) return (updatesStatus.textContent = '');
+  if (u.checking) updatesStatus.textContent = t('updates.checking');
+  else if (u.available) {
+    const r = u.remote;
+    const what = r.title ? (r.pr ? `${r.title} (#${r.pr})` : r.title) : r.commit;
+    updatesStatus.textContent = t('updates.available', { what, when: shortWhen(r.at) });
+    if (r.branch) updatesStatus.textContent += ` ${t('updates.branch', { branch: r.branch })}`;
+  } else if (u.error) updatesStatus.textContent = t('updates.error');
+  else if (u.checkedAt) updatesStatus.textContent = t('updates.upToDate', { when: shortWhen(u.checkedAt) });
+  else updatesStatus.textContent = u.enabled ? t('updates.notYet') : t('updates.off');
+}
+
+window.api.onUpdates((state) => {
+  updatesState = state;
+  renderUpdates();
+});
+
+// Asks first (in the main process), then a terminal pulls, builds and reopens the app.
+updateBadge.addEventListener('click', () => window.api.installUpdate());
+updatesInstallBtn.addEventListener('click', () => window.api.installUpdate());
+updatesCheckBtn.addEventListener('click', () => window.api.checkUpdates());
+updatesChangesBtn.addEventListener('click', () => updatesState?.url && window.api.openExternal(updatesState.url));
+
 // O conjunto só muda de vez em quando; refazer a lista a cada card repintaria o quadro à toa.
 window.api.onPendingOffices((cwds) => {
   const changed = cwds.length !== pendingOffices.size || cwds.some((cwd) => !pendingOffices.has(cwd));
@@ -5033,6 +5084,8 @@ window.api.onPendingOffices((cwds) => {
   const about = await window.api.getAbout();
   document.getElementById('about-author').textContent = about.author;
   document.getElementById('about-version').textContent = about.version;
+  updatesState = await window.api.getUpdates();
+  renderUpdates();
   usageState = await window.api.getUsage();
   renderUsage();
   await loadMe();

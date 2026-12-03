@@ -40,6 +40,7 @@ const { keysTo } = require('./menu');
 const remote = require('./remote');
 const { createUploads } = require('./uploads');
 const { createRemoteUi } = require('./remote-ui');
+const { createUpdateChecker } = require('./updates');
 const QRCode = require('qrcode');
 const pages = require('./pages');
 const { htmlFiles, createArtifactIndex } = require('./artifacts');
@@ -100,6 +101,7 @@ const SETTINGS_DEFAULTS = {
   dockBounce: true,
   dockBadge: true,
   keepAwake: false, // não deixa o Mac dormir com tarefa recorrente ou gatilho ativo
+  updateCheck: true, // checks version.json on GitHub Pages for a newer main (src/updates.js)
   remoteEnabled: false, // acesso pelo celular
   checkpoints: true, // foto da pasta de trabalho a cada pedido
   checkpointsKeep: 40,
@@ -144,6 +146,7 @@ function cleanSettings(raw, base) {
   bool('dockBadge');
   bool('remoteEnabled');
   bool('keepAwake');
+  bool('updateCheck');
   bool('checkpoints');
   num('checkpointsKeep', 5, 200);
   bool('worktreeDefault');
@@ -2099,7 +2102,74 @@ ipcMain.handle('settings:set', (_e, patch) => {
   updateKeepAwake();
   if (settings.language !== before) changeLanguage();
   applyRemote();
+  updates?.setEnabled(settings.updateCheck);
   return publicSettings();
+});
+
+// ---------- Updates: is there a newer main on GitHub? ----------
+
+let updates = null;
+
+function startUpdateCheck() {
+  updates = createUpdateChecker({
+    appDir: app.getAppPath(),
+    fetchFn: (url, opts) => net.fetch(url, opts),
+    enabled: settings.updateCheck,
+    onChange: (state) => send('updates:changed', state),
+  });
+  updates.start();
+}
+
+ipcMain.handle('updates:get', () => updates?.get() || null);
+ipcMain.handle('updates:check', () => updates?.check() || null);
+
+// Repo the app was built from (source.json, written by scripts/package.js). With `npm start`
+// the app runs from the repo itself.
+function updateSource() {
+  try {
+    const src = JSON.parse(fs.readFileSync(path.join(app.getAppPath(), 'source.json'), 'utf8'));
+    if (typeof src.repo === 'string') return { repo: src.repo, production: src.production === true };
+  } catch {}
+  return app.isPackaged ? null : { repo: app.getAppPath(), production: false };
+}
+
+// "Update available": asks first, then opens a terminal running update.sh (pull, npm install,
+// build.sh, which closes this app and reopens the new one).
+ipcMain.handle('updates:install', async () => {
+  const src = updateSource();
+  const script = src && path.join(src.repo, 'update.sh');
+  if (process.platform === 'win32' || !script || !fs.existsSync(script)) {
+    await dialog.showMessageBox(win, { type: 'info', message: t('updates.manualTitle'), detail: t('updates.manualDetail') });
+    return { error: 'manual' };
+  }
+  const working = [...running.keys()].length;
+  const detail = [t('updates.confirmDetail'), working ? t('updates.confirmRunning', { count: working }) : ''].filter(Boolean).join('\n\n');
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'question',
+    message: t('updates.confirmTitle'),
+    detail,
+    buttons: [t('updates.confirmOk'), t('form.cancel')],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  if (response !== 0) return { error: 'cancelled' };
+  const command = `${shellQuote(script)}${src.production ? ' --production' : ''}`;
+  const failed = async () => {
+    await dialog.showMessageBox(win, { type: 'warning', message: t('updates.terminalFailed'), detail: t('updates.manualDetail') });
+    return { error: 'failed' };
+  };
+  if (!platform.isMac) {
+    const term = platform.linuxTerminal(command, { env: shellEnv(), quote: shellQuote });
+    if (!term) return failed();
+    return new Promise((resolve) => {
+      const child = execFile(term.file, term.args, { env: shellEnv(), cwd: src.repo }, () => {});
+      child.once('error', () => resolve(failed()));
+      child.once('spawn', () => resolve({ ok: true }));
+    });
+  }
+  // The command goes as an argument, never inside the AppleScript text.
+  const apple = 'on run argv\ntell application "Terminal"\ndo script (item 1 of argv)\nactivate\nend tell\nend run';
+  return new Promise((resolve) => execFile('osascript', ['-e', apple, command], (err) => resolve(err ? failed() : { ok: true })));
 });
 
 // Textos da interface no idioma escolhido (com o inglês por baixo).
@@ -4105,6 +4175,7 @@ app.whenReady().then(async () => {
   setTimeout(pollJira, 8000);
   setInterval(pollJira, JIRA_POLL_MS);
   updateKeepAwake();
+  startUpdateCheck();
   if (SMOKE) runSmoke();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

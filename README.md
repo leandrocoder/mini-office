@@ -707,6 +707,26 @@ if any is missing.
 The text the app sends to Claude along with the agent's instructions (`persona.*`) also follows the
 chosen language.
 
+## Updates
+
+Every 3 hours (and 20 seconds after opening) the app reads
+`https://leandrocoder.github.io/mini-office/version.json`. The Pages workflow
+(`.github/workflows/pages.yml`) runs on every push to main and `scripts/build-site.js` writes that
+file with the last commit on main: date, short hash, and the PR title, number and branch when it was
+a merged PR. The app compares it with the commit it was built from (`committedAt` in the
+`build.json` written by `scripts/package.js`, or `git log` when running with `npm start`). When main
+is newer, an "Update available" button shows up on the right of the top bar. Settings → About shows
+what changed, a "See changes" link to the GitHub compare page and a "Check now" button. The check can
+be turned off there. The code is in `src/updates.js`.
+
+Clicking "Update available" (or "Update now" in Settings → About) asks first, then opens a new
+terminal window running `./update.sh` in the repo the app was built from (`source.json`, written by
+`scripts/package.js`). It stops without changing anything if the repo isn't on main or has
+uncommitted changes. Otherwise it runs `git pull --ff-only`, `npm install` and `./build.sh --run`,
+which closes the app, builds, installs and reopens it. A production build updates with
+`--production`. On Windows, or when the repo can't be found, the app only explains how to update by
+hand. You can also run `./update.sh` yourself.
+
 ## Settings
 
 The ⚙︎ at the top of the list (or `⌘,`) opens the app settings:
@@ -742,6 +762,7 @@ Initial setting values (applies to whatever wasn't changed on the settings scree
 - `src/i18n.js` and `src/locales/*.json`: app languages
 - `scripts/check-i18n.js`: checks that all languages have the same keys
 - `src/mcp.js`: minimal MCP server for the team tools
+- `src/updates.js`: checks `version.json` on GitHub Pages and tells the window when main is newer
 - `src/remote.js`, `src/remote-ui.js` and `src/remote/`: server, loader (`src/remote/`) and UI (`src/remote/ui`) for phone access
 - `src/tokens.js`, `src/checkpoints.js`, `src/triggers.js`, `src/search.js`: usage, checkpoints, GitHub triggers and history search
 - `src/runs.js`: tracked runs (card status and the `send_task` reply)

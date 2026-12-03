@@ -41,6 +41,31 @@ try {
 const appFile = path.join(app, 'loader.js');
 fs.writeFileSync(appFile, fs.readFileSync(appFile, 'utf8').replace('__SITE_BUILD__', `${new Date().toISOString()}|${commit}`));
 
+// version.json: the last commit on main. The desktop app checks it to show that there is an
+// update (src/updates.js). A merged PR shows its title and branch.
+function versionInfo() {
+  const git = (args) => execSync(`git ${args}`, { cwd: root }).toString();
+  const [hash, at, subject, ...body] = git('log -1 --format=%h%n%cI%n%s%n%b').split('\n');
+  const info = { at, commit: hash, title: subject.trim(), branch: '', pr: null };
+  const merge = subject.match(/^Merge pull request #(\d+) from ([^\s]+)/);
+  const squash = subject.match(/^(.*) \(#(\d+)\)$/);
+  if (merge) {
+    info.pr = Number(merge[1]);
+    info.branch = merge[2].replace(/^[^/]+\//, '');
+    info.title = body.find((l) => l.trim())?.trim() || info.title;
+  } else if (squash) {
+    info.title = squash[1];
+    info.pr = Number(squash[2]);
+  }
+  return info;
+}
+try {
+  fs.writeFileSync(path.join(out, 'version.json'), JSON.stringify(versionInfo()));
+} catch (err) {
+  console.error('could not write version.json:', err.message);
+  process.exit(1);
+}
+
 // O código da página do celular é público no Pages: vai ofuscado.
 const JavaScriptObfuscator = require('javascript-obfuscator');
 for (const name of ['loader.js', 'rtc.js']) {

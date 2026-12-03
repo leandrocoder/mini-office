@@ -42,6 +42,10 @@
         </div>
       </div>
       <div class="tb-right">
+        <button id="update-badge" class="tb-update hidden" type="button" data-i18n-title="updates.badgeTitle">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4" /></svg>
+          <span data-i18n="updates.badge"></span>
+        </button>
       </div>
     </header>
 
@@ -794,7 +798,20 @@
             <dd id="about-author"></dd>
             <dt data-i18n="settings.aboutVersion"></dt>
             <dd id="about-version"></dd>
+            <dt data-i18n="updates.build"></dt>
+            <dd id="about-build"></dd>
           </dl>
+          <h3 class="about-updates-title" data-i18n="updates.title"></h3>
+          <div id="about-updates" class="about-updates">
+            <p id="updates-status" class="updates-status"></p>
+            <div class="updates-actions">
+              <button type="button" id="updates-check" data-i18n="updates.checkNow"></button>
+              <button type="button" id="updates-install" class="primary hidden" data-i18n="updates.installNow"></button>
+              <button type="button" id="updates-changes" class="hidden" data-i18n="updates.seeChanges"></button>
+            </div>
+          </div>
+          <label class="check"><input id="s-update-check" type="checkbox" /> <span data-i18n="updates.auto"></span></label>
+          <p class="hint" data-i18n="updates.hint"></p>
         </section>
         </div>
 

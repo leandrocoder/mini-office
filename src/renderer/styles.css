@@ -2176,6 +2176,61 @@ button.sb-item[aria-expanded='true'] {
   color: var(--text);
 }
 
+.about-updates-title {
+  margin: 22px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.updates-status {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.updates-status.available {
+  color: var(--text);
+}
+
+.updates-actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+/* Top bar: shows up only when main has a newer version. */
+.tb-update {
+  -webkit-app-region: no-drag;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px 0 8px;
+  border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok);
+  font-size: 12px;
+}
+
+.tb-update svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tb-update:hover {
+  background: color-mix(in srgb, var(--ok) 24%, transparent);
+}
+
+.tb-update.hidden {
+  display: none;
+}
+
 .dialog button.link {
   background: transparent;
   border-color: transparent;

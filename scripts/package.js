@@ -60,17 +60,21 @@ function obfuscate(file) {
 // Hora e commit do build, mostrados no fim da página do celular (ver src/remote-ui.js).
 function writeUiBuild(file) {
   let commit = '';
+  let committedAt = ''; // commit date: the update check compares it with main (src/updates.js)
   try {
     commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root }).toString().trim();
+    committedAt = execFileSync('git', ['log', '-1', '--format=%cI'], { cwd: root }).toString().trim();
     if (execFileSync('git', ['status', '--porcelain'], { cwd: root }).toString().trim()) commit += '+';
   } catch {}
-  fs.writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), commit }));
+  fs.writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), commit, committedAt }));
 }
 
 async function prepare({ buildPath }) {
   const at = (p) => path.join(buildPath, p);
   for (const f of DROP) fs.rmSync(at(f), { force: true });
   writeUiBuild(at('src/remote/ui/build.json'));
+  // Where the app was built from: "Update available" runs update.sh in this repo (src/main.js).
+  fs.writeFileSync(at('source.json'), JSON.stringify({ repo: root, production: PRODUCTION }));
   if (!PRODUCTION) {
     // Build de dev: diz ao app onde fica o repositório (só o build de dev tem este arquivo).
     fs.writeFileSync(at('dev.json'), JSON.stringify({ uiDir: path.join(root, 'src', 'remote', 'ui') }));

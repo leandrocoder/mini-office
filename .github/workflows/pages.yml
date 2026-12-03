@@ -1,17 +1,11 @@
 name: Deploy site to GitHub Pages
 
-# Publishes docs/ (landing page) and the phone page loader (src/remote) at /app/.
-# The phone UI (src/remote/ui) ships inside the Mac app, so it doesnt trigger a deploy.
+# Publishes docs/ (landing page), the phone page loader (src/remote) at /app/ and
+# version.json (the last commit on main). Runs on every push to main, because the desktop
+# app checks version.json to show that there is an update (src/updates.js).
 on:
   push:
     branches: [main]
-    paths:
-      - docs/**
-      - src/remote/**
-      - '!src/remote/ui/**'
-      - build/icon.png
-      - scripts/build-site.js
-      - .github/workflows/pages.yml
   workflow_dispatch:
 
 permissions:
