@@ -35,6 +35,7 @@ const prs = require('./prs');
 const search = require('./search');
 const mcpAccess = require('./mcp-access');
 const toolRules = require('./tool-rules');
+const skills = require('./skills');
 const { createRuns, lastAssistantText, clip } = require('./runs');
 const { keysTo } = require('./menu');
 const remote = require('./remote');
@@ -256,6 +257,7 @@ function publicAgent(a) {
     effort: a.effort || '',
     command: a.command || '',
     toolRules: a.toolRules || [],
+    skills: a.skills || null,
     // Modelo e effort que ele tinha na outra ferramenta, para o formulário oferecer de volta.
     parked: Object.fromEntries(
       Object.entries(a.parked || {}).map(([provider, p]) => [provider, { model: p.model || '', effort: p.effort || '' }]),
@@ -413,7 +415,7 @@ function mcpConfig(agent) {
 
 // Hooks que avisam o Mini Office do que o agente está fazendo. A saída vai
 // para /dev/null: no UserPromptSubmit ela entraria no contexto do Claude.
-function hookSettings(agent) {
+function hookSettings(agent, skillSession = {}) {
   const command = `curl -s -m 2 -o /dev/null -X POST -H 'Content-Type: application/json' --data-binary @- ${hookUrl(agent)} >/dev/null 2>&1 || true`;
   const hook = [{ hooks: [{ type: 'command', command }] }];
   const toolHook = [{ matcher: '*', hooks: [{ type: 'command', command }] }];
@@ -421,7 +423,7 @@ function hookSettings(agent) {
   const { deny: mcpDeny = [], disabledMcpjsonServers } = mcpAccess.blockSettings(mcpAccess.deniedFor(offices[agent.cwd]?.mcpAccess, agent.id));
   // Bloqueios de ferramentas: os do escritório mais os do agente.
   const ruleDeny = toolRules.rulesFor(offices[agent.cwd], agent);
-  const deny = [...new Set([...mcpDeny, ...ruleDeny])];
+  const deny = [...new Set([...mcpDeny, ...ruleDeny, ...(skillSession.deny || [])])];
   return JSON.stringify({
     // As ferramentas da equipe não pedem aprovação: delegar é o trabalho delas.
     permissions: {
@@ -432,6 +434,9 @@ function hookSettings(agent) {
       additionalDirectories: [uploads().ensureDir(agent.id), ensureArtifactsDir(agent)],
     },
     ...(disabledMcpjsonServers ? { disabledMcpjsonServers } : {}),
+    // Plugins e skills ligados ou desligados no escritório ou no agente (ver skills.js).
+    ...(Object.keys(skillSession.enabledPlugins || {}).length ? { enabledPlugins: skillSession.enabledPlugins } : {}),
+    ...(Object.keys(skillSession.skillOverrides || {}).length ? { skillOverrides: skillSession.skillOverrides } : {}),
     disableAgentView: true, // a sessão fica neste terminal (ver CLAUDE_CODE_DISABLE_AGENT_VIEW)
     hooks: {
       SessionStart: hook,
@@ -563,6 +568,35 @@ function statusLineSetting() {
   };
 }
 
+// ---------- Skills e plugins ----------
+
+const skillLibraryDir = () => path.join(dataDir, 'skills');
+const agentSkillsDir = (agent) => path.join(dataDir, 'agent-skills', agent.id);
+const agentSkills = (agent) => skills.effective(offices[agent.cwd], agent);
+
+// Plugin local com as skills da biblioteca do agente e o que muda nos instalados.
+function claudeSkills(agent) {
+  try {
+    return skills.claudeSession(agentSkills(agent), skillLibraryDir(), agentSkillsDir(agent));
+  } catch (err) {
+    console.warn('[skills] não montou o plugin', err.message);
+    return {};
+  }
+}
+
+// Copia para o Codex as skills da biblioteca que os agentes dele usam. Devolve os nomes.
+function syncCodexSkills() {
+  const names = agents.filter((a) => providerOf(a) === 'codex').flatMap((a) => agentSkills(a).library);
+  try {
+    return skills.syncCodex(skillLibraryDir(), [...codexHomes()], names);
+  } catch (err) {
+    console.warn('[skills] não copiou para o Codex', err.message);
+    return [];
+  }
+}
+
+const codexSkills = (agent) => skills.codexConfig(agentSkills(agent), syncCodexSkills());
+
 // Modelo e effort escolhidos no formulário ('' = padrão da ferramenta).
 const pick = (v, list) => (list.includes(v) ? v : '');
 
@@ -571,7 +605,9 @@ function claudeArgs(agent, resume) {
   const args = ['-n', agent.name];
   if (agent.model) args.push('--model', agent.model);
   if (agent.effort) args.push('--effort', agent.effort);
-  if (hookPort) args.push('--settings', hookSettings(agent), '--mcp-config', mcpConfig(agent));
+  const skillSession = claudeSkills(agent);
+  if (skillSession.pluginDir) args.push('--plugin-dir', skillSession.pluginDir);
+  if (hookPort) args.push('--settings', hookSettings(agent, skillSession), '--mcp-config', mcpConfig(agent));
   const persona = buildPersona(agent);
   if (persona) args.push('--append-system-prompt', persona);
 
@@ -606,6 +642,7 @@ function codexAgentArgs(agent, resume) {
     persona: buildPersona(agent),
     resumeId,
     mcpUrl: hookPort ? mcpUrl(agent) : null,
+    skillsConfig: codexSkills(agent),
   });
   return args.map(shellQuote).join(' ');
 }
@@ -2250,17 +2287,29 @@ ipcMain.handle('offices:update', (_e, cwd, patch) => {
   const here = agents.filter((a) => a.cwd === cwd);
   const blocked = (a) => [mcpAccess.deniedFor(office.mcpAccess, a.id).join(), toolRules.rulesFor(office, a).join()].join('|');
   const before = new Map(here.map((a) => [a.id, blocked(a)]));
+  const skillSig = (a) => skills.signature(skills.effective(office, a));
+  const beforeSkills = new Map(here.map((a) => [a.id, skillSig(a)]));
   if (patch.mcpAccess !== undefined) office.mcpAccess = mcpAccess.cleanAccess(patch.mcpAccess, here.map((a) => a.id));
   if (patch.toolRules !== undefined) {
     const rules = toolRules.cleanRules(patch.toolRules);
     if (rules.length) office.toolRules = rules;
     else delete office.toolRules;
   }
+  if (patch.skills !== undefined) {
+    const config = skills.cleanConfig(patch.skills);
+    if (config) office.skills = config;
+    else delete office.skills;
+  }
   // Regras importadas do .claude/settings.json da pasta: saem de lá (agora valem só pelo escritório).
   const { changed: projectChanged, error: projectError } = dropFromProject(cwd, patch.removeFromProject);
   // Quem está trabalhando só pega a mudança ao reiniciar.
   const affected = here
-    .filter((a) => running.has(a.id) && providerOf(a) === 'claude' && (projectChanged || before.get(a.id) !== blocked(a)))
+    .filter(
+      (a) =>
+        running.has(a.id) &&
+        ((providerOf(a) === 'claude' && (projectChanged || before.get(a.id) !== blocked(a))) ||
+          (providerOf(a) !== 'custom' && beforeSkills.get(a.id) !== skillSig(a))),
+    )
     .map((a) => a.id);
   if (patch.setupScript !== undefined) office.setupScript = String(patch.setupScript).trim().slice(0, 4000);
   if (patch.runScript !== undefined) office.runScript = String(patch.runScript).trim().slice(0, 1000);
@@ -2291,6 +2340,7 @@ ipcMain.handle('offices:update', (_e, cwd, patch) => {
   }
   offices[cwd] = office;
   saveAgents();
+  if (patch.skills !== undefined) syncCodexSkills();
   return { office, affected, projectError };
 });
 
@@ -2319,6 +2369,51 @@ const runningClaudeIn = (cwd, except) =>
 ipcMain.handle('rules:project', (_e, cwd) => (typeof cwd === 'string' && cwd ? toolRules.projectDeny(cwd) : []));
 
 ipcMain.handle('mcp:servers', (_e, cwd) => (typeof cwd === 'string' && cwd ? mcpAccess.listServers(cwd, claudeJsonFiles()) : []));
+
+// ---------- Biblioteca de skills ----------
+
+ipcMain.handle('skills:library', () => skills.listLibrary(skillLibraryDir()));
+
+// Plugins e skills que as sessões desta pasta já recebem do Claude Code e do Codex.
+ipcMain.handle('skills:installed', (_e, cwd) =>
+  skills.listInstalled({
+    cwd: typeof cwd === 'string' && cwd ? cwd : null,
+    claudeDirs: [...claudeConfigDirs()].filter((d) => !d.endsWith('.json')),
+    codexHomes: [...codexHomes()],
+    home: os.homedir(),
+  }),
+);
+
+// Troca o nome da skill nas escolhas dos escritórios e dos agentes (null = tira).
+function renameSkillEverywhere(from, to) {
+  const fix = (holder) => {
+    const config = skills.cleanConfig(holder.skills);
+    if (!config || !config.library.includes(from)) return;
+    config.library = [...new Set(config.library.map((n) => (n === from ? to : n)).filter(Boolean))];
+    const clean = skills.cleanConfig(config);
+    if (clean) holder.skills = clean;
+    else delete holder.skills;
+  };
+  Object.values(offices).forEach(fix);
+  agents.forEach(fix);
+  saveAgents();
+}
+
+ipcMain.handle('skills:save', (_e, skill) => {
+  const result = skills.saveSkill(skillLibraryDir(), skill || {});
+  if (result.skill && skill.previous && skill.previous !== result.skill.name) renameSkillEverywhere(skill.previous, result.skill.name);
+  if (result.skill) syncCodexSkills();
+  return result;
+});
+
+ipcMain.handle('skills:delete', (_e, name) => {
+  const removed = skills.deleteSkill(skillLibraryDir(), String(name));
+  if (removed) {
+    renameSkillEverywhere(String(name), null);
+    syncCodexSkills();
+  }
+  return removed;
+});
 
 // A pasta do escritório foi renomeada ou movida: passa os agentes, os dados do escritório
 // e o histórico do Claude Code para o caminho novo.
@@ -2374,7 +2469,7 @@ ipcMain.handle('agents:codexModels', () => providers.codexModels(codexHomes()));
 
 ipcMain.handle('agents:create', (_e, def) => createAgent(def));
 
-async function createAgent({ name, cwd, profession, instructions, appearance, provider, model, effort, isolated, command, toolRules: rules, removeFromProject }) {
+async function createAgent({ name, cwd, profession, instructions, appearance, provider, model, effort, isolated, command, toolRules: rules, skills: skillConfig, removeFromProject }) {
   const chosen = pick(provider, PROVIDERS) || 'claude';
   const agent = {
     id: crypto.randomUUID(),
@@ -2392,6 +2487,8 @@ async function createAgent({ name, cwd, profession, instructions, appearance, pr
   };
   const ownRules = toolRules.cleanRules(rules);
   if (ownRules.length) agent.toolRules = ownRules;
+  const ownSkills = skills.cleanConfig(skillConfig);
+  if (ownSkills) agent.skills = ownSkills;
   const project = dropFromProject(cwd, removeFromProject);
   const worktreeError = isolated ? await setIsolation(agent, true) : null;
   agents.push(agent);
@@ -2423,6 +2520,8 @@ async function updateAgent(id, patch) {
   if (moved) agent.sessionId = null;
   const command = patch.command !== undefined ? String(patch.command).trim().slice(0, 1000) : agent.command || '';
   const ownRules = patch.toolRules !== undefined ? toolRules.cleanRules(patch.toolRules) : agent.toolRules || [];
+  const ownSkills = patch.skills !== undefined ? skills.cleanConfig(patch.skills) : skills.cleanConfig(agent.skills);
+  const skillsChanged = JSON.stringify(ownSkills) !== JSON.stringify(skills.cleanConfig(agent.skills));
   const project = dropFromProject(agent.cwd, patch.removeFromProject);
   const needsRestart =
     running.has(id) &&
@@ -2430,6 +2529,7 @@ async function updateAgent(id, patch) {
       moved ||
       (agent.command || '') !== command ||
       (agent.toolRules || []).join('\n') !== ownRules.join('\n') ||
+      skillsChanged ||
       project.changed ||
       agent.name !== name ||
       agent.instructions !== instructions ||
@@ -2445,8 +2545,11 @@ async function updateAgent(id, patch) {
   agent.command = command;
   if (ownRules.length) agent.toolRules = ownRules;
   else delete agent.toolRules;
+  if (ownSkills) agent.skills = ownSkills;
+  else delete agent.skills;
   if (patch.appearance) agent.appearance = patch.appearance;
   saveAgents();
+  if (skillsChanged || switching) syncCodexSkills();
   const affected = project.changed ? runningClaudeIn(agent.cwd, id) : [];
   return { agent: publicAgent(agent), needsRestart, worktreeError, affected, projectError: project.error };
 }
@@ -3480,8 +3583,10 @@ ipcMain.handle('agents:delete', async (_e, id) => {
     delete card.startedAt;
   }
   agents = agents.filter((a) => a.id !== id);
+  if (leaving) fs.rmSync(agentSkillsDir(leaving), { recursive: true, force: true });
   screens.close(id);
   saveAgents();
+  if (leaving && providerOf(leaving) === 'codex') syncCodexSkills();
   remoteAgentsChanged();
 });
 

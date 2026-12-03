@@ -283,6 +283,7 @@
               <button type="button" role="tab" data-tab="identity" class="on" data-i18n="form.tab.identity"></button>
               <button type="button" role="tab" data-tab="limits" data-i18n="form.tab.limits"></button>
               <button type="button" role="tab" data-tab="brain" data-i18n="form.tab.brain"></button>
+              <button type="button" role="tab" data-tab="skills" data-i18n="form.tab.skills"></button>
             </nav>
 
             <div class="page-body">
@@ -327,6 +328,15 @@
                 <textarea id="f-rules" class="mono rules-box" rows="6" spellcheck="false" data-i18n-placeholder="officeForm.rulesPlaceholder"></textarea>
                 <button type="button" id="f-rules-import" class="link rules-import" hidden></button>
                 <p class="hint" id="f-rules-hint"></p>
+              </section>
+
+              <section class="settings-pane hidden" data-pane="skills">
+                <label data-i18n="skills.library"></label>
+                <div id="f-skills-library" class="mcp-list"></div>
+                <p class="hint" data-i18n="skills.agentLibraryHint"></p>
+                <label data-i18n="skills.installed"></label>
+                <div id="f-skills-installed" class="mcp-list"></div>
+                <p class="hint" data-i18n="skills.agentInstalledHint"></p>
               </section>
 
               <section class="settings-pane hidden" data-pane="brain">
@@ -581,6 +591,13 @@
         <textarea id="o-rules" rows="5" spellcheck="false" class="mono rules-box" data-i18n-placeholder="officeForm.rulesPlaceholder"></textarea>
         <button type="button" id="o-rules-import" class="link rules-import" hidden></button>
         <p class="hint" data-i18n="officeForm.rulesHint"></p>
+
+        <label data-i18n="skills.library"></label>
+        <div id="o-skills-library" class="mcp-list"></div>
+        <p class="hint" data-i18n="skills.officeLibraryHint"></p>
+        <label data-i18n="skills.installed"></label>
+        <div id="o-skills-installed" class="mcp-list"></div>
+        <p class="hint" data-i18n="skills.officeInstalledHint"></p>
         </div>
 
         <div class="form-actions page-foot">
@@ -626,6 +643,7 @@
         <nav class="settings-tabs page-tabs" role="tablist">
           <button type="button" role="tab" data-tab="general" class="on" data-i18n="settings.tab.general"></button>
           <button type="button" role="tab" data-tab="agents" data-i18n="settings.tab.agents"></button>
+          <button type="button" role="tab" data-tab="skills" data-i18n="settings.tab.skills"></button>
           <button type="button" role="tab" data-tab="terminal" data-i18n="settings.tab.terminal"></button>
           <button type="button" role="tab" data-tab="alerts" data-i18n="settings.tab.alerts"></button>
           <button type="button" role="tab" data-tab="git" data-i18n="settings.tab.git"></button>
@@ -705,6 +723,28 @@
             </div>
           </div>
           <p class="hint" data-i18n="settings.defaultsHint"></p>
+        </section>
+
+        <section class="settings-pane hidden" data-pane="skills">
+          <p class="hint" data-i18n="skills.settingsHint"></p>
+          <div id="s-skills" class="mcp-list"></div>
+          <button type="button" id="s-skill-new" data-i18n="skills.new"></button>
+          <div id="s-skill-editor" class="skill-editor" hidden>
+            <label for="s-skill-name" data-i18n="skills.name"></label>
+            <input id="s-skill-name" type="text" class="mono" maxlength="64" spellcheck="false" data-i18n-placeholder="skills.namePlaceholder" />
+            <p class="hint" data-i18n="skills.nameHint"></p>
+            <label for="s-skill-description" data-i18n="skills.description"></label>
+            <input id="s-skill-description" type="text" maxlength="1000" data-i18n-placeholder="skills.descriptionPlaceholder" />
+            <p class="hint" data-i18n="skills.descriptionHint"></p>
+            <label for="s-skill-body" data-i18n="skills.body"></label>
+            <textarea id="s-skill-body" rows="12" class="mono" spellcheck="false" data-i18n-placeholder="skills.bodyPlaceholder"></textarea>
+            <div class="skill-editor-actions">
+              <button type="button" id="s-skill-delete" class="danger" data-i18n="skills.delete"></button>
+              <span class="spacer"></span>
+              <button type="button" id="s-skill-cancel" data-i18n="form.cancel"></button>
+              <button type="button" id="s-skill-save" class="primary" data-i18n="skills.save"></button>
+            </div>
+          </div>
         </section>
 
         <section class="settings-pane hidden" data-pane="terminal">

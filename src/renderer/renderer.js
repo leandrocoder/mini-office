@@ -1716,7 +1716,10 @@ function showFormProvider(provider) {
   paintFormLevel();
 }
 
-fProvider.addEventListener('change', () => showFormProvider(fProvider.value));
+fProvider.addEventListener('change', () => {
+  showFormProvider(fProvider.value);
+  paintAgentSkills();
+});
 const fSave = document.getElementById('f-save');
 const fDelete = document.getElementById('f-delete');
 
@@ -1852,6 +1855,8 @@ function openForm(id = null, presetCwd = null) {
   fRules.value = (def?.toolRules || []).join('\n');
   agentRulesImport.reset(formCwd);
   paintAgentRulesHint();
+  draftAgentSkills = cloneSkills(def?.skills);
+  loadAgentSkills(formCwd);
   fDelete.hidden = !def;
   fHint.textContent = def ? t('form.editHint') : '';
   paintCard();
@@ -1937,6 +1942,7 @@ fPick.addEventListener('click', async () => {
   paintIsolation();
   agentRulesImport.reset(picked);
   paintAgentRulesHint();
+  loadAgentSkills(picked);
   if (!fName.value.trim()) fName.value = basename(picked);
 });
 
@@ -1984,6 +1990,7 @@ form.addEventListener('submit', async (ev) => {
       isolated: fIsolated.checked,
       command: fCommand.value,
       toolRules: fRules.value,
+      skills: draftAgentSkills,
       removeFromProject,
     });
     const agent = agents.get(id);
@@ -2013,6 +2020,7 @@ form.addEventListener('submit', async (ev) => {
       isolated: fIsolated.checked,
       command: fCommand.value,
       toolRules: fRules.value,
+      skills: draftAgentSkills,
       removeFromProject,
     });
     if (def.projectError) alert(t('officeForm.rulesProjectError'));
@@ -2504,6 +2512,8 @@ function openOfficeForm(cwd) {
   loadMcpServers(cwd);
   oRules.value = (office.toolRules || []).join('\n');
   officeRulesImport.reset(cwd);
+  draftOfficeSkills = cloneSkills(office.skills);
+  loadOfficeSkills(cwd);
   openPage(officeModal);
   oName.focus();
   oName.select();
@@ -2609,6 +2619,213 @@ function rulesImporter(textarea, button, label) {
 const officeRulesImport = rulesImporter(oRules, document.getElementById('o-rules-import'), 'officeForm.rulesImport');
 const agentRulesImport = rulesImporter(fRules, document.getElementById('f-rules-import'), 'form.rulesImport');
 
+// ---------- Skills e plugins ----------
+// Biblioteca (skills escritas no app, editadas nos Ajustes) e o que já está instalado no
+// Claude Code e no Codex. O escritório escolhe para todos; o agente soma ou muda só para ele.
+
+let skillLibrary = [];
+let draftOfficeSkills = { library: [], toggles: {} };
+let draftAgentSkills = { library: [], toggles: {} };
+let agentInstalled = [];
+const oSkillsLibrary = document.getElementById('o-skills-library');
+const oSkillsInstalled = document.getElementById('o-skills-installed');
+const fSkillsLibrary = document.getElementById('f-skills-library');
+const fSkillsInstalled = document.getElementById('f-skills-installed');
+
+const cloneSkills = (config) => ({ library: [...(config?.library || [])], toggles: { ...(config?.toggles || {}) } });
+const hintLine = (text) => Object.assign(document.createElement('p'), { className: 'hint', textContent: text });
+
+async function loadSkillLibrary() {
+  skillLibrary = await window.api.skillLibrary();
+  return skillLibrary;
+}
+
+// Nome e descrição de uma skill ou plugin, com uma etiqueta opcional.
+function skillText(name, description, tag) {
+  const box = document.createElement('span');
+  box.className = 'skill-text';
+  const title = Object.assign(document.createElement('span'), { className: 'mcp-name', textContent: name });
+  if (tag) title.append(Object.assign(document.createElement('span'), { className: 'skill-tag', textContent: tag }));
+  box.append(title);
+  if (description) box.append(Object.assign(document.createElement('span'), { className: 'skill-desc', textContent: description }));
+  return box;
+}
+
+// Uma caixa por skill da biblioteca. locked: as que já vêm do escritório.
+function renderSkillLibrary(box, draft, locked = []) {
+  if (!skillLibrary.length) return box.replaceChildren(hintLine(t('skills.libraryNone')));
+  box.replaceChildren(
+    ...skillLibrary.map((skill) => {
+      const row = document.createElement('label');
+      row.className = 'mcp-row skill-row';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      const fromOffice = locked.includes(skill.name);
+      input.checked = fromOffice || draft.library.includes(skill.name);
+      input.disabled = fromOffice;
+      input.addEventListener('change', () => {
+        const rest = draft.library.filter((n) => n !== skill.name);
+        draft.library = input.checked ? [...rest, skill.name] : rest;
+      });
+      row.append(input, skillText(skill.name, skill.description, fromOffice ? t('skills.fromOffice') : ''));
+      return row;
+    }),
+  );
+}
+
+// Um seletor por item instalado: como vem (baseState), ligado ou desligado.
+function renderInstalled(box, items, draft, baseState, baseKey, emptyKey = 'skills.installedNone') {
+  const list = [...items];
+  for (const id of Object.keys(draft.toggles)) {
+    if (list.some((i) => i.id === id) || !items.allKinds?.some((k) => id.startsWith(`${k}:`))) continue;
+    const [kind, ...rest] = id.split(':');
+    list.push({ id, kind, name: rest.join(':'), description: '', scope: 'gone', on: false });
+  }
+  if (!list.length) return box.replaceChildren(hintLine(t(emptyKey)));
+  box.replaceChildren(
+    ...list.map((item) => {
+      const row = document.createElement('div');
+      row.className = 'mcp-row';
+      const head = document.createElement('div');
+      head.className = 'mcp-head';
+      const where = document.createElement('span');
+      where.className = 'mcp-scope';
+      where.textContent = `${t(`skills.kind.${item.kind}`)} · ${t(`skills.scope.${item.scope}`)}`;
+      const mode = document.createElement('select');
+      const state = (on) => t(on ? 'skills.on' : 'skills.off');
+      mode.append(
+        new Option(t(baseKey, { state: state(baseState(item)) }), ''),
+        new Option(t('skills.forceOn'), 'on'),
+        new Option(t('skills.forceOff'), 'off'),
+      );
+      mode.value = item.id in draft.toggles ? (draft.toggles[item.id] ? 'on' : 'off') : '';
+      mode.addEventListener('change', () => {
+        if (mode.value) draft.toggles[item.id] = mode.value === 'on';
+        else delete draft.toggles[item.id];
+      });
+      head.append(skillText(item.name, item.description), where, mode);
+      row.append(head);
+      return row;
+    }),
+  );
+}
+
+const withKinds = (items, kinds) => Object.assign(items.filter((i) => kinds.includes(i.kind)), { allKinds: kinds });
+
+async function loadOfficeSkills(cwd) {
+  oSkillsLibrary.replaceChildren(hintLine(t('officeForm.mcpLoading')));
+  oSkillsInstalled.replaceChildren();
+  const [, installed] = await Promise.all([loadSkillLibrary(), window.api.installedSkills(cwd)]);
+  if (editingOffice !== cwd) return;
+  renderSkillLibrary(oSkillsLibrary, draftOfficeSkills);
+  renderInstalled(oSkillsInstalled, withKinds(installed, ['plugin', 'skill', 'codex']), draftOfficeSkills, (i) => i.on, 'skills.default');
+}
+
+async function loadAgentSkills(cwd) {
+  fSkillsLibrary.replaceChildren(hintLine(t('officeForm.mcpLoading')));
+  fSkillsInstalled.replaceChildren();
+  const [, installed] = await Promise.all([loadSkillLibrary(), cwd ? window.api.installedSkills(cwd) : []]);
+  if (formCwd !== cwd) return;
+  agentInstalled = installed;
+  paintAgentSkills();
+}
+
+// O que aparece depende da ferramenta: o Claude tem plugins e skills, o Codex só skills.
+function paintAgentSkills() {
+  const office = (formCwd && officeOf(formCwd).skills) || { library: [], toggles: {} };
+  renderSkillLibrary(fSkillsLibrary, draftAgentSkills, office.library || []);
+  const provider = fProvider.value;
+  const kinds = provider === 'codex' ? ['codex'] : provider === 'claude' ? ['plugin', 'skill'] : [];
+  const base = (item) => (item.id in (office.toggles || {}) ? office.toggles[item.id] : item.on);
+  renderInstalled(fSkillsInstalled, withKinds(agentInstalled, kinds), draftAgentSkills, base, 'skills.asOffice', kinds.length ? 'skills.installedNone' : 'skills.customNone');
+}
+
+// ---------- Biblioteca nos Ajustes ----------
+
+const sSkills = document.getElementById('s-skills');
+const sSkillEditor = document.getElementById('s-skill-editor');
+const sSkillName = document.getElementById('s-skill-name');
+const sSkillDescription = document.getElementById('s-skill-description');
+const sSkillBody = document.getElementById('s-skill-body');
+const sSkillDelete = document.getElementById('s-skill-delete');
+const sSkillNew = document.getElementById('s-skill-new');
+let editingSkill = null; // nome da skill aberta no editor ('' = nova)
+
+function renderSettingsSkills() {
+  if (!skillLibrary.length) return sSkills.replaceChildren(hintLine(t('skills.libraryEmpty')));
+  sSkills.replaceChildren(
+    ...skillLibrary.map((skill) => {
+      const row = document.createElement('div');
+      row.className = 'mcp-row skill-row';
+      const edit = Object.assign(document.createElement('button'), { type: 'button', textContent: t('skills.edit') });
+      edit.addEventListener('click', () => openSkillEditor(skill));
+      row.append(skillText(skill.name, skill.description), edit);
+      return row;
+    }),
+  );
+}
+
+function openSkillEditor(skill) {
+  editingSkill = skill ? skill.name : '';
+  sSkillName.value = skill?.name || '';
+  sSkillDescription.value = skill?.description || '';
+  sSkillBody.value = skill?.body || '';
+  sSkillDelete.hidden = !skill;
+  sSkillEditor.hidden = false;
+  sSkillNew.hidden = true;
+  sSkillName.focus();
+}
+
+function closeSkillEditor() {
+  editingSkill = null;
+  sSkillEditor.hidden = true;
+  sSkillNew.hidden = false;
+}
+
+sSkillNew.addEventListener('click', () => openSkillEditor(null));
+document.getElementById('s-skill-cancel').addEventListener('click', closeSkillEditor);
+
+// Enter num campo do editor não pode salvar os Ajustes.
+for (const input of [sSkillName, sSkillDescription]) {
+  input.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') ev.preventDefault();
+  });
+}
+
+document.getElementById('s-skill-save').addEventListener('click', async () => {
+  const result = await window.api.saveSkill({
+    name: sSkillName.value,
+    description: sSkillDescription.value,
+    body: sSkillBody.value,
+    previous: editingSkill || undefined,
+  });
+  if (result.error) {
+    alert(t(`skills.error.${result.error}`));
+    return (result.error === 'description' ? sSkillDescription : sSkillName).focus();
+  }
+  await reloadAfterSkillChange();
+  closeSkillEditor();
+});
+
+sSkillDelete.addEventListener('click', async () => {
+  if (!editingSkill || !confirm(t('skills.deleteConfirm', { name: editingSkill }))) return;
+  await window.api.deleteSkill(editingSkill);
+  await reloadAfterSkillChange();
+  closeSkillEditor();
+});
+
+// Renomear ou apagar muda as escolhas dos escritórios e agentes: busca de novo.
+async function reloadAfterSkillChange() {
+  await loadSkillLibrary();
+  renderSettingsSkills();
+  const { offices: fresh } = await window.api.listOffices();
+  Object.assign(offices, fresh);
+  for (const def of await window.api.listAgents()) {
+    const agent = agents.get(def.id);
+    if (agent) agent.def.skills = def.skills;
+  }
+}
+
 function closeOfficeForm() {
   officeModal.classList.add('hidden');
   editingOffice = null;
@@ -2637,6 +2854,7 @@ officeForm.addEventListener('submit', async (ev) => {
     look: draftRoom,
     mcpAccess: draftMcp,
     toolRules: oRules.value,
+    skills: draftOfficeSkills,
     removeFromProject: importedRules,
   });
   offices[cwd] = office;
@@ -2786,6 +3004,8 @@ function openSettings() {
   closeMenu();
   fillSettingsForm(settings);
   showSettingsTab('general');
+  closeSkillEditor();
+  loadSkillLibrary().then(renderSettingsSkills);
   window.api.remoteStatus().then(renderRemoteStatus);
   loadJiraSettings();
   openPage(settingsModal);

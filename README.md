@@ -302,6 +302,35 @@ E.g. in Nena's folder, who reads WhatsApp, the internet and terminal blocks live
 the other agents in the folder use the internet. Agents that are working need to restart for it to
 apply, and the app offers to restart right away.
 
+## Skills and plugins
+
+**Library** (Settings > Skills): skills written in the app, each with a name, a "when to use it"
+description and Markdown instructions. They are saved in `data/skills/<name>/SKILL.md`.
+
+Who gets what is picked on two levels, like tool blocks:
+
+- in the office details (✎), the checked library skills apply to **every agent in the folder**, and
+  each installed plugin or skill can be turned on or off for all of them;
+- in the agent's **Skills** tab, the agent adds more library skills and can change any installed item
+  just for themselves ("As in the office" keeps the office's choice).
+
+**Installed** items are what Claude Code or Codex already has: plugins from
+`~/.claude/plugins/installed_plugins.json`, skills in `~/.claude/skills/` and in the folder's
+`.claude/skills/`, and Codex skills in `~/.codex/skills/`, `~/.agents/skills/` and the folder's
+`.agents/skills/`. Your config files are not changed; everything applies only to the session:
+
+- **Claude**: the agent's library skills go into a local plugin built at every start
+  (`data/agent-skills/<agentId>/`, passed with `--plugin-dir`), so they show up as `/office:<name>`.
+  Plugins turned on or off go in `enabledPlugins` and skills in `skillOverrides` (plus a
+  `Skill(<name>)` deny when off), all in `--settings`.
+- **Codex**: it only reads skills from its own folders, so the app copies the library skills that some
+  Codex agent uses to `~/.codex/skills/mini-office-<name>/` (and removes them when nobody uses them).
+  Each Codex agent gets `-c skills.config=[...]` turning off the ones it doesn't have and the
+  installed ones turned off for it.
+- The "Other CLI" gets neither.
+
+Agents that are working need to restart for a change to apply; the app offers to restart.
+
 ## Token usage
 
 The off-duty screen and the phone show how much the agent spent today, in the last 7 days and in
@@ -493,6 +522,8 @@ data/
   artifacts/<agentId>/        pages the agents generate
   uploads/<agentId>/          files sent from the phone
   personas/<agentId>.md       "Other CLI" persona
+  skills/<name>/SKILL.md      skill library
+  agent-skills/<agentId>/     local plugin with the agent's skills (rebuilt at every start)
   worktrees/                  agent worktrees
   corrupt/                    files that could not be read
 ```

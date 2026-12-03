@@ -5722,3 +5722,75 @@ canvas.confetti {
   font-size: 12px;
   color: var(--muted);
 }
+
+/* ---------- Skills e plugins ---------- */
+
+.skill-row,
+.dialog .mcp-list label.skill-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+}
+
+.dialog .mcp-list label.skill-row input[type='checkbox'] {
+  margin-top: 3px;
+}
+
+.skill-row .mcp-name {
+  color: var(--text);
+}
+
+.skill-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.skill-desc {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.skill-tag {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 400;
+  margin-left: 6px;
+}
+
+.skill-row button {
+  flex: none;
+}
+
+#s-skill-new {
+  margin-top: 10px;
+}
+
+.skill-editor {
+  display: flex;
+  flex-direction: column;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.skill-editor input,
+.skill-editor textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.skill-editor-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.skill-editor-actions .spacer {
+  flex: 1;
+}
