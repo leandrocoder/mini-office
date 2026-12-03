@@ -48,6 +48,10 @@ function createRemote({ api, send, drop }) {
   const routes = [
     ['GET', /^\/api\/hello$/, () => api.hello()],
     ['POST', /^\/api\/ui$/, (_m, b) => api.ui(b)],
+    ['POST', /^\/api\/push$/, (_m, b) => api.pushInfo(String(b.endpoint || ''))],
+    ['POST', /^\/api\/push\/subscribe$/, (_m, b) => api.pushSubscribe(b.subscription)],
+    ['POST', /^\/api\/push\/unsubscribe$/, (_m, b) => api.pushUnsubscribe(String(b.endpoint || ''))],
+    ['POST', /^\/api\/push\/test$/, (_m, b) => api.pushTest(String(b.endpoint || ''))],
     ['GET', /^\/api\/state$/, () => api.state()],
     ['GET', /^\/api\/form$/, () => api.form()],
     ['POST', /^\/api\/agents$/, (_m, b) => api.create(b)],

@@ -22,3 +22,43 @@ self.addEventListener('fetch', (ev) => {
       .catch(() => caches.match(req).then((hit) => hit || Response.error())),
   );
 });
+
+// ---------- Notifications (Web Push from the desktop app, see src/push.js) ----------
+
+self.addEventListener('push', (ev) => {
+  let data = {};
+  try {
+    data = ev.data ? ev.data.json() : {};
+  } catch {}
+  const title = data.title || 'Mini Office';
+  ev.waitUntil(
+    self.registration.showNotification(title, {
+      body: data.body || '',
+      icon: 'icon-192.png',
+      badge: 'icon-192.png',
+      tag: data.tag || undefined,
+      renotify: !!data.tag,
+      data: { agentId: data.agentId || null },
+    }),
+  );
+});
+
+// Tap on the notification: open the page (or bring it to the front) on that agent.
+self.addEventListener('notificationclick', (ev) => {
+  ev.notification.close();
+  const agentId = ev.notification.data?.agentId || null;
+  ev.waitUntil(
+    (async () => {
+      const open = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      const client = open.find((c) => new URL(c.url).pathname.startsWith(new URL(self.registration.scope).pathname));
+      if (client) {
+        await client.focus();
+        if (agentId) client.postMessage({ type: 'open-agent', agentId });
+        return;
+      }
+      const url = new URL('./', self.registration.scope);
+      if (agentId) url.searchParams.set('agent', agentId);
+      await self.clients.openWindow(url.href);
+    })(),
+  );
+});

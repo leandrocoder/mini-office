@@ -40,6 +40,7 @@ const { keysTo } = require('./menu');
 const remote = require('./remote');
 const { createUploads } = require('./uploads');
 const { createRemoteUi } = require('./remote-ui');
+const { createPush } = require('./push');
 const { createUpdateChecker } = require('./updates');
 const QRCode = require('qrcode');
 const pages = require('./pages');
@@ -930,6 +931,20 @@ function requestAttention(agent, { kind, urgent, body }) {
   // 'critical' pula até o app ganhar foco; 'informational' pula uma vez.
   if (settings.dockBounce) app.dock?.bounce(urgent ? 'critical' : 'informational');
   if (settings.notifications) notify(id, agent.name, body, { approval: kind === 'approval' });
+  pushToPhones(agent, body);
+}
+
+// Push to the phones that turned on notifications in the phone page. Same rules as the system
+// notification (window in the back, no focus mode), but not tied to its setting: the phone
+// opted in on its own.
+let pushHub = null;
+const phonePush = () => (pushHub ||= createPush({ file: path.join(dataDir, 'push.json'), subject: new URL(REMOTE_PAGE_URL).origin }));
+
+function pushToPhones(agent, body) {
+  if (!settings.remoteEnabled || !phonePush().count()) return;
+  phonePush()
+    .notify({ title: agent.name, body, agentId: agent.id, tag: agent.id })
+    .catch((err) => console.warn('[push]', err.message));
 }
 
 // O Electron de desenvolvimento só tem assinatura ad hoc, e o macOS recusa notificações dele
@@ -3717,6 +3732,7 @@ function loadRemoteToken() {
 function rotateRemoteToken() {
   remoteCreds.token = remote.newToken();
   saveRemoteCreds();
+  phonePush().clear(); // the old phones lose the notifications too
   remoteHub.setToken(remoteCreds.token);
 }
 
@@ -3933,6 +3949,16 @@ function remoteApi() {
     hello: () => ({ me: { name: me.name, appearance: me.appearance || null }, i18n: i18n.bundle() }),
 
     ui: (body) => remoteUi.get(body),
+
+    // Phone notifications (Web Push). The phone sends its subscription after the user allows it.
+    pushInfo: (endpoint) => ({ publicKey: phonePush().publicKey(), subscribed: !!endpoint && phonePush().has(endpoint) }),
+    pushSubscribe: (sub) => (phonePush().subscribe(sub) ? { ok: true } : { error: 'failed' }),
+    pushUnsubscribe: (endpoint) => (phonePush().unsubscribe(endpoint), { ok: true }),
+    async pushTest(endpoint) {
+      if (!phonePush().has(endpoint)) return { error: 'notFound' };
+      const sent = await phonePush().notify({ title: 'Mini Office', body: t('remote.pushTestBody'), tag: 'test' }, { only: endpoint });
+      return sent ? { ok: true } : { error: 'failed' };
+    },
 
     state: () => ({
       me: { name: me.name, appearance: me.appearance || null },

@@ -305,6 +305,39 @@ main {
   background: var(--accent);
 }
 
+.push-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 12px 0 4px;
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  font-size: 14px;
+}
+
+.push-card.off {
+  border-color: var(--accent);
+}
+
+.push-text {
+  flex: 1 1 200px;
+}
+
+.push-card.on .push-text,
+.push-card.install .push-text,
+.push-card.denied .push-text {
+  color: var(--muted);
+}
+
+.push-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .office-card {
   display: block;
   width: 100%;

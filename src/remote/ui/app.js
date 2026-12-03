@@ -376,6 +376,7 @@ function renderOffices() {
   fill(
     view,
     hero,
+    pushCard(),
     active.length ? el('section', { class: 'group' }, el('h2', { text: t('remote.activeOffices') }), active.map(activeOfficeCard)) : null,
     quiet.length ? el('section', { class: 'group' }, el('h2', { text: active.length ? t('remote.otherOffices') : t('remote.offices') }), quiet.map(quietOfficeRow)) : null,
     buildStamp(),
@@ -1417,6 +1418,118 @@ function renderForm() {
   view.replaceChildren(form);
 }
 
+// ---------- Notifications (Web Push, see src/push.js and src/remote/sw.js) ----------
+
+// unsupported | install (iPhone: add to Home Screen first) | denied | off | on
+let pushState = 'unsupported';
+let pushEndpoint = '';
+let pushBusy = false;
+
+const isIos = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+
+function b64url(buf) {
+  return btoa(String.fromCharCode(...new Uint8Array(buf)))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+}
+
+function fromB64url(text) {
+  const b64 = text.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (text.length % 4)) % 4);
+  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+}
+
+const pushRegistration = () => (pushSupported() ? navigator.serviceWorker.getRegistration().catch(() => null) : Promise.resolve(null));
+
+async function loadPush() {
+  const reg = await pushRegistration();
+  let next;
+  if (!reg) next = isIos() && !standalone() ? 'install' : 'unsupported';
+  else if (Notification.permission === 'denied') next = 'denied';
+  else {
+    const sub = await reg.pushManager.getSubscription().catch(() => null);
+    const info = await api('/api/push', { endpoint: sub?.endpoint || '' });
+    if (info.error) next = 'unsupported'; // computer app without phone notifications
+    else if (sub && info.subscribed) next = 'on';
+    else if (sub && Notification.permission === 'granted' && b64url(sub.options.applicationServerKey) === info.publicKey) {
+      // The computer forgot this phone (new access code): send the subscription again.
+      next = (await api('/api/push/subscribe', { subscription: sub.toJSON() })).error ? 'off' : 'on';
+    } else next = 'off';
+    pushEndpoint = next === 'on' ? sub.endpoint : '';
+  }
+  if (next !== pushState) {
+    pushState = next;
+    renderOffices();
+  }
+}
+
+async function enablePush() {
+  if (pushBusy) return;
+  pushBusy = true;
+  renderOffices();
+  try {
+    // First thing in the tap: iOS only asks for permission inside a user gesture.
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      pushState = permission === 'denied' ? 'denied' : 'off';
+      return;
+    }
+    const reg = await pushRegistration();
+    const info = await api('/api/push', {});
+    if (!reg || info.error) throw new Error('push');
+    let sub = await reg.pushManager.getSubscription();
+    // A subscription made with another computer's key doesn't work for this one.
+    if (sub && b64url(sub.options.applicationServerKey) !== info.publicKey) {
+      await sub.unsubscribe();
+      sub = null;
+    }
+    sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromB64url(info.publicKey) });
+    if ((await api('/api/push/subscribe', { subscription: sub.toJSON() })).error) throw new Error('push');
+    pushEndpoint = sub.endpoint;
+    pushState = 'on';
+    toast(t('remote.pushEnabled'));
+  } catch {
+    toast(t('remote.pushFailed'), true);
+  } finally {
+    pushBusy = false;
+    renderOffices();
+  }
+}
+
+async function disablePush() {
+  const reg = await pushRegistration();
+  const sub = await reg?.pushManager.getSubscription().catch(() => null);
+  await api('/api/push/unsubscribe', { endpoint: pushEndpoint || sub?.endpoint || '' });
+  await sub?.unsubscribe().catch(() => {});
+  pushEndpoint = '';
+  pushState = 'off';
+  renderOffices();
+}
+
+const testPush = () => act('/api/push/test', { endpoint: pushEndpoint }, t('remote.pushTestSent'));
+
+function pushCard() {
+  if (pushState === 'unsupported') return null;
+  const card = (text, ...buttons) =>
+    el('div', { class: `push-card ${pushState}` }, el('div', { class: 'push-text', text }), buttons.length ? el('div', { class: 'push-actions' }, buttons) : null);
+  if (pushState === 'install') return card(t('remote.pushInstall'));
+  if (pushState === 'denied') return card(t('remote.pushDenied'));
+  if (pushState === 'off')
+    return card(t('remote.pushOffer'), el('button', { type: 'button', class: 'primary small', disabled: pushBusy, onclick: enablePush, text: t('remote.pushEnable') }));
+  return card(
+    t('remote.pushOn'),
+    el('button', { type: 'button', class: 'small', onclick: testPush, text: t('remote.pushTest') }),
+    el('button', { type: 'button', class: 'link danger', onclick: disablePush, text: t('remote.pushDisable') }),
+  );
+}
+
+// Tap on a notification while the page is open (the service worker sends the agent).
+navigator.serviceWorker?.addEventListener('message', (ev) => {
+  if (ev.data?.type === 'open-agent' && ev.data.agentId && started) go({ name: 'agent', id: String(ev.data.agentId) });
+});
+
 // Hora do build do app do Mac que mandou esta interface.
 function buildStamp() {
   const build = MoLoader.build;
@@ -1442,9 +1555,13 @@ async function onReady() {
   notesTab.textContent = t('remote.notes');
   backBtn.setAttribute('aria-label', t('remote.back'));
   addBtn.setAttribute('aria-label', t('form.newTitle'));
-  history.replaceState(route, '');
+  // Opened from a notification tap (?agent=id): start on that agent, with the list behind it.
+  const fromPush = new URLSearchParams(location.search).get('agent');
+  history.replaceState(route, '', location.pathname);
   go(route, { push: false });
+  if (fromPush) go({ name: 'agent', id: fromPush });
   refreshAll();
+  loadPush();
 }
 
 MoLoader.onReady(onReady);
