@@ -727,6 +727,9 @@ which closes the app, builds, installs and reopens it. A production build update
 `--production`. On Windows, or when the repo can't be found, the app only explains how to update by
 hand. You can also run `./update.sh` yourself.
 
+To test the flow, push any commit to main and wait for the Pages workflow to finish. "Check now" in
+Settings → About picks it up right away.
+
 ## Settings
 
 The ⚙︎ at the top of the list (or `⌘,`) opens the app settings:
