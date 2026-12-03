@@ -4136,13 +4136,53 @@ button.sb-item[aria-expanded='true'] {
   letter-spacing: 0.02em;
 }
 
-.hub-name {
+.hub-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   margin: 2px 0 4px;
+}
+
+.hub-name {
+  margin: 0;
+  min-width: 0;
   font-size: 22px;
   font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Small button next to the office name: opens the office map focused on this office. */
+.hub-map-button {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.hub-map-button svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hub-map-button:hover,
+.hub-map-button:focus-visible {
+  color: var(--text);
+  background: var(--hover);
 }
 
 .hub-desc {
@@ -4523,7 +4563,6 @@ button.hub-tile:hover {
 
 .hub-cards,
 .hub-prs,
-.hub-timeline,
 .hub-rank-list {
   list-style: none;
   margin: 0;
@@ -4583,70 +4622,6 @@ button.hub-tile:hover {
   overflow: hidden;
   cursor: pointer;
   mask-image: linear-gradient(180deg, #000 70%, transparent);
-}
-
-.hub-timeline li.hub-day {
-  margin: 14px 0 6px;
-  font-size: 11px;
-  text-transform: capitalize;
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.hub-timeline li.hub-day:first-child {
-  margin-top: 4px;
-}
-
-.hub-event {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 4px 6px;
-  border-radius: 6px;
-  min-width: 0;
-}
-
-.hub-event:hover {
-  background: var(--hover);
-}
-
-.hub-event-time {
-  width: 42px;
-  flex-shrink: 0;
-  font-size: 11px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.hub-event-avatar {
-  width: 22px;
-  height: 22px;
-  image-rendering: pixelated;
-  object-fit: contain;
-  flex-shrink: 0;
-}
-
-.hub-event-text {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 12.5px;
-}
-
-.hub-event.kind-done .hub-event-text,
-.hub-event.kind-finished .hub-event-text {
-  color: var(--ok);
-}
-
-.hub-event.kind-calling .hub-event-text {
-  color: #e8c547;
-}
-
-.hub-event.kind-left .hub-event-text,
-.hub-event.kind-arrived .hub-event-text {
-  color: var(--muted);
 }
 
 .hub-podium {

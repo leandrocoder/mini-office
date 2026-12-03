@@ -3,7 +3,6 @@
 //
 // - Painel: clique no nome do escritório abre uma página com tudo dele num lugar só
 //   (equipe, tarefas, notas, artefatos, PRs, memória, ajustes). A conversa fica na direita.
-// - Linha do tempo: o que cada funcionário fez, em ordem, por escritório.
 // - Reunião: um recado para todos que estão no escritório de uma vez.
 // - Recado rápido: fala com um funcionário sem abrir a conversa dele.
 // - Resumo do dia: texto pronto para colar no daily.
@@ -16,10 +15,8 @@
 
 const OfficeHub = (() => {
   const CLOCK_KEY = 'clock';
-  const TIMELINE_KEY = 'timeline';
   const CHIME_KEY = 'chime';
   const HUB_TAB_KEY = 'hub-tab';
-  const TIMELINE_MAX = 500;
   const CLOCK_TICK_MS = 10000;
   const CLOCK_KEEP_DAYS = 70;
 
@@ -108,27 +105,8 @@ const OfficeHub = (() => {
     return total;
   }
 
-  // ---------- Linha do tempo ----------
-
-  let timeline = store.get(TIMELINE_KEY, []);
-  let saveTimelineTimer = null;
-  const lastActivity = new Map(); // id -> chave + texto da última atividade anotada
-
-  function record(agent, emoji, text, kind = 'activity') {
-    if (!agent) return;
-    const entry = { at: Date.now(), cwd: agent.def.cwd, id: agent.def.id, emoji, text, kind };
-    const last = timeline[timeline.length - 1];
-    // Ferramenta atrás de ferramenta do mesmo funcionário vira uma linha só, atualizada.
-    if (last && kind === 'activity' && last.kind === 'activity' && last.id === entry.id && entry.at - last.at < 20000) {
-      timeline[timeline.length - 1] = entry;
-    } else {
-      timeline.push(entry);
-      if (timeline.length > TIMELINE_MAX) timeline = timeline.slice(-TIMELINE_MAX);
-    }
-    clearTimeout(saveTimelineTimer);
-    saveTimelineTimer = setTimeout(() => store.set(TIMELINE_KEY, timeline), 1000);
-    if (hubCwd === entry.cwd && hubTab === 'timeline') renderTab();
-  }
+  // The timeline was removed: drop what it left in data/ui.json.
+  if (window.api.ui.get('timeline') !== null) store.set('timeline', null);
 
   // ---------- Som ----------
 
@@ -219,10 +197,6 @@ const OfficeHub = (() => {
     if (before) {
       const wasDone = new Set(before.filter((c) => c.column === 'done').map((c) => c.id));
       const finished = cards.filter((c) => c.column === 'done' && !wasDone.has(c.id));
-      for (const card of finished) {
-        const who = agents.get(card.doneBy);
-        if (who) record(who, '🎉', t('hub.timeline.cardDone', { title: card.title }), 'done');
-      }
       if (finished.length) confetti();
     }
     paintCrowns();
@@ -302,7 +276,12 @@ const OfficeHub = (() => {
       <canvas class="hub-room" role="button" tabindex="0"></canvas>
       <div class="hub-hero-text">
         <div class="hub-greet"></div>
-        <h2 class="hub-name"></h2>
+        <div class="hub-name-row">
+          <h2 class="hub-name"></h2>
+          <button type="button" class="hub-map-button">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1" /><path d="M2 8h5.5M7.5 2.5v8M10.5 8v5.5M10.5 8H14" /></svg>
+          </button>
+        </div>
         <p class="hub-desc"></p>
         <div class="hub-path"></div>
       </div>
@@ -324,6 +303,9 @@ const OfficeHub = (() => {
     OfficeMap.open(cwd);
   };
   roomEl.addEventListener('click', openMapHere);
+  // Same action from the small map button next to the office name.
+  const mapButton = hubEl.querySelector('.hub-map-button');
+  mapButton.addEventListener('click', openMapHere);
   roomEl.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' || ev.key === ' ') {
       ev.preventDefault();
@@ -336,11 +318,11 @@ const OfficeHub = (() => {
   hubEl.querySelector('.hub-close').addEventListener('click', () => close());
 
   let hubCwd = null;
-  const TABS = ['overview', 'tasks', 'notes', 'artifacts', 'timeline', 'ranking'];
+  const TABS = ['overview', 'tasks', 'notes', 'artifacts', 'ranking'];
   // Abas que mostram uma parte do renderer (o quadro, as notas, os artefatos).
   const PARTS = { tasks: mountBoard, notes: mountNotes, artifacts: mountArtifacts };
   let hubTab = store.get(HUB_TAB_KEY, 'overview');
-  if (!TABS.includes(hubTab)) hubTab = 'overview'; // o resumo do dia saiu
+  if (!TABS.includes(hubTab)) hubTab = 'overview'; // o resumo do dia e a linha do tempo saíram
   let prsFor = null;
   let prs = null; // null = carregando
   let usageToday = new Map(); // id -> tokens hoje
@@ -431,6 +413,8 @@ const OfficeHub = (() => {
     hubEl.querySelector('.hub-close').title = t('hub.close');
     roomEl.title = t('hub.openMap');
     roomEl.setAttribute('aria-label', roomEl.title);
+    mapButton.title = roomEl.title;
+    mapButton.setAttribute('aria-label', roomEl.title);
     hubEl.querySelector('.hub-close').setAttribute('aria-label', t('hub.close'));
     try {
       OfficeMap.preview(hubEl.querySelector('.hub-room'), cwd, OfficeMap.autoIndex(cwd), office.look || {});
@@ -518,8 +502,7 @@ const OfficeHub = (() => {
     const keep = document.activeElement && bodyEl.contains(document.activeElement) && document.activeElement.matches('input, textarea');
     if (keep) return; // não apaga um recado no meio da digitação
     bodyEl.replaceChildren();
-    if (hubTab === 'timeline') renderTimeline();
-    else if (hubTab === 'ranking') renderRanking();
+    if (hubTab === 'ranking') renderRanking();
     else renderOverview();
     bodyEl.scrollTop = scroll;
   }
@@ -590,7 +573,6 @@ const OfficeHub = (() => {
       const { error } = await window.api.sayToAgent(agent.def.id, text);
       send.disabled = false;
       if (error) return flash(card, t(`hub.say.error.${error}`), true);
-      record(agent, '✉️', t('hub.timeline.said', { text }), 'said');
       input.value = '';
       say.hidden = true;
       flash(card, t('hub.say.sent'));
@@ -616,7 +598,6 @@ const OfficeHub = (() => {
       const error = await answerApproval(agent.def.id, ok);
       allow.disabled = deny.disabled = false;
       if (error) return flash(card, error, true);
-      record(agent, ok ? '👍' : '✋', t(ok ? 'approve.timelineAllowed' : 'approve.timelineDenied'), 'said');
       flash(card, ok ? t('approve.allowed') : t('approve.denied'));
     }
 
@@ -761,44 +742,6 @@ const OfficeHub = (() => {
     return box;
   }
 
-  // ---------- Linha do tempo ----------
-
-  function renderTimeline() {
-    const cwd = hubCwd;
-    const items = timeline.filter((e) => e.cwd === cwd).slice(-150).reverse();
-    const box = section(`🕒 ${t('hub.timeline.title')}`);
-    if (!items.length) {
-      box.append(el('p', 'hint', t('hub.timeline.empty')));
-      bodyEl.append(box);
-      return;
-    }
-    const ul = el('ul', 'hub-timeline');
-    let lastDay = null;
-    for (const e of items) {
-      const d = new Date(e.at);
-      const day = d.toDateString();
-      if (day !== lastDay) {
-        lastDay = day;
-        ul.append(el('li', 'hub-day', d.toLocaleDateString(i18n.locale, { weekday: 'long', day: '2-digit', month: 'long' })));
-      }
-      const agent = agents.get(e.id);
-      const li = el('li', `hub-event kind-${e.kind}`);
-      const time = el('span', 'hub-event-time', d.toLocaleTimeString(i18n.locale, { hour: '2-digit', minute: '2-digit' }));
-      const img = el('img', 'hub-event-avatar');
-      img.alt = '';
-      img.src = agent ? avatarOf(agent) : '';
-      img.hidden = !agent;
-      const text = el('span', 'hub-event-text');
-      text.append(el('b', '', agent?.def.name || '?'), document.createTextNode(` ${e.emoji} ${e.text}`));
-      text.title = e.text;
-      li.append(time, img, text);
-      if (agent) li.addEventListener('dblclick', () => activate(agent.def.id));
-      ul.append(li);
-    }
-    box.append(ul);
-    bodyEl.append(box);
-  }
-
   // ---------- Ranking ----------
 
   function renderRanking() {
@@ -850,46 +793,21 @@ const OfficeHub = (() => {
   // ---------- Eventos dos agentes ----------
 
   window.api.onActivity((id, act) => {
-    const agent = agents.get(id);
-    if (!agent || !act) return;
-    const sig = `${act.key}|${act.text}`;
-    if (lastActivity.get(id) !== sig) {
-      lastActivity.set(id, sig);
-      // "Aguardando você" e "Livre" já aparecem como aviso; a chegada vale uma linha própria.
-      if (act.key === 'arrived') record(agent, '👋', t('hub.timeline.arrived'), 'arrived');
-      else if (!IDLE_KEYS.has(act.key)) record(agent, act.emoji, act.text);
-    }
+    if (!agents.get(id) || !act) return;
     paintLive();
   });
 
   window.api.onAttention((id, kind) => {
     const agent = agents.get(id);
     if (!agent || !kind) return paintLive();
-    if (kind === 'reply') record(agent, '✅', t('hub.timeline.finished'), 'finished');
-    else record(agent, kind === 'approval' ? '✋' : '🙋', t(`hub.timeline.${kind}`), 'calling');
     chime(kind);
     paintLive();
   });
 
-  window.api.onStuck((id, kind) => {
-    const agent = agents.get(id);
-    if (agent && kind) record(agent, '⚠️', t(`stuck.title.${kind}`), 'calling');
-    paintLive();
-  });
+  window.api.onStuck(() => paintLive());
 
-  window.api.onShiftEnded((id) => {
-    const agent = agents.get(id);
-    if (agent) record(agent, '🌇', t('hours.timelineLeft'), 'left');
-    lastActivity.delete(id);
-    if (hubCwd) render();
-  });
-
-  window.api.onExit((id) => {
-    const agent = agents.get(id);
-    if (agent) record(agent, '🚪', t('hub.timeline.left'), 'left');
-    lastActivity.delete(id);
-    if (hubCwd) render();
-  });
+  window.api.onShiftEnded(() => hubCwd && render());
+  window.api.onExit(() => hubCwd && render());
 
   // ---------- Paleta de comandos (⌘P) ----------
 
@@ -916,7 +834,6 @@ const OfficeHub = (() => {
       add('📋', t('palette.board', { office: name }), () => open(cwd, 'tasks'));
       add('📝', t('palette.notes', { office: name }), () => open(cwd, 'notes'));
       add('🖼', t('palette.artifacts', { office: name }), () => open(cwd, 'artifacts'));
-      add('🕒', t('palette.timeline', { office: name }), () => open(cwd, 'timeline'));
       add('🏆', t('palette.ranking', { office: name }), () => open(cwd, 'ranking'));
       add('◫', t('palette.memory', { office: name }), () => {
         close({ focus: false });

@@ -4,7 +4,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 // guardado aqui, para a leitura ser síncrona como era no localStorage.
 const LEGACY_PREFIX = 'mini-office:';
 // Só o que o app ainda usa; o resto do localStorage é de versões antigas.
-const LEGACY_KEYS = ['clock', 'timeline', 'chime', 'hub-tab', 'lastActive', 'sidebar-hidden', 'map-width', 'hub-width'];
+const LEGACY_KEYS = ['clock', 'chime', 'hub-tab', 'lastActive', 'sidebar-hidden', 'map-width', 'hub-width'];
 let uiCache = null;
 
 function importLocalStorage() {

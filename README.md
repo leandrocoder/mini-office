@@ -56,8 +56,6 @@ employee with the panel open switches the panel to their office.
 - **Artifacts**: the HTML pages from every employee in the office, with the avatar of who made it.
   Click opens the page right there; 📁 opens the folder. When an employee uses `open_page`, the
   panel opens on this tab.
-- **Timeline**: what each employee did, with time, grouped by day (arrived, tools, finished, asked
-  for approval, finished a card, got a message, left). Stays on the device, last 500.
 - **Employee of the month**: podium and ranking for the month (10 points per finished card, 1 point
   per 15 min worked). The first in each office gets a 👑 in the side list.
 
@@ -66,7 +64,7 @@ The time clock counts 10 s for every 10 s the employee is working (same rule as 
 
 Other features tied to the panel:
 
-- **Command palette (⌘P)**: opens the panel, board, notes, timeline, ranking or memory of any
+- **Command palette (⌘P)**: opens the panel, board, notes, ranking or memory of any
   office, talks to or starts an employee, turns on focus mode, sound and more.
 - **Focus mode**: the 🌙 in the bottom bar silences the Dock bounce and notifications for 30 min,
   1 h or 2 h (each click steps forward). The dot in the list and the Dock number stay.
@@ -487,7 +485,7 @@ data/
   offices/<hash>/office.json  office name, description and notes
   offices/<hash>/board.json   board cards
   task-details/<cardId>.md    long text of each task, as plain text
-  ui.json                     panel: timeline, hours worked, widths, open tab
+  ui.json                     panel: hours worked, widths, open tab
   usage.json                  account usage
   remote.json                 phone access token
   artifacts/<agentId>/        pages the agents generate

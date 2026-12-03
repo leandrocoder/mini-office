@@ -446,7 +446,7 @@ function hookSettings(agent) {
 }
 
 // ---------- Estado da interface (data/ui.json) ----------
-// Timeline, relógio de horas, larguras dos painéis, aba aberta... Antes ficava no
+// Relógio de horas, larguras dos painéis, aba aberta... Antes ficava no
 // localStorage, que é binário e a pessoa não consegue abrir.
 
 let uiFile = null;

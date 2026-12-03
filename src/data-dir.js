@@ -7,7 +7,7 @@
 //   offices/<hash>/office.json  nome, descrição e notas do escritório
 //   offices/<hash>/board.json   cards do quadro (sem o texto longo)
 //   task-details/<cardId>.md    texto longo de um card
-//   ui.json                     painel: timeline, relógio de horas, larguras, aba aberta
+//   ui.json                     painel: relógio de horas, larguras, aba aberta
 //   usage.json                  consumo das contas
 //   remote.json                 token do acesso pelo celular
 //   artifacts/<agentId>/        páginas que os agentes geram
