@@ -8,6 +8,7 @@
 #   ./build.sh --run [...]   runs the build in the current shell (used by that window)
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
+. "$DIR/scripts/find-npm.sh"
 
 RUN=0
 PRODUCTION=0

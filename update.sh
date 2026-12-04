@@ -8,6 +8,9 @@
 # It always ends on main, equal to origin/main: from another branch it switches to main, and
 # uncommitted changes and local commits on main are thrown away.
 
+# The whole script is one { } block: bash reads it all before running, so the reset below can
+# replace this file without breaking the run.
+{
 DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$DIR" || exit 1
 
@@ -46,8 +49,11 @@ git reset --hard origin/main || fail "git reset failed (see above)."
 echo
 
 echo "Installing packages..."
+. "$DIR/scripts/find-npm.sh"
+command -v npm >/dev/null || fail "npm not found. Install Node.js or add it to the PATH in ~/.profile."
 npm i || fail "npm install failed (see above)."
 echo
 
 # build.sh closes the app, builds, installs and reopens it, here in this window.
 exec "$DIR/build.sh" --run $EXTRA
+}
