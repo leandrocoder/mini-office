@@ -7,6 +7,10 @@ const os = require('os');
 // e a janela invisível do celular, confere se carregaram sem erro e sai.
 const SMOKE = process.env.MINI_OFFICE_SMOKE || '';
 if (SMOKE) app.setPath('userData', SMOKE);
+
+// Only one Mini Office per profile (the lock follows userData, so the smoke test still runs
+// next to the installed app). A second launch brings the open window to the front and quits.
+if (!app.requestSingleInstanceLock()) process.exit(0);
 const crypto = require('crypto');
 const http = require('http');
 const pty = require('node-pty');
@@ -4228,6 +4232,13 @@ app.whenReady().then(async () => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+});
+
+app.on('second-instance', () => {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
 });
 
 app.on('window-all-closed', () => {

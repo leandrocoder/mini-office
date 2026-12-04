@@ -580,6 +580,9 @@ npm install
 npm start
 ```
 
+Only one Mini Office runs per profile. Opening it again (or `npm start` while the installed app is
+open, since both use the same data folder) just brings the open window to the front.
+
 To build the `.app` and install it in `/Applications` (closes the open app, swaps in the new one and
 reopens it), in a separate Terminal window:
 
