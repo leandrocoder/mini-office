@@ -1,10 +1,12 @@
 #!/bin/bash
-# Updates Mini Office from main: pulls, installs the packages, builds and reopens the app.
+# Updates Mini Office from main: resets the repo to origin/main, installs the packages, builds
+# and reopens the app.
 # The app runs this in a new terminal window when you click "Update available".
 #   ./update.sh               dev build (like ./build.sh)
 #   ./update.sh --production  protected build (like ./build-production.sh)
-#   --commit <sha>            the commit the app saw on GitHub: stops if the pull doesnt bring it
-# It stops without changing anything if the repo is not on main or has uncommitted changes.
+#   --commit <sha>            the commit the app saw on GitHub: stops if origin doesnt have it
+# It stops without changing anything if the repo is not on main. Uncommitted changes and local
+# commits on main are thrown away (git reset --hard).
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$DIR" || exit 1
@@ -31,20 +33,19 @@ echo
 
 BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" || fail "this folder is not a git repository."
 [ "$BRANCH" = main ] || fail "the repo is on the branch '$BRANCH'. Switch to main and try again."
-[ -z "$(git status --porcelain --untracked-files=no)" ] ||
-  fail "the repo has uncommitted changes. Commit or stash them and try again."
 
 echo "Downloading the last version of main..."
-git pull --ff-only origin main || fail "git pull failed (see above)."
-# The app checks main on GitHub, but this repo pulls from its own origin (it can be a local
+git fetch origin || fail "git fetch failed (see above)."
+# The app checks main on GitHub, but this repo fetches from its own origin (it can be a local
 # copy). Without this check it would rebuild the same version and still show the update.
-if [ -n "$WANT" ] && ! git merge-base --is-ancestor "$WANT" HEAD 2>/dev/null; then
-  fail "the new version ($WANT) is not on origin yet. This repo pulls from $(git remote get-url origin), update that first."
+if [ -n "$WANT" ] && ! git merge-base --is-ancestor "$WANT" origin/main 2>/dev/null; then
+  fail "the new version ($WANT) is not on origin yet. This repo fetches from $(git remote get-url origin), update that first."
 fi
+git reset --hard origin/main || fail "git reset failed (see above)."
 echo
 
 echo "Installing packages..."
-npm install || fail "npm install failed (see above)."
+npm i || fail "npm install failed (see above)."
 echo
 
 # build.sh closes the app, builds, installs and reopens it, here in this window.
