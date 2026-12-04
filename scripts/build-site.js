@@ -19,6 +19,7 @@ const files = {
   'rtc.js': 'src/remote/rtc.js',
   'manifest.webmanifest': 'src/remote/manifest.webmanifest',
   'sw.js': 'src/remote/sw.js',
+  'view.html': 'src/remote/view.html',
   'icon-192.png': 'src/remote/icon-192.png',
   'icon-512.png': 'src/remote/icon-512.png',
   'icon.png': 'build/icon.png',

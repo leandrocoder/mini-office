@@ -1,0 +1,17 @@
+<!doctype html>
+<!-- Shows a local artifact on the phone. The phone UI loads this page in an iframe with
+     sandbox="allow-scripts ..." and no allow-same-origin, so it runs in an opaque origin:
+     the artifact's scripts can't read the phone page or its saved pairing. The UI posts the
+     HTML here and this page replaces itself with it. No CSP here on purpose: the artifact's
+     inline scripts, styles and CDN files work like on the computer. -->
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<script>
+  addEventListener('message', function (ev) {
+    if (ev.source !== parent || !ev.data || ev.data.type !== 'view-html' || typeof ev.data.html !== 'string') return;
+    document.open();
+    document.write(ev.data.html);
+    document.close();
+  });
+  parent.postMessage({ type: 'view-ready' }, '*');
+</script>

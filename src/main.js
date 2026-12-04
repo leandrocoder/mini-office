@@ -1693,6 +1693,8 @@ ipcMain.on('page:close', (_e, id) => pages.unwatch(id));
 // Artefatos do escritório: as páginas locais das pastas de artefatos e as publicadas no
 // claude.ai pelas sessões dos agentes, juntas no índice (ver artifacts.js).
 let artifactIndex = null;
+const ARTIFACT_PHONE_MAX = 3 * 1024 * 1024; // the phone gets the whole page in one message
+const isPhoneUpload = (file) => typeof file === 'string' && file.startsWith(path.join(dataDir, 'uploads') + path.sep);
 const artifactsHub = () => (artifactIndex ||= createArtifactIndex(path.join(dataDir, 'artifacts.json')));
 
 async function officeArtifacts(cwd) {
@@ -1705,6 +1707,10 @@ async function officeArtifacts(cwd) {
   for (const folder of folders) {
     const owner = agents.find((a) => a.id === folder.name);
     for (const f of htmlFiles(path.join(root, folder.name))) locals.push({ ...f, agentId: folder.name, office: owner?.cwd });
+  }
+  // HTML pages sent from the phone (the uploads folder of each agent) are artifacts too.
+  for (const a of agents) {
+    for (const f of htmlFiles(path.join(dataDir, 'uploads', a.id))) locals.push({ ...f, agentId: a.id, office: a.cwd });
   }
   const sessions = agents
     .filter((a) => providerOf(a) === 'claude')
@@ -4101,10 +4107,11 @@ function remoteApi() {
     },
 
     boards: () => ({
-      offices: Object.keys(boards).map((cwd) => {
+      // Every office the phone shows, with or without cards: you can add the first card there.
+      offices: [...new Set([...phoneOffices(), ...Object.keys(boards)])].map((cwd) => {
         const columns = boardColumns(cwd);
         const known = new Set(columns.map((c) => c.id));
-        const cards = boards[cwd].map((c) => ({
+        const cards = (boards[cwd] || []).map((c) => ({
           id: c.id,
           title: c.title,
           column: known.has(c.column) ? c.column : 'todo',
@@ -4117,6 +4124,11 @@ function remoteApi() {
           from: c.from || null,
           jiraKey: c.jira?.key || null,
           jiraUrl: c.jira?.url || null,
+          runAt: c.run?.at || null,
+          createdAt: c.createdAt || null,
+          doneAt: c.doneAt || null,
+          readOnly: !!c.jira,
+          deletable: jiraDeletable(c),
         }));
         return { cwd, name: officeName(cwd), columns, cards };
       }),
@@ -4156,6 +4168,126 @@ function remoteApi() {
       const { error } = await promise;
       pushBoard(cwd);
       return error ? { error } : { ok: true };
+    },
+
+    // One card with its details and progress: the run state, the agent's activity now and
+    // its last reply (what it said about the task so far).
+    card(cwd, id) {
+      const card = (boards[cwd] || []).find((c) => c.id === id);
+      if (!card) return null;
+      const agent = columnAgent(cwd, card);
+      const started = !!(card.startedAt || card.run || card.recurrence?.lastRunAt);
+      const chat = agent && started ? agentChat(agent) : [];
+      const reply = [...chat].reverse().find((m) => m.role === 'assistant') || null;
+      return {
+        details: card.hasDetails ? store.readDetails(card.id) : '',
+        handoff: (card.handoff || []).map((step) => (step === 'me' ? me.name || 'Me' : findAgent(step)?.name || step)),
+        agent: agent ? remoteAgent(agent) : null,
+        reply: reply ? { text: clip(reply.text, 1500), at: reply.at } : null,
+      };
+    },
+
+    // New card from the phone. column: 'todo', 'me' or an agent of the office; start: hand it
+    // to that agent right away.
+    async addCard(cwd, { title: rawTitle, details: rawDetails, column = 'todo', start = false }) {
+      if (!phoneOffices().includes(cwd) && !boards[cwd]) return { error: 'noOffice' };
+      const title = cleanCardTitle(rawTitle);
+      if (!title) return { error: 'empty' };
+      const id = crypto.randomUUID();
+      const details = cleanCardDetails(rawDetails);
+      if (details) store.writeDetails(id, details); // before the board, like boards:save
+      const card = { id, title, column: 'todo', createdAt: new Date().toISOString(), ...(details ? { hasDetails: true } : {}) };
+      saveBoard(cwd, [...(boards[cwd] || []), card]);
+      if (column !== 'todo') moveCard(cwd, id, String(column));
+      pushBoard(cwd);
+      if (start && columnAgent(cwd, card)) {
+        const result = await this.startCard(cwd, id);
+        if (result?.error) return { ok: true, id, error: result.error };
+      }
+      return { ok: true, id };
+    },
+
+    editCard(cwd, id, { title: rawTitle, details: rawDetails }) {
+      const card = (boards[cwd] || []).find((c) => c.id === id);
+      if (!card) return null;
+      if (card.jira) return { error: 'readOnly' };
+      const title = cleanCardTitle(rawTitle);
+      if (!title) return { error: 'empty' };
+      const details = cleanCardDetails(rawDetails);
+      store.writeDetails(card.id, details);
+      if (details) card.hasDetails = true;
+      else delete card.hasDetails;
+      card.title = title;
+      saveBoard(cwd, boards[cwd]);
+      pushBoard(cwd);
+      return { ok: true };
+    },
+
+    // Assigns the card: moves it to that column (the end of it), like dragging it in the app.
+    moveCard(cwd, id, column) {
+      const card = (boards[cwd] || []).find((c) => c.id === id);
+      if (!card) return null;
+      if (startingCards.has(id)) return { error: 'busy' };
+      if (!boardColumns(cwd).some((c) => c.id === column)) return { error: 'failed' };
+      moveCard(cwd, id, column);
+      pushBoard(cwd);
+      return { ok: true };
+    },
+
+    deleteCard(cwd, id) {
+      const card = (boards[cwd] || []).find((c) => c.id === id);
+      if (!card) return null;
+      if (startingCards.has(id)) return { error: 'busy' };
+      if (!jiraDeletable(card)) return { error: 'readOnly' };
+      deleteCard(cwd, id);
+      pushBoard(cwd);
+      return { ok: true };
+    },
+
+    // Artifacts of the office, like the Artifacts panel: local HTML pages and the ones
+    // published on claude.ai.
+    async artifacts(cwd) {
+      if (!phoneOffices().includes(cwd)) return null;
+      const items = await officeArtifacts(cwd);
+      return {
+        items: items.map((a) => ({
+          key: a.key,
+          kind: a.kind,
+          name: a.name,
+          at: a.at || null,
+          url: a.kind === 'online' ? a.url : null,
+          agentId: a.agentId || null,
+          agentName: findAgent(a.agentId)?.name || '',
+          fromPhone: a.kind === 'local' && isPhoneUpload(a.file),
+        })),
+      };
+    },
+
+    // The HTML of a local artifact, for the phone to show. Only files the index knows.
+    async artifactHtml(key) {
+      const item = artifactsHub().get(key);
+      if (!item || item.kind !== 'local') return null;
+      try {
+        const st = await fs.promises.stat(item.file);
+        if (st.size > ARTIFACT_PHONE_MAX) return { error: 'tooBig' };
+        return { name: item.name, html: await fs.promises.readFile(item.file, 'utf8') };
+      } catch {
+        return { error: 'notFound' };
+      }
+    },
+
+    // "New artifact" on the phone: a request to the agent, who makes the page (local HTML in
+    // its artifacts folder, or published on claude.ai) and it shows up in the list.
+    async createArtifact({ agentId, kind, text }) {
+      const agent = findAgent(String(agentId || ''));
+      if (!agent) return null;
+      const what = cleanTask(String(text || ''));
+      if (!what) return { error: 'empty' };
+      const how =
+        kind === 'online'
+          ? t('artifacts.phoneOnline')
+          : t('artifacts.phoneLocal', { dir: ensureArtifactsDir(agent) });
+      return this.message(agent.id, `${what}\n\n${how}`);
     },
   };
 }

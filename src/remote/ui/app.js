@@ -57,10 +57,13 @@ async function act(path, body, okText) {
 // ---------- Eventos ao vivo ----------
 
 function handleEvent(event, payload) {
-  if (event === 'agents') loadState();
-  else if (event === 'screen' && route.name === 'agent' && payload?.id === route.id) loadDetail();
+  if (event === 'agents') {
+    loadState();
+    if (route.name === 'card') loadCard(); // the agent's activity is the card's progress
+  } else if (event === 'screen' && route.name === 'agent' && payload?.id === route.id) loadDetail();
   else if (event === 'screen') stateSoon(); // um menu pode ter aberto na tela de alguém
   else if (event === 'boards' && isTab('board')) loadBoards();
+  else if (event === 'boards' && route.name === 'card') loadCard();
   else if (event === 'notes' && isTab('notes') && payload?.cwd === route.cwd) loadNotes();
 }
 
@@ -144,6 +147,8 @@ async function loadBoards() {
 function refreshAll() {
   loadState();
   if (isTab('board')) loadBoards();
+  if (route.name === 'card') loadCard();
+  if (isTab('artifacts')) loadArtifacts();
   if (isTab('notes')) loadNotes();
 }
 
@@ -157,7 +162,8 @@ function go(next, { push = true, replace = false } = {}) {
   agentDom = null;
   pendingSent = [];
   clearAttachments();
-  view.classList.remove('chat-view', 'terminal-mode');
+  view.classList.remove('chat-view', 'terminal-mode', 'artifact-view');
+  cardInfo = null;
   document.body.classList.remove('with-composer');
   document.querySelector('.top .agent-head')?.remove();
   titleEl.classList.remove('hidden');
@@ -183,6 +189,9 @@ function go(next, { push = true, replace = false } = {}) {
     } else if (next.tab === 'notes') {
       renderNotes();
       loadNotes();
+    } else if (next.tab === 'artifacts') {
+      renderArtifacts();
+      loadArtifacts();
     } else renderOfficeAgents();
   } else if (next.name === 'agent') {
     const a = agentById(next.id);
@@ -190,6 +199,18 @@ function go(next, { push = true, replace = false } = {}) {
     draft = '';
     view.replaceChildren(spinner());
     loadDetail();
+  } else if (next.name === 'card') {
+    titleEl.textContent = t('remote.task');
+    renderCard();
+    loadCard();
+  } else if (next.name === 'cardForm') {
+    titleEl.textContent = next.id ? t('remote.editTask') : t('remote.newTask');
+    view.replaceChildren(spinner());
+    renderCardForm();
+  } else if (next.name === 'artifact') {
+    renderArtifact();
+  } else if (next.name === 'artifactForm') {
+    renderArtifactForm();
   } else if (next.name === 'form') {
     titleEl.textContent = t(next.id ? 'form.editTitle' : 'form.newTitle');
     view.replaceChildren(spinner());
@@ -1093,58 +1114,383 @@ async function keepAwake() {
 
 document.addEventListener('visibilitychange', keepAwake);
 
-// ---------- Tela: quadro ----------
+// ---------- Screen: task board ----------
+// Cards grouped by column (To do, you, each agent, Done). Tap a card to see its progress,
+// assign it, start it or delete it. "New task" adds a card, optionally assigned and started.
+
+const DONE_SHOWN = 10;
+
+const officeBoard = (cwd) => boards?.offices.find((o) => o.cwd === cwd) || null;
+const columnLabel = (office, id) =>
+  id === 'todo' ? t('remote.col.todo') : id === 'done' ? t('remote.col.done') : office?.columns.find((c) => c.id === id)?.name || id;
+const isAgentColumn = (id) => id !== 'todo' && id !== 'me' && id !== 'done';
+const canStartCard = (card) => isAgentColumn(card.column) && (!card.startedAt || card.recurring) && !card.starting;
+
+function runBadge(card) {
+  if (card.starting) return el('span', { class: 'run queued', text: t('remote.cardStarting') });
+  if (card.run) return el('span', { class: `run ${card.run}`, text: t(`remote.run.${card.run}`) + (card.tokens ? ` · ${shortTokens(card.tokens)}` : '') });
+  if (card.startedAt) return el('span', { text: t('remote.started') });
+  return null;
+}
+
+function cardTitleText(card) {
+  return `${card.recurring ? '↻ ' : ''}${card.jiraKey ? `${card.jiraKey} · ` : ''}${card.title}`;
+}
+
+async function startCardFromPhone(office, card, button) {
+  if (button) button.disabled = true;
+  await act('/api/boards/start', { cwd: office.cwd, id: card.id }, t('remote.cardStarted', { name: columnLabel(office, card.column) }));
+  loadBoards();
+}
+
+function boardCardRow(office, card) {
+  const agent = isAgentColumn(card.column) ? agentById(card.column) : null;
+  return el(
+    'div',
+    { class: `card${card.run === 'waiting' ? ' urgent' : ''}`, role: 'button', tabindex: 0, onclick: () => go({ name: 'card', cwd: office.cwd, id: card.id }) },
+    el('div', { class: 'card-title', text: cardTitleText(card) }),
+    el(
+      'div',
+      { class: 'card-meta' },
+      runBadge(card),
+      agent?.activity && (card.run === 'running' || card.run === 'waiting') ? el('span', { class: 'card-activity', text: `${agent.activity.emoji} ${agent.activity.text}` }) : null,
+      canStartCard(card)
+        ? el('button', {
+            type: 'button',
+            class: 'primary small',
+            onclick: (ev) => {
+              ev.stopPropagation();
+              startCardFromPhone(office, card, ev.currentTarget);
+            },
+            text: card.recurring ? t('remote.runNow') : t('remote.startTask'),
+          })
+        : null,
+    ),
+  );
+}
 
 function renderBoard() {
   if (!isTab('board')) return;
   if (!boards) return view.replaceChildren(spinner());
-  const sections = boards.offices
-    .filter((office) => office.cwd === route.cwd)
-    .map((office) => {
-      const name = (id) => office.columns.find((c) => c.id === id)?.name || id;
-      const columnLabel = (id) => (id === 'todo' ? t('remote.col.todo') : id === 'done' ? t('remote.col.done') : name(id));
-      const cards = office.cards.filter((c) => c.column !== 'done');
+  const office = officeBoard(route.cwd);
+  const add = el('button', { type: 'button', class: 'primary new-btn', onclick: () => go({ name: 'cardForm', cwd: route.cwd }), text: t('remote.newTask') });
+  if (!office) return fill(view, add, el('div', { class: 'empty', text: t('remote.noCards') }));
+  const sections = office.columns
+    .map((col) => {
+      let cards = office.cards.filter((c) => c.column === col.id);
+      const total = cards.length;
+      if (col.id === 'done') cards = cards.slice(-DONE_SHOWN).reverse();
       if (!cards.length) return null;
-      return el(
-        'section',
-        { class: 'group' },
-        cards.map((card) => {
-          const agentColumn = card.column !== 'todo' && card.column !== 'me';
-          const canStart = agentColumn && (!card.startedAt || card.recurring) && !card.starting;
-          return el(
-            'div',
-            { class: 'card' },
-            el('div', { class: 'card-title', text: `${card.recurring ? '↻ ' : ''}${card.jiraKey ? `${card.jiraKey} · ` : ''}${card.title}` }),
-            el(
-              'div',
-              { class: 'card-meta' },
-              el('span', { text: columnLabel(card.column) }),
-              card.starting
-                ? el('span', { text: t('remote.cardStarting') })
-                : card.run
-                  ? el('span', { class: `run ${card.run}`, text: t(`remote.run.${card.run}`) + (card.tokens ? ` · ${shortTokens(card.tokens)}` : '') })
-                  : card.startedAt
-                    ? el('span', { text: t('remote.started') })
-                    : null,
-              canStart
-                ? el('button', {
-                    type: 'button',
-                    class: 'primary small',
-                    onclick: async (ev) => {
-                      ev.currentTarget.disabled = true;
-                      await act('/api/boards/start', { cwd: office.cwd, id: card.id }, t('remote.cardStarted', { name: name(card.column) }));
-                      loadBoards();
-                    },
-                    text: card.recurring ? t('remote.runNow') : t('remote.startTask'),
-                  })
-                : null,
-            ),
-          );
-        }),
-      );
+      const head = col.id === 'done' && total > cards.length ? `${columnLabel(office, col.id)} (${cards.length}/${total})` : `${columnLabel(office, col.id)} · ${total}`;
+      return el('section', { class: `group board-col${col.id === 'done' ? ' done' : ''}` }, el('h2', { text: head }), cards.map((card) => boardCardRow(office, card)));
     })
     .filter(Boolean);
-  view.replaceChildren(...(sections.length ? sections : [el('div', { class: 'empty', text: t('remote.noCards') })]));
+  fill(view, add, sections.length ? sections : el('div', { class: 'empty', text: t('remote.noCards') }));
+}
+
+// ---------- Screen: one card (progress, assign, start, delete) ----------
+
+let cardInfo = null; // { cwd, id, data } of the open card
+
+async function loadCard() {
+  if (route.name !== 'card') return;
+  const { cwd, id } = route;
+  const [, data] = await Promise.all([loadBoards(), api('/api/boards/card', { cwd, id })]);
+  if (route.name !== 'card' || route.id !== id) return;
+  if (data.error === 'notFound') return go({ name: 'office', cwd, tab: 'board' }, { replace: true });
+  cardInfo = { cwd, id, data: data.error ? null : data };
+  renderCard();
+}
+
+function timeAgo(iso) {
+  const at = Date.parse(iso || '');
+  if (!Number.isFinite(at)) return '';
+  const min = Math.round((Date.now() - at) / 60000);
+  if (min < 1) return t('remote.justNow');
+  if (min < 60) return t('remote.minAgo', { n: min });
+  const h = Math.round(min / 60);
+  if (h < 24) return t('remote.hAgo', { n: h });
+  return new Date(at).toLocaleDateString(undefined, { dateStyle: 'short' });
+}
+
+function progressBlock(office, card, info) {
+  const steps = ['queued', 'running', 'review'];
+  const state = card.starting ? 'queued' : card.run;
+  const agent = info?.agent;
+  const rows = [];
+  if (!isAgentColumn(card.column)) {
+    rows.push(el('p', { class: 'muted', text: card.column === 'done' ? t('remote.cardDone') : t('remote.cardNotAssigned') }));
+  } else if (!state && !card.startedAt) {
+    rows.push(el('p', { class: 'muted', text: t('remote.cardNotStarted', { name: columnLabel(office, card.column) }) }));
+  } else {
+    // queued -> running (or waiting for you) -> finished
+    const at = state === 'waiting' ? 1 : state === 'stopped' ? 1 : Math.max(0, steps.indexOf(state));
+    rows.push(
+      el(
+        'div',
+        { class: 'progress-steps' },
+        steps.map((step, i) =>
+          el('div', { class: `step${i < at ? ' done' : ''}${i === at ? ` now ${state || ''}` : ''}` }, el('span', { class: 'dot' }), el('span', { text: t(`remote.step.${step}`) })),
+        ),
+      ),
+    );
+    const bits = [state ? t(`remote.run.${state}`) : t('remote.started')];
+    if (card.runAt) bits.push(timeAgo(card.runAt));
+    if (card.tokens) bits.push(`${shortTokens(card.tokens)} tokens`);
+    rows.push(el('div', { class: `progress-line ${state || ''}`, text: bits.join(' · ') }));
+    if (agent?.activity && (state === 'running' || state === 'waiting' || state === 'queued'))
+      rows.push(el('div', { class: 'progress-activity', text: `${agent.activity.emoji} ${agent.activity.text}` }));
+    if (info?.reply)
+      rows.push(
+        el('div', { class: 'progress-reply' }, el('div', { class: 'field-label', text: t('remote.lastReply', { name: agent?.name || '' }) }), el('div', { class: 'bubble-text' }, richText(info.reply.text))),
+      );
+  }
+  if (agent)
+    rows.push(el('button', { type: 'button', class: 'small', onclick: () => go({ name: 'agent', id: agent.id }), text: t('remote.openChat', { name: agent.name }) }));
+  return el('section', { class: 'card-progress' }, el('h2', { text: t('remote.progress') }), rows);
+}
+
+function renderCard() {
+  if (route.name !== 'card') return;
+  const office = officeBoard(route.cwd);
+  const card = office?.cards.find((c) => c.id === route.id);
+  if (!card) return view.replaceChildren(spinner());
+  titleEl.textContent = t('remote.task');
+  const info = cardInfo?.id === card.id ? cardInfo.data : null;
+
+  const assign = el(
+    'select',
+    {
+      disabled: card.starting || undefined,
+      onchange: async () => {
+        const result = await act('/api/boards/move', { cwd: office.cwd, id: card.id, column: assign.value }, t('remote.cardMoved', { name: columnLabel(office, assign.value) }));
+        if (result.error) assign.value = card.column;
+        loadCard();
+      },
+    },
+    office.columns.map((c) => new Option(columnLabel(office, c.id), c.id)),
+  );
+  assign.value = card.column;
+
+  const actions = [];
+  if (canStartCard(card))
+    actions.push(el('button', { type: 'button', class: 'primary', onclick: (ev) => startCardFromPhone(office, card, ev.currentTarget).then(loadCard), text: card.recurring ? t('remote.runNow') : t('remote.startTask') }));
+  if (card.column !== 'done')
+    actions.push(
+      el('button', {
+        type: 'button',
+        onclick: async () => {
+          await act('/api/boards/move', { cwd: office.cwd, id: card.id, column: 'done' }, t('remote.cardMoved', { name: t('remote.col.done') }));
+          loadCard();
+        },
+        text: t('remote.markDone'),
+      }),
+    );
+  if (!card.readOnly) actions.push(el('button', { type: 'button', onclick: () => go({ name: 'cardForm', cwd: office.cwd, id: card.id }), text: t('remote.edit') }));
+  if (card.deletable)
+    actions.push(
+      el('button', {
+        type: 'button',
+        class: 'link danger',
+        onclick: async () => {
+          if (!confirm(t('remote.deleteTaskConfirm', { title: card.title }))) return;
+          const result = await act('/api/boards/delete', { cwd: office.cwd, id: card.id }, t('remote.taskDeleted'));
+          if (!result.error) go({ name: 'office', cwd: office.cwd, tab: 'board' }, { replace: true });
+        },
+        text: t('remote.delete'),
+      }),
+    );
+
+  fill(
+    view,
+    el(
+      'div',
+      { class: 'card-screen' },
+      el('h1', { class: 'card-screen-title', text: cardTitleText(card) }),
+      card.jiraUrl ? el('a', { class: 'muted', href: card.jiraUrl, target: '_blank', rel: 'noopener', text: card.jiraKey }) : null,
+      field(t('remote.assignedTo'), assign),
+      progressBlock(office, card, info),
+      info?.handoff?.length ? el('p', { class: 'muted', text: t('remote.handoffNext', { names: info.handoff.join(' → ') }) }) : null,
+      info?.details ? el('section', { class: 'card-details' }, el('h2', { text: t('remote.details') }), el('div', { class: 'bubble-text' }, richText(info.details))) : null,
+      el('div', { class: 'form-actions card-actions' }, actions),
+    ),
+  );
+}
+
+// ---------- Screen: new task / edit task ----------
+
+async function renderCardForm() {
+  if (route.name !== 'cardForm') return;
+  const { cwd, id } = route;
+  if (!boards) await loadBoards();
+  if (route.name !== 'cardForm' || route.cwd !== cwd) return;
+  const office = officeBoard(cwd);
+  const card = id ? office?.cards.find((c) => c.id === id) : null;
+  if (id && !card) return go({ name: 'office', cwd, tab: 'board' }, { replace: true });
+  let details = '';
+  if (card) {
+    const info = await api('/api/boards/card', { cwd, id });
+    details = info.details || '';
+  }
+  titleEl.textContent = card ? t('remote.editTask') : t('remote.newTask');
+
+  const title = el('input', { type: 'text', maxlength: 300, placeholder: t('remote.taskTitlePlaceholder'), autocomplete: 'off' });
+  title.value = card?.title || '';
+  const text = el('textarea', { rows: 6, placeholder: t('remote.taskDetailsPlaceholder') });
+  text.value = details;
+  const columns = office?.columns || [
+    { id: 'todo', name: 'To do' },
+    { id: 'me', name: state?.me?.name || 'Me' },
+    ...(state?.agents || []).filter((a) => a.cwd === cwd).map((a) => ({ id: a.id, name: a.name })),
+  ];
+  const assign = card ? null : el('select', {}, columns.filter((c) => c.id !== 'done').map((c) => new Option(columnLabel(office, c.id), c.id)));
+  const startNow = el('input', { type: 'checkbox' });
+  const startBox = el('label', { class: 'check-row' }, startNow, el('span', { text: t('remote.startNow') }));
+  const paintStart = () => startBox.classList.toggle('hidden', !assign || !isAgentColumn(assign.value));
+  assign?.addEventListener('change', paintStart);
+  paintStart();
+
+  const save = el('button', { type: 'submit', class: 'primary', text: card ? t('form.save') : t('remote.createTask') });
+  const form = el(
+    'form',
+    {
+      class: 'agent-form',
+      onsubmit: async (ev) => {
+        ev.preventDefault();
+        if (!title.value.trim()) {
+          title.focus();
+          return toast(t('remote.err.empty'), true);
+        }
+        save.disabled = true;
+        const body = { cwd, title: title.value.trim(), details: text.value };
+        const result = card
+          ? await act('/api/boards/edit', { ...body, id }, t('remote.taskSaved'))
+          : await api('/api/boards/add', { ...body, column: assign.value, start: isAgentColumn(assign.value) && startNow.checked });
+        save.disabled = false;
+        if (!card) {
+          if (result.error && !result.id) return toast(t(`remote.err.${result.error}`), true);
+          if (result.error) toast(t(`remote.err.${result.error}`), true);
+          else toast(t('remote.taskCreated'));
+        } else if (result.error) return;
+        await loadBoards();
+        go({ name: 'card', cwd, id: card ? id : result.id }, { replace: true });
+      },
+    },
+    field(t('remote.taskTitle'), title),
+    field(t('remote.details'), text),
+    assign ? field(t('remote.assignedTo'), assign) : null,
+    startBox,
+    el('div', { class: 'form-actions' }, el('button', { type: 'button', text: t('form.cancel'), onclick: () => history.back() }), save),
+  );
+  view.replaceChildren(form);
+  if (!card) title.focus();
+}
+
+// ---------- Screen: artifacts ----------
+// The office's artifacts, like the Artifacts panel in the app: pages published on claude.ai
+// (open in the browser) and local HTML pages (made on the computer or sent from the phone),
+// shown here in a sandboxed frame. "New artifact" asks an agent to make one.
+
+let artifacts = null; // { cwd, items }
+
+async function loadArtifacts() {
+  const cwd = route.cwd;
+  const result = await api('/api/artifacts', { cwd });
+  if (!isTab('artifacts') || route.cwd !== cwd) return;
+  artifacts = { cwd, items: result.error ? [] : result.items, error: result.error || null };
+  renderArtifacts();
+}
+
+function renderArtifacts() {
+  if (!isTab('artifacts')) return;
+  const add = el('button', { type: 'button', class: 'primary new-btn', onclick: () => go({ name: 'artifactForm', cwd: route.cwd }), text: t('remote.newArtifact') });
+  if (!artifacts || artifacts.cwd !== route.cwd) return fill(view, add, spinner());
+  if (!artifacts.items.length) return fill(view, add, el('div', { class: 'empty', text: artifacts.error ? t(`remote.err.${artifacts.error}`) : t('remote.noArtifacts') }));
+  const row = (a) =>
+    el(
+      'button',
+      {
+        type: 'button',
+        class: 'artifact-row',
+        onclick: () => (a.kind === 'online' ? window.open(a.url, '_blank', 'noopener') : go({ name: 'artifact', cwd: route.cwd, key: a.key, title: a.name })),
+      },
+      el('span', { class: `artifact-kind ${a.kind}`, text: a.kind === 'online' ? '🌐' : '📄' }),
+      el(
+        'span',
+        { class: 'artifact-text' },
+        el('span', { class: 'artifact-name', text: a.name }),
+        el(
+          'span',
+          { class: 'artifact-meta', text: [a.kind === 'online' ? t('remote.artifactOnline') : a.fromPhone ? t('remote.artifactFromPhone') : t('remote.artifactLocal'), a.agentName, a.at ? timeAgo(new Date(a.at).toISOString()) : ''].filter(Boolean).join(' · ') },
+        ),
+      ),
+      el('span', { class: 'chev', text: '›' }),
+    );
+  fill(view, add, el('section', { class: 'group' }, artifacts.items.map(row)));
+}
+
+// A local page: the computer sends the HTML and it runs in view.html, a page of the same
+// site loaded in a sandboxed frame without allow-same-origin, so its scripts can't reach this
+// page (or the pairing saved here). It has no CSP of its own, so the page's scripts and styles
+// work like on the computer.
+async function renderArtifact() {
+  if (route.name !== 'artifact') return;
+  const { key } = route;
+  titleEl.textContent = route.title || '';
+  view.replaceChildren(spinner());
+  const result = await api('/api/artifacts/html', { key });
+  if (route.name !== 'artifact' || route.key !== key) return;
+  if (result.error) return view.replaceChildren(el('div', { class: 'empty', text: t(`remote.err.${result.error}`) }));
+  const frame = el('iframe', {
+    class: 'artifact-frame',
+    src: 'view.html',
+    sandbox: 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms allow-modals',
+    referrerpolicy: 'no-referrer',
+    title: result.name || '',
+  });
+  const onMessage = (ev) => {
+    if (ev.source !== frame.contentWindow || ev.data?.type !== 'view-ready') return;
+    window.removeEventListener('message', onMessage);
+    frame.contentWindow.postMessage({ type: 'view-html', html: result.html }, '*');
+  };
+  window.addEventListener('message', onMessage);
+  view.classList.add('artifact-view');
+  view.replaceChildren(frame);
+}
+
+async function renderArtifactForm() {
+  if (route.name !== 'artifactForm') return;
+  const { cwd } = route;
+  titleEl.textContent = t('remote.newArtifact');
+  const team = (state?.agents || []).filter((a) => a.cwd === cwd);
+  if (!team.length) return view.replaceChildren(el('div', { class: 'empty', text: t('remote.noAgents') }));
+  const who = el('select', {}, team.map((a) => new Option(a.running ? a.name : `${a.name} (${t('remote.away')})`, a.id)));
+  const kind = el('select', {}, new Option(t('remote.artifactKindLocal'), 'local'), new Option(t('remote.artifactKindOnline'), 'online'));
+  const text = el('textarea', { rows: 6, placeholder: t('remote.artifactPlaceholder') });
+  const send = el('button', { type: 'submit', class: 'primary', text: t('remote.askAgent') });
+  const form = el(
+    'form',
+    {
+      class: 'agent-form',
+      onsubmit: async (ev) => {
+        ev.preventDefault();
+        if (!text.value.trim()) {
+          text.focus();
+          return toast(t('remote.err.empty'), true);
+        }
+        send.disabled = true;
+        const result = await act('/api/artifacts/create', { agentId: who.value, kind: kind.value, text: text.value.trim() }, t('remote.artifactAsked', { name: who.selectedOptions[0]?.textContent || '' }));
+        send.disabled = false;
+        if (!result.error) go({ name: 'agent', id: who.value }, { replace: true });
+      },
+    },
+    field(t('remote.artifactWho'), who),
+    field(t('remote.artifactKind'), kind, t('remote.artifactKindHint')),
+    field(t('remote.artifactWhat'), text),
+    el('div', { class: 'form-actions' }, el('button', { type: 'button', text: t('form.cancel'), onclick: () => history.back() }), send),
+  );
+  view.replaceChildren(form);
+  text.focus();
 }
 
 // ---------- Tela: notas do escritório ----------
@@ -1549,10 +1895,11 @@ async function onReady() {
   strings = { ...strings, ...hello.i18n.strings };
   document.documentElement.lang = hello.i18n.lang;
   speechLang = hello.i18n.lang;
-  const [agentsTab, boardTab, notesTab] = tabsEl.querySelectorAll('button');
+  const [agentsTab, boardTab, notesTab, artifactsTab] = tabsEl.querySelectorAll('button');
   agentsTab.textContent = t('remote.agents');
   boardTab.textContent = t('remote.tasks');
   notesTab.textContent = t('remote.notes');
+  if (artifactsTab) artifactsTab.textContent = t('remote.artifacts');
   backBtn.setAttribute('aria-label', t('remote.back'));
   addBtn.setAttribute('aria-label', t('form.newTitle'));
   // Opened from a notification tap (?agent=id): start on that agent, with the list behind it.

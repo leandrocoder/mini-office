@@ -68,6 +68,14 @@ function createRemote({ api, send, drop }) {
     ['POST', /^\/api\/notes\/get$/, (_m, b) => api.notes(String(b.cwd || ''))],
     ['POST', /^\/api\/notes$/, (_m, b) => api.setNote(String(b.cwd || ''), String(b.id || ''), String(b.text ?? ''))],
     ['POST', /^\/api\/boards\/start$/, (_m, b) => api.startCard(String(b.cwd || ''), String(b.id || ''))],
+    ['POST', /^\/api\/boards\/card$/, (_m, b) => api.card(String(b.cwd || ''), String(b.id || ''))],
+    ['POST', /^\/api\/boards\/add$/, (_m, b) => api.addCard(String(b.cwd || ''), { title: b.title, details: b.details, column: String(b.column || 'todo'), start: !!b.start })],
+    ['POST', /^\/api\/boards\/edit$/, (_m, b) => api.editCard(String(b.cwd || ''), String(b.id || ''), { title: b.title, details: b.details })],
+    ['POST', /^\/api\/boards\/move$/, (_m, b) => api.moveCard(String(b.cwd || ''), String(b.id || ''), String(b.column || ''))],
+    ['POST', /^\/api\/boards\/delete$/, (_m, b) => api.deleteCard(String(b.cwd || ''), String(b.id || ''))],
+    ['POST', /^\/api\/artifacts$/, (_m, b) => api.artifacts(String(b.cwd || ''))],
+    ['POST', /^\/api\/artifacts\/html$/, (_m, b) => api.artifactHtml(String(b.key || ''))],
+    ['POST', /^\/api\/artifacts\/create$/, (_m, b) => api.createArtifact({ agentId: b.agentId, kind: String(b.kind || ''), text: b.text })],
   ];
 
   async function dispatch(method, pathname, body) {

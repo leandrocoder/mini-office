@@ -33,6 +33,7 @@ const DROP = [
   'src/remote/loader.css',
   'src/remote/manifest.webmanifest',
   'src/remote/sw.js',
+  'src/remote/view.html',
   'src/remote/icon-192.png',
   'src/remote/icon-512.png',
 ];
