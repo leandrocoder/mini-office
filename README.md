@@ -728,10 +728,10 @@ be turned off there. The code is in `src/updates.js`.
 
 Clicking "Update available" (or "Update now" in Settings → About) asks first, then opens a new
 terminal window running `./update.sh` in the repo the app was built from (`source.json`, written by
-`scripts/package.js`). It stops without changing anything if the repo isn't on main. Otherwise it
-runs `git fetch origin`, `git reset --hard origin/main`, `npm i` and `./build.sh --run`, which closes
-the app, builds, installs and reopens it. The reset throws away uncommitted changes and local
-commits on main in that repo. A production build updates with
+`scripts/package.js`). It runs `git fetch origin`, switches to main from any branch
+(`git checkout -f -B main origin/main`), runs `git reset --hard origin/main`, `npm i` and
+`./build.sh --run`, which closes the app, builds, installs and reopens it. This throws away
+uncommitted changes and local commits on main in that repo. A production build updates with
 `--production`. On Windows, or when the repo can't be found, the app only explains how to update by
 hand. You can also run `./update.sh` yourself.
 

@@ -5,8 +5,8 @@
 #   ./update.sh               dev build (like ./build.sh)
 #   ./update.sh --production  protected build (like ./build-production.sh)
 #   --commit <sha>            the commit the app saw on GitHub: stops if origin doesnt have it
-# It stops without changing anything if the repo is not on main. Uncommitted changes and local
-# commits on main are thrown away (git reset --hard).
+# It always ends on main, equal to origin/main: from another branch it switches to main, and
+# uncommitted changes and local commits on main are thrown away.
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$DIR" || exit 1
@@ -31,8 +31,7 @@ fail() {
 echo "Updating Mini Office in $DIR"
 echo
 
-BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" || fail "this folder is not a git repository."
-[ "$BRANCH" = main ] || fail "the repo is on the branch '$BRANCH'. Switch to main and try again."
+git rev-parse --git-dir >/dev/null 2>&1 || fail "this folder is not a git repository."
 
 echo "Downloading the last version of main..."
 git fetch origin || fail "git fetch failed (see above)."
@@ -41,6 +40,8 @@ git fetch origin || fail "git fetch failed (see above)."
 if [ -n "$WANT" ] && ! git merge-base --is-ancestor "$WANT" origin/main 2>/dev/null; then
   fail "the new version ($WANT) is not on origin yet. This repo fetches from $(git remote get-url origin), update that first."
 fi
+# Switches to main (from any branch) and resets it to origin/main, like git reset --hard.
+git checkout -f -B main origin/main || fail "git checkout failed (see above)."
 git reset --hard origin/main || fail "git reset failed (see above)."
 echo
 
