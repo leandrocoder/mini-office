@@ -733,7 +733,7 @@ terminal window running `./update.sh` in the repo the app was built from (`sourc
 `./build.sh --run`, which closes the app, builds, installs and reopens it. This throws away
 uncommitted changes and local commits on main in that repo. A production build updates with
 `--production`. On Windows, or when the repo can't be found, the app only explains how to update by
-hand. You can also run `./update.sh` yourself.
+hand. You can also run `./update.sh` yourself from the repo folder.
 
 The app reopens the conversations that were open when it closed, so after an update (or a normal
 quit, or a crash) you continue where you stopped. The main process keeps the list of agents with a
