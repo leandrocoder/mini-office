@@ -2194,7 +2194,9 @@ ipcMain.handle('updates:install', async () => {
   });
   if (response !== 0) return { error: 'cancelled' };
   const want = updates?.get()?.remote?.commit || '';
-  const command = `${shellQuote(script)}${src.production ? ' --production' : ''}${want ? ` --commit ${want}` : ''}`;
+  // --pid: update.sh closes this instance before the build (it can be the installed app, a
+  // build in dist/ or npm start), so the new app doesnt just focus the old window.
+  const command = `${shellQuote(script)}${src.production ? ' --production' : ''}${want ? ` --commit ${want}` : ''} --pid ${process.pid}`;
   const failed = async () => {
     await dialog.showMessageBox(win, { type: 'warning', message: t('updates.terminalFailed'), detail: t('updates.manualDetail') });
     return { error: 'failed' };
@@ -4233,6 +4235,9 @@ app.whenReady().then(async () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
+
+// kill -TERM (update.sh, scripts/linux/install.sh): quit normally, saving the state.
+process.on('SIGTERM', () => app.quit());
 
 app.on('second-instance', () => {
   if (!win || win.isDestroyed()) return;

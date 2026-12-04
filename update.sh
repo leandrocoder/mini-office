@@ -5,6 +5,7 @@
 #   ./update.sh               dev build (like ./build.sh)
 #   ./update.sh --production  protected build (like ./build-production.sh)
 #   --commit <sha>            the commit the app saw on GitHub: stops if origin doesnt have it
+#   --pid <pid>               the Mini Office that started the update: closed before npm i
 # It always ends on main, equal to origin/main: from another branch it switches to main, and
 # uncommitted changes and local commits on main are thrown away.
 
@@ -16,10 +17,12 @@ cd "$DIR" || exit 1
 
 EXTRA=""
 WANT=""
+APP_PID=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --production) EXTRA="--production" ;;
     --commit) WANT="$2"; shift ;;
+    --pid) APP_PID="$2"; shift ;;
   esac
   shift
 done
@@ -47,6 +50,24 @@ fi
 git checkout -f -B main origin/main || fail "git checkout failed (see above)."
 git reset --hard origin/main || fail "git reset failed (see above)."
 echo
+
+# Closes the Mini Office that started the update (it saves its state on SIGTERM), waiting up
+# to 30s before forcing it. Only one instance runs at a time, so the new app would otherwise
+# just bring the old window to the front. build.sh still closes the installed app too.
+if [[ "$APP_PID" =~ ^[0-9]+$ ]] && kill -0 "$APP_PID" 2>/dev/null; then
+  echo "Closing Mini Office..."
+  kill -TERM "$APP_PID" 2>/dev/null
+  for _ in $(seq 30); do
+    kill -0 "$APP_PID" 2>/dev/null || break
+    sleep 1
+  done
+  if kill -0 "$APP_PID" 2>/dev/null; then
+    echo "Mini Office did not quit, forcing it."
+    kill -KILL "$APP_PID" 2>/dev/null
+    sleep 1
+  fi
+  echo
+fi
 
 echo "Installing packages..."
 . "$DIR/scripts/find-npm.sh"
