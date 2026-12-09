@@ -7,7 +7,6 @@ const agents = new Map();
 let offices = {}; // cwd -> { name, description, collapsed }
 let projectNotes = {}; // cwd -> lista de notas [{ id, author, authorName, text, createdAt, updatedAt }]
 let officeOrder = []; // ordem dos escritórios (cwds)
-let pendingOffices = new Set(); // pastas com tarefa ainda não concluída
 let missingFolders = new Set(); // cwds que não existem mais: os agentes deles não iniciam
 let activeId = null;
 let defaultCwd = null;
@@ -169,7 +168,6 @@ function renderItem(agent) {
     setupAgentDrag(item, agent);
     item.addEventListener('click', () => {
       activate(agent.def.id);
-      OfficeMap.focusPerson(agent.def.id);
     });
     item.addEventListener('dblclick', (ev) => {
       // Fora do escritório, o duplo clique começa uma sessão nova; sem poder iniciar, abre a edição.
@@ -230,7 +228,7 @@ function renderItem(agent) {
   }
   if (def.id === activeId) paintConvoBar();
   paintOfficeLights();
-  OfficeMap.refresh();
+  if (typeof ExtensionHost !== 'undefined') ExtensionHost.agentsChanged();
 }
 
 // Ícone do lado do card quando o agente tem algo novo para você.
@@ -276,11 +274,15 @@ function officeOf(cwd) {
 }
 
 const hasProjectNotes = (cwd) => !!projectNotes[cwd]?.length;
+// Offices an extension keeps in the side list even without agents (the Tasks extension: open
+// tasks), with the link it shows there. ExtensionHost loads after this file.
+const extKeeper = (cwd) => (typeof ExtensionHost !== 'undefined' ? ExtensionHost.keeper(cwd) : null);
+const extKeptOffices = () => (typeof ExtensionHost !== 'undefined' ? ExtensionHost.keptOffices() : []);
 
-// Sem agentes, o escritório fica enquanto tiver tarefa pendente ou nota. O que está
+// Sem agentes, o escritório fica enquanto uma extensão pedir (tarefa pendente) ou tiver nota. O que está
 // aberto também fica, para não sumir na sua frente: ele sai ao fechar, se não sobrar nada.
 function keepsEmptyOffice(cwd) {
-  return pendingOffices.has(cwd) || hasProjectNotes(cwd) || boardCwd === cwd || notesCwdOpen === cwd || OfficeHubOpenCwd() === cwd;
+  return !!extKeeper(cwd) || hasProjectNotes(cwd) || notesCwdOpen === cwd || OfficeHubOpenCwd() === cwd;
 }
 
 // Escritórios na ordem em que apareceram, cada um com seus agentes.
@@ -292,7 +294,7 @@ function groupedAgents() {
     if (!groups.has(cwd)) groups.set(cwd, []);
     groups.get(cwd).push(agent);
   }
-  for (const cwd of [...pendingOffices, ...Object.keys(projectNotes), boardCwd, notesCwdOpen, OfficeHubOpenCwd()]) {
+  for (const cwd of [...extKeptOffices(), ...Object.keys(projectNotes), notesCwdOpen, OfficeHubOpenCwd()]) {
     if (cwd && !groups.has(cwd)) groups.set(cwd, []);
   }
   for (const [cwd, list] of groups) if (!list.length && !keepsEmptyOffice(cwd)) groups.delete(cwd);
@@ -317,18 +319,19 @@ function paintOfficeLights() {
   }
 }
 
-// O que aparece no lugar dos agentes num escritório vazio. Com tarefas, abre o quadro.
+// What shows in place of the agents in an empty office: the extension's link (e.g. open tasks)
+// and the notes.
 function renderOfficeLeftovers(cwd) {
-  const tasks = pendingOffices.has(cwd);
+  const keeper = extKeeper(cwd);
   const notes = hasProjectNotes(cwd);
-  if (!tasks && !notes) return [];
-  const label = tasks && notes ? t('office.leftoverBoth') : tasks ? t('office.leftoverTasks') : t('office.leftoverNotes');
+  if (!keeper && !notes) return [];
+  const label = keeper ? [keeper.label, notes && t('office.leftoverNotes')].filter(Boolean).join(' · ') : t('office.leftoverNotes');
   const row = document.createElement('li');
   const link = document.createElement('button');
   link.type = 'button';
   link.className = 'office-leftovers';
   link.textContent = label;
-  link.addEventListener('click', () => (tasks ? openBoard(cwd) : openNotes({ cwd })));
+  link.addEventListener('click', () => (keeper ? keeper.open(cwd) : openNotes({ cwd })));
   row.append(link);
   return [row];
 }
@@ -355,7 +358,6 @@ function layoutSidebar() {
             <div class="office-desc"></div>
           </div>
           <div class="office-actions">
-          <button class="o-board" data-i18n-title="office.board"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3h3v10h-3zM6.5 3h3v6h-3zM10.5 3h3v8h-3z" /></svg></button>
           <button class="o-memory" data-i18n-title="office.memory"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.5h6M5 13.5h6M3.5 4.5h9v7h-9zM6 4.5v7M10 4.5v7" /></svg></button>
           <button class="o-notes" data-i18n-title="office.notes"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h9v11h-9zM5.75 5.5h4.5M5.75 8h4.5M5.75 10.5h2.5" /></svg></button>
           <button class="o-add" data-i18n-title="office.addAgent">+</button>
@@ -375,10 +377,6 @@ function layoutSidebar() {
       section.querySelector('.o-memory').addEventListener('click', (ev) => {
         ev.stopPropagation();
         toggleMemory(cwd);
-      });
-      section.querySelector('.o-board').addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        openBoard(cwd);
       });
       section.querySelector('.o-edit').addEventListener('click', (ev) => {
         ev.stopPropagation();
@@ -412,7 +410,6 @@ function layoutSidebar() {
     listEl.appendChild(section); // mantém a ordem dos escritórios
   }
   paintOfficeLights();
-  refreshBoard();
   refreshNotes();
   if (typeof OfficeHub !== 'undefined') OfficeHub.refresh();
 }
@@ -449,7 +446,6 @@ async function relinkFolder(cwd, picked) {
     return result;
   }
   ({ offices, order: officeOrder, notes: projectNotes } = result);
-  pendingOffices = new Set(result.pending);
   if (lastCwd === cwd) lastCwd = picked;
   for (const def of result.agents) {
     const agent = agents.get(def.id);
@@ -696,22 +692,29 @@ sidebarToggle.addEventListener('click', () => {
 const mainEl = document.getElementById('main');
 const convoEl = document.getElementById('convo');
 const nothingEl = document.getElementById('nothing-open');
-const MAP_WIDTH_KEY = 'map-width';
 const HUB_WIDTH_KEY = 'hub-width';
 let convoOpen = true;
 
 const activeCwd = () => agents.get(activeId)?.def.cwd || null;
 // O painel é carregado depois deste arquivo.
 const OfficeHubOpenCwd = () => (typeof OfficeHub !== 'undefined' ? OfficeHub.current() : null);
+// An extension's screen (activity bar on the left) takes the same place as the office panel.
+const extensionViewOpen = () => (typeof ExtensionHost !== 'undefined' ? !!ExtensionHost.viewOpen() : false);
+
+// One main stage: the center shows one thing at a time, the conversation, the office panel, the
+// map or an extension's screen. The conversation belongs to the Employees icon of the activity
+// bar; opening the panel, the map or a screen puts it away, and opening an agent closes them.
+const convoAllowed = () => !OfficeHubOpenCwd() && (typeof ExtensionHost !== 'undefined' ? ExtensionHost.employeesSelected() : true);
 
 function paintLayout() {
-  const hub = !!OfficeHubOpenCwd();
-  mainEl.classList.toggle('hub-split', hub && convoOpen);
-  mainEl.classList.toggle('hub-full', hub && !convoOpen);
-  mainEl.classList.toggle('convo-off', !convoOpen);
-  convoEl.hidden = !convoOpen;
-  nothingEl.hidden = convoOpen || hub || OfficeMap.isOpen();
-  window.api.setViewing(convoOpen ? activeId : null);
+  const hub = !!OfficeHubOpenCwd() || extensionViewOpen();
+  const convo = convoOpen && convoAllowed();
+  mainEl.classList.toggle('hub-split', false);
+  mainEl.classList.toggle('hub-full', hub);
+  mainEl.classList.toggle('convo-off', !convo);
+  convoEl.hidden = !convo;
+  nothingEl.hidden = convo || hub;
+  window.api.setViewing(convo ? activeId : null);
   paintConvoBar();
   requestAnimationFrame(() => agents.get(activeId)?.fit?.fit());
 }
@@ -732,6 +735,8 @@ function paintConvoBar() {
   if (img.src !== src) img.src = src;
   document.getElementById('convo-name').textContent = agent.def.name;
   document.getElementById('convo-office').textContent = officeOf(agent.def.cwd).name;
+  // Loaded after this file.
+  if (typeof ExtensionHost !== 'undefined') ExtensionHost.paintAgentBar();
 }
 
 document.getElementById('convo-office').addEventListener('click', () => {
@@ -741,7 +746,7 @@ document.getElementById('convo-office').addEventListener('click', () => {
 document.getElementById('convo-close').addEventListener('click', () => setConvoOpen(false));
 
 function focusActive() {
-  if (!convoOpen) return;
+  if (!convoOpen || !convoAllowed()) return;
   const agent = agents.get(activeId);
   if (agent?.running) agent.term?.focus();
   else if (agent) awayStart.focus();
@@ -758,17 +763,19 @@ document.getElementById('hub-resizer').addEventListener('pointerdown', (ev) => {
   handle.setPointerCapture(ev.pointerId);
   mainEl.classList.add('hub-resizing');
   const box = mainEl.getBoundingClientRect();
-  let width = document.getElementById('hub').offsetWidth;
+  let width = document.querySelector('#hub:not(.hidden), #ext-view:not(.hidden)')?.offsetWidth || 0;
   const move = (e) => {
     width = Math.round(Math.min(box.width - 320, Math.max(360, e.clientX - box.left)));
+    moved = true;
     mainEl.style.setProperty('--hub-w', `${width}px`);
   };
+  let moved = false;
   const up = () => {
     mainEl.classList.remove('hub-resizing');
     handle.removeEventListener('pointermove', move);
     handle.removeEventListener('pointerup', up);
     try {
-      window.api.ui.set(HUB_WIDTH_KEY, width);
+      if (moved) window.api.ui.set(HUB_WIDTH_KEY, width);
     } catch {}
     agents.get(activeId)?.fit?.fit();
   };
@@ -780,14 +787,12 @@ document.getElementById('hub-resizer').addEventListener('pointerdown', (ev) => {
 const hubPartsEl = document.getElementById('hub-parts');
 
 function unmountHubParts() {
-  closeBoard();
   closeNotes();
   closeArtifacts();
 }
 
 // ---------- Mapa dos escritórios ----------
 
-const mapToggle = document.getElementById('map-toggle');
 
 // Mesmo critério dos cards: fora, chamando (pedido de aprovação ou aviso), livre ou trabalhando.
 function mapStatus(agent) {
@@ -804,75 +809,12 @@ function mapDoing(agent) {
   return `${agent.activity.emoji} ${agent.activity.text}`;
 }
 
-OfficeMap.init({
-  root: document.getElementById('office-map'),
-  t,
-  getRooms: () =>
-    [...groupedAgents()].map(([cwd, list]) => ({
-      key: cwd,
-      name: officeOf(cwd).name,
-      look: officeOf(cwd).look,
-      agents: list.map((agent) => ({
-        id: agent.def.id,
-        name: agent.def.name,
-        profession: agent.def.profession || '',
-        appearance: agent.def.appearance,
-        status: mapStatus(agent),
-        doing: mapDoing(agent),
-        approval: agent.running && agent.attention === 'approval',
-        stuck: (agent.running && agent.stuck) || null,
-      })),
-    })),
-  onOpen: (id) => activate(id),
-  onAnswer: (id, allow) => answerApproval(id, allow),
-  onToggle: (on) => {
-    mapToggle.setAttribute('aria-pressed', String(on));
-    mainEl.classList.toggle('map-split', on);
-    paintLayout();
-    if (!on && !memoryCwd) focusActive();
-  },
-});
-
 // Aprovar ou negar pelo painel ou pelo mapa, sem abrir a conversa. Devolve a mensagem de erro, se houver.
 async function answerApproval(id, allow) {
   const { error } = await window.api.answerApproval(id, allow).catch(() => ({ error: 'failed' }));
   return error ? t(`approve.error.${error === 'notRunning' ? 'notRunning' : error === 'noMenu' ? 'noMenu' : 'failed'}`) : null;
 }
 
-// O mapa divide a tela principal: mapa na esquerda, conversa do funcionário na direita.
-try {
-  const w = parseInt(window.api.ui.get(MAP_WIDTH_KEY), 10);
-  if (w > 0) mainEl.style.setProperty('--map-w', `${w}px`);
-} catch {}
-
-document.getElementById('map-resizer').addEventListener('pointerdown', (ev) => {
-  ev.preventDefault();
-  const handle = ev.currentTarget;
-  handle.setPointerCapture(ev.pointerId);
-  mainEl.classList.add('map-resizing');
-  const box = mainEl.getBoundingClientRect();
-  let width = document.getElementById('office-map').offsetWidth;
-  const move = (e) => {
-    width = Math.round(Math.min(box.width - 280, Math.max(280, e.clientX - box.left)));
-    mainEl.style.setProperty('--map-w', `${width}px`);
-  };
-  const up = () => {
-    mainEl.classList.remove('map-resizing');
-    handle.removeEventListener('pointermove', move);
-    handle.removeEventListener('pointerup', up);
-    try {
-      window.api.ui.set(MAP_WIDTH_KEY, width);
-    } catch {}
-  };
-  handle.addEventListener('pointermove', move);
-  handle.addEventListener('pointerup', up);
-});
-
-mapToggle.addEventListener('click', () => {
-  if (OfficeMap.isOpen()) return OfficeMap.close();
-  OfficeHub.close({ focus: false });
-  OfficeMap.open();
-});
 // ---------- Artefatos: as páginas HTML que os funcionários do escritório salvaram ----------
 // Aba do painel do escritório. Um clique abre a página ali mesmo; o funcionário também abre
 // uma página com a ferramenta open_page.
@@ -1160,10 +1102,16 @@ function setupDrop(el, agent) {
   });
 }
 
-async function activate(id) {
+// reveal: false when the app picks the agent by itself (start, a removed agent): then Extensions
+// or an extension's screen stays where it is.
+async function activate(id, { reveal = true } = {}) {
   const agent = agents.get(id);
   if (!agent) return;
-  // Com o mapa ou o painel do escritório abertos a conversa aparece na direita, então eles ficam.
+  if (reveal) {
+    // The conversation takes the main stage: the panel, the map or a screen leave it.
+    if (typeof ExtensionHost !== 'undefined') ExtensionHost.showEmployees();
+    if (OfficeHub.isOpen()) OfficeHub.close({ focus: false });
+  }
   activeId = id;
   convoOpen = true;
   pushNav(id);
@@ -1376,13 +1324,13 @@ function removeAgent(id) {
   agent.el?.remove();
   agent.item.remove();
   agents.delete(id);
-  OfficeMap.refresh();
+  if (typeof ExtensionHost !== 'undefined') ExtensionHost.agentsChanged();
   layoutSidebar();
   if (activeId === id) {
     activeId = null;
     window.api.setViewing(null);
     const next = [...agents.keys()].pop();
-    if (next) activate(next);
+    if (next) activate(next, { reveal: false });
     else {
       updateAway();
       renderStatusProject();
@@ -1985,7 +1933,7 @@ form.addEventListener('submit', async (ev) => {
     me = await window.api.updateMe({ name, appearance: draftLook });
     me.appearance = Avatar.normalizeAppearance(me.appearance);
     renderMe();
-    refreshBoard();
+    ExtensionHost.agentsChanged(); // your name is a column on the board
     closeForm();
   } else if (editingId) {
     const id = editingId;
@@ -2006,7 +1954,6 @@ form.addEventListener('submit', async (ev) => {
     def.appearance = Avatar.normalizeAppearance(def.appearance);
     agent.def = def;
     renderItem(agent);
-    refreshBoard();
     refreshNotes();
     if (id === activeId) updateAway();
     closeForm();
@@ -2389,35 +2336,6 @@ const oCwd = document.getElementById('o-cwd');
 const oSetup = document.getElementById('o-setup');
 const oRun = document.getElementById('o-run');
 const oMcp = document.getElementById('o-mcp');
-const oAutoQueue = document.getElementById('o-autoqueue');
-const oJira = document.getElementById('o-jira');
-const oJiraOff = document.getElementById('o-jira-off');
-const oJiraProject = document.getElementById('o-jira-project');
-const oJiraJql = document.getElementById('o-jira-jql');
-const oJiraDone = document.getElementById('o-jira-done');
-const oJiraStatus = document.getElementById('o-jira-status');
-
-// O JQL vazio usa a sugestão do projeto, que aparece no campo como exemplo.
-async function paintJiraJqlHint() {
-  oJiraJql.placeholder = (await window.api.jiraDefaultJql(oJiraProject.value)) || t('jira.jqlPlaceholder');
-}
-oJiraProject.addEventListener('input', paintJiraJqlHint);
-
-async function loadOfficeJira(cwd, office) {
-  oJiraProject.value = office.jira?.project || '';
-  oJiraJql.value = office.jira?.jql || '';
-  oJiraStatus.textContent = '';
-  paintJiraJqlHint();
-  const info = await window.api.jiraOffice(cwd);
-  if (editingOffice !== cwd) return;
-  oJiraDone.placeholder = info.defaultDone;
-  oJiraDone.value = office.jira?.doneStatus || '';
-  // Sem conexão, mostra só o aviso, mas não apaga o que já estava configurado.
-  oJira.hidden = !info.connected && !office.jira;
-  oJiraOff.hidden = info.connected;
-  if (info.error) oJiraStatus.textContent = t(`jira.error.${info.error}`) + (info.detail ? ` (${info.detail})` : '');
-  else if (info.checkedAt) oJiraStatus.textContent = t('jira.officeSynced', { count: info.count, when: whenLabel(info.checkedAt) });
-}
 const oHoursOn = document.getElementById('o-hours-on');
 const oHoursBox = document.getElementById('o-hours');
 const oHoursStart = document.getElementById('o-hours-start');
@@ -2462,9 +2380,17 @@ const oRules = document.getElementById('o-rules');
 let editingOffice = null;
 let draftRoom = {}; // { wall, floor, sofa }: índice na paleta do mapa, ausente = automático
 
+// Index of an office's automatic room theme: the order of the offices with people (the office map
+// gives the rooms their themes in the same order).
+function roomIndex(cwd) {
+  const list = [...groupedAgents()].filter(([, agentsHere]) => agentsHere.length).map(([key]) => key);
+  const i = list.indexOf(cwd);
+  return i < 0 ? list.length : i;
+}
+
 // Visual do escritório no mapa: uma fileira de amostras por parte da sala, com uma prévia.
 function renderLook() {
-  const { walls, floors, sofas } = OfficeMap.palette;
+  const { walls, floors, sofas } = OfficeRoom.palette;
   const parts = [
     ['wall', walls.map((w) => `linear-gradient(${w.wall} 55%, ${w.trim} 55%)`)],
     ['floor', floors.map((f) => `repeating-linear-gradient(${f.style === 'tile' ? '45deg' : '0deg'}, ${f.fa} 0 5px, ${f.fb} 5px 10px)`)],
@@ -2493,7 +2419,7 @@ function renderLook() {
     };
     box.replaceChildren(swatch(null), ...colors.map((bg, i) => swatch(i, bg)));
   }
-  if (editingOffice) OfficeMap.preview(document.getElementById('o-look-preview'), editingOffice, OfficeMap.autoIndex(editingOffice), draftRoom);
+  if (editingOffice) OfficeRoom.preview(document.getElementById('o-look-preview'), editingOffice, roomIndex(editingOffice), draftRoom);
 }
 
 function openOfficeForm(cwd) {
@@ -2505,8 +2431,6 @@ function openOfficeForm(cwd) {
   oCwd.title = cwd;
   oSetup.value = office.setupScript || '';
   oRun.value = office.runScript || '';
-  oAutoQueue.checked = !!office.autoQueue;
-  loadOfficeJira(cwd, office);
   const hours = office.hours;
   oHoursOn.checked = !!hours?.on;
   oHoursBox.hidden = !oHoursOn.checked;
@@ -2647,8 +2571,6 @@ officeForm.addEventListener('submit', async (ev) => {
     description: oDesc.value,
     setupScript: oSetup.value,
     runScript: oRun.value,
-    autoQueue: oAutoQueue.checked,
-    jira: { project: oJiraProject.value, jql: oJiraJql.value, doneStatus: oJiraDone.value },
     hours,
     look: draftRoom,
     mcpAccess: draftMcp,
@@ -2658,7 +2580,7 @@ officeForm.addEventListener('submit', async (ev) => {
   offices[cwd] = office;
   closeOfficeForm();
   layoutSidebar();
-  OfficeMap.refresh();
+  if (typeof ExtensionHost !== 'undefined') ExtensionHost.agentsChanged();
   if (projectError) alert(t('officeForm.rulesProjectError'));
   // Quem está no escritório só pega a mudança ao reiniciar (a conversa continua).
   offerRestart(affected);
@@ -2700,48 +2622,6 @@ const sCheckpoints = document.getElementById('s-checkpoints');
 const sCheckpointsKeep = document.getElementById('s-checkpoints-keep');
 let draftWorktreeDir = ''; // '' = pasta padrão, dentro dos dados do app
 const sRemote = document.getElementById('s-remote');
-const sJiraSite = document.getElementById('s-jira-site');
-const sJiraEmail = document.getElementById('s-jira-email');
-const sJiraToken = document.getElementById('s-jira-token');
-const sJiraStatus = document.getElementById('s-jira-status');
-const sJiraDisconnect = document.getElementById('s-jira-disconnect');
-
-async function loadJiraSettings() {
-  const info = await window.api.jiraGet();
-  sJiraSite.value = info.site;
-  sJiraEmail.value = info.email;
-  sJiraToken.value = '';
-  sJiraToken.placeholder = info.hasToken ? t('jira.tokenSaved') : '';
-  sJiraDisconnect.hidden = !info.hasToken;
-  sJiraStatus.className = 'hint';
-  sJiraStatus.textContent = !info.canEncrypt ? t('jira.error.noEncryption') : info.hasToken ? t('jira.connected') : t('jira.notConnected');
-}
-
-document.getElementById('s-jira-connect').addEventListener('click', async (ev) => {
-  const btn = ev.currentTarget;
-  btn.disabled = true;
-  sJiraStatus.className = 'hint';
-  sJiraStatus.textContent = t('jira.connecting');
-  const result = await window.api.jiraConnect({ site: sJiraSite.value, email: sJiraEmail.value, token: sJiraToken.value });
-  btn.disabled = false;
-  if (result.ok) {
-    await loadJiraSettings();
-    sJiraStatus.textContent = t('jira.connectedAs', { name: result.name });
-  } else {
-    sJiraStatus.className = 'hint failed';
-    sJiraStatus.textContent = t(`jira.error.${result.error}`) + (result.detail ? ` (${result.detail})` : '');
-  }
-});
-
-sJiraDisconnect.addEventListener('click', async () => {
-  if (!confirm(t('jira.disconnectConfirm'))) return;
-  await window.api.jiraDisconnect();
-  loadJiraSettings();
-});
-document.querySelector('[data-pane="jira"] a.external').addEventListener('click', (ev) => {
-  ev.preventDefault();
-  window.api.openExternal(ev.currentTarget.href);
-});
 const remoteStatusEl = document.getElementById('remote-status');
 let draftCwd = null; // pasta escolhida no formulário (caminho absoluto ou com ~)
 
@@ -2805,7 +2685,6 @@ function openSettings() {
   fillSettingsForm(settings);
   showSettingsTab('general');
   window.api.remoteStatus().then(renderRemoteStatus);
-  loadJiraSettings();
   openPage(settingsModal);
   sLanguage.focus();
 }
@@ -3135,7 +3014,7 @@ function renderSearch() {
   selectRow(0);
 }
 
-// ---------- Busca no histórico (conversas e cards) ----------
+// ---------- Busca no histórico (conversas e o que as extensões acham, como cards) ----------
 
 const historyBox = document.createElement('div');
 let historyTimer = null;
@@ -3171,16 +3050,16 @@ function renderHistoryHits(query, hits) {
       row.className = 'sr-row sr-hit';
       const icon = document.createElement('span');
       icon.className = 'sr-icon';
-      icon.textContent = hit.kind === 'card' ? '🗂' : hit.role === 'user' ? '💬' : '🤖';
+      icon.textContent = hit.ext ? hit.icon || '🔎' : hit.role === 'user' ? '💬' : '🤖';
       const main = document.createElement('div');
       main.className = 'sr-main';
       const text = document.createElement('div');
       text.className = 'sr-name';
-      paintName(text, hit.kind === 'card' ? hit.title : hit.snippet, query);
+      paintName(text, hit.ext ? hit.title : hit.snippet, query);
       const meta = document.createElement('div');
       meta.className = 'sr-meta';
-      if (hit.kind === 'card') {
-        meta.textContent = [t('search.card', { office: officeOf(hit.cwd).name }), hit.snippet].filter(Boolean).join(' · ');
+      if (hit.ext) {
+        meta.textContent = [hit.meta, hit.snippet].filter(Boolean).join(' · ');
       } else {
         const who = hit.role === 'user' ? t('search.youTo', { name: agent?.def.name || '?' }) : agent?.def.name || '?';
         meta.textContent = [who, whenLabel(hit.at)].filter(Boolean).join(' · ');
@@ -3190,7 +3069,7 @@ function renderHistoryHits(query, hits) {
       const open = () => {
         closeSearch({ clear: true });
         searchInput.blur();
-        if (hit.kind === 'card') openBoard(hit.cwd);
+        if (hit.ext) ExtensionHost.openHit(hit);
         else if (agent) activate(hit.agentId);
       };
       row.addEventListener('mousemove', () => selected !== index && selectRow(index));
@@ -3228,766 +3107,12 @@ document.addEventListener('mousedown', (ev) => {
   if (!ev.target.closest('.tb-search')) closeSearch({ clear: true });
 });
 
-// ---------- Quadro de tarefas (um por escritório) ----------
-
-const boardEl = document.getElementById('board');
-const boardColumnsEl = document.getElementById('board-columns');
-const cardSlot = document.createElement('div');
-cardSlot.className = 'card-slot';
-const boardAdd = document.createElement('input');
-boardAdd.id = 'board-add';
-boardAdd.type = 'text';
-boardAdd.maxLength = 300;
-boardAdd.autocomplete = 'off';
-
-let boardCwd = null; // pasta do quadro aberto
-let boardAgent = null; // id do funcionário quando o quadro mostra só as tarefas dele
-let boardCards = [];
-const boardFilters = new Map(); // cwd -> ids dos agentes escolhidos no filtro (vazio = todos)
-let draggingCard = null; // id do card sendo arrastado
-const startingCards = new Set(); // ids dos cards sendo entregues ao agente (pode levar até 45 s)
-
 // Terminal e tela de ausência ficam atrás da memória; inert impede que peguem o foco e o teclado.
 function setBackgroundInert(on) {
   termsEl.inert = on;
   awayEl.inert = on;
   emptyEl.inert = on;
 }
-
-function paintBoardButtons() {
-  for (const [cwd, section] of officeEls) section.classList.toggle('board-open', cwd === boardCwd);
-}
-
-// O quadro fica na aba Tarefas do painel do escritório.
-function openBoard(cwd) {
-  closeMenu();
-  OfficeHub.open(cwd, 'tasks');
-}
-
-async function mountBoard(container, cwd) {
-  if (boardEl.parentElement !== container) container.replaceChildren(boardEl);
-  if (boardCwd === cwd) return refreshBoard();
-  boardCwd = cwd;
-  boardAgent = null;
-  boardCards = [];
-  boardAdd.value = '';
-  boardEl.classList.remove('hidden');
-  if (!officeEls.has(cwd)) layoutSidebar();
-  paintBoardButtons();
-  renderBoard();
-  const cards = await window.api.listCards(cwd);
-  if (boardCwd !== cwd) return;
-  boardCards = cards;
-  renderBoard();
-}
-
-function closeBoard() {
-  if (!boardCwd) return;
-  boardCwd = null;
-  boardAgent = null;
-  boardFilterOpen = false;
-  boardEl.classList.add('hidden');
-  hubPartsEl.append(boardEl);
-  layoutSidebar(); // um escritório vazio pode ter ficado sem nada
-  paintBoardButtons();
-}
-
-// Mudou algo fora do quadro (agente, escritório, idioma). Um card em edição se repinta ao terminar.
-function refreshBoard() {
-  if (!boardCwd) return;
-  if (!draggingCard && !boardEl.querySelector('.card-edit')) renderBoard();
-}
-
-// Aplica a resposta de uma alteração no quadro, se ele continua aberto na mesma pasta.
-async function boardDo(request) {
-  const cwd = boardCwd;
-  const cards = await request;
-  if (boardCwd !== cwd) return;
-  boardCards = cards;
-  renderBoard();
-}
-
-function editCard(el, card) {
-  el.draggable = false;
-  const box = document.createElement('textarea');
-  box.className = 'card-edit';
-  box.rows = 3;
-  box.maxLength = 300;
-  box.value = card.title;
-  let finished = false;
-  const finish = (save) => {
-    if (finished) return;
-    finished = true;
-    const title = box.value.trim();
-    if (save && title && title !== card.title) boardDo(window.api.renameCard(boardCwd, card.id, title));
-    else renderBoard();
-  };
-  box.addEventListener('keydown', (ev) => {
-    if (ev.isComposing) return;
-    if (ev.key === 'Enter' && !ev.shiftKey) {
-      ev.preventDefault();
-      finish(true);
-    } else if (ev.key === 'Escape') {
-      ev.stopPropagation();
-      finish(false);
-    }
-  });
-  box.addEventListener('blur', () => finish(true));
-  el.replaceChildren(box);
-  box.focus();
-  box.select();
-}
-
-// Um clique abre a tarefa; espera um pouco porque dois cliques renomeiam o card.
-const CARD_CLICK_MS = 250;
-let cardClickTimer = null;
-const cardModal = document.getElementById('card-modal');
-const cardForm = document.getElementById('card-form');
-const cName = document.getElementById('c-name');
-const cDetails = document.getElementById('c-details');
-const cRepeat = document.getElementById('c-repeat');
-const cTrigger = document.getElementById('c-trigger');
-const cSchedule = document.getElementById('c-schedule');
-const cEvery = document.getElementById('c-every');
-const cUnit = document.getElementById('c-unit');
-const cNext = document.getElementById('c-next');
-const cHandoff = document.getElementById('c-handoff');
-const cJira = document.getElementById('c-jira');
-const cJiraLink = document.getElementById('c-jira-link');
-const cExtras = document.getElementById('c-extras');
-const cSave = document.getElementById('c-save');
-cJiraLink.addEventListener('click', (ev) => {
-  ev.preventDefault();
-  if (cJiraLink.dataset.url) window.api.openExternal(cJiraLink.dataset.url);
-});
-let draftHandoff = []; // ids dos próximos (ou 'me'), na ordem
-
-// Passagem de bastão: uma lista de "e depois para", cada etapa um seletor. A última vazia
-// acrescenta mais uma; "Você" encerra a lista.
-function renderHandoff() {
-  const cwd = openedCard?.cwd || boardCwd;
-  const team = [...agents.values()].filter((a) => a.def.cwd === cwd);
-  const steps = [...draftHandoff];
-  if (steps.length < 4 && steps[steps.length - 1] !== 'me') steps.push('');
-  cHandoff.replaceChildren(
-    ...steps.map((value, i) => {
-      const row = document.createElement('div');
-      row.className = 'handoff-step';
-      const lead = document.createElement('span');
-      lead.className = 'handoff-arrow';
-      lead.textContent = i === 0 ? t('board.handoffFirst') : t('board.handoffThen');
-      const select = document.createElement('select');
-      select.append(new Option(i === 0 ? t('board.handoffNone') : t('board.handoffStop'), ''));
-      for (const a of team) select.append(new Option(a.def.name, a.def.id));
-      select.append(new Option(t('board.handoffMe', { name: meName() }), 'me'));
-      select.value = value;
-      select.addEventListener('change', () => {
-        draftHandoff = select.value ? [...draftHandoff.slice(0, i), select.value] : draftHandoff.slice(0, i);
-        renderHandoff();
-      });
-      row.append(lead, select);
-      return row;
-    }),
-  );
-}
-let openedCard = null; // { cwd, id, title, details, recurrence, repeat, nextInput } como estava ao abrir
-let autoNext = false; // a próxima execução acompanha o intervalo até você escolher uma
-
-const UNIT_MS = { minutes: 60000, hours: 3600000, days: 86400000, weeks: 604800000 };
-
-// Formato do <input type="datetime-local">, no horário local.
-function localInput(ms) {
-  return new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-}
-
-const repeatSnapshot = () => JSON.stringify([cRepeat.checked, cEvery.value, cUnit.value, cNext.value, cTrigger.value, draftHandoff]);
-
-function suggestNext() {
-  const every = Number(cEvery.value);
-  if (autoNext && every >= 1) cNext.value = localInput(Date.now() + every * UNIT_MS[cUnit.value]);
-}
-
-cRepeat.addEventListener('change', () => {
-  cSchedule.hidden = !cRepeat.checked;
-  if (cRepeat.checked) suggestNext();
-});
-cEvery.addEventListener('input', suggestNext);
-cUnit.addEventListener('change', suggestNext);
-cNext.addEventListener('input', () => {
-  autoNext = false;
-});
-
-function formRecurrence() {
-  if (!cRepeat.checked) return null;
-  // Sem mexer no campo vale o valor exato de antes: ele não guarda os segundos.
-  const untouched = cNext.value === openedCard.nextInput;
-  const chosen = cNext.value ? new Date(cNext.value).toISOString() : null;
-  return { every: Number(cEvery.value), unit: cUnit.value, nextRunAt: untouched ? openedCard.recurrence?.nextRunAt : chosen };
-}
-
-async function openCardForm(card) {
-  const cwd = boardCwd;
-  if (!cwd) return;
-  const details = card.hasDetails ? await window.api.getCardDetails(cwd, card.id) : '';
-  if (boardCwd !== cwd) return;
-  const rec = card.recurrence;
-  cName.value = card.title;
-  cDetails.value = details;
-  cRepeat.checked = !!rec;
-  cSchedule.hidden = !rec;
-  cEvery.value = rec?.every ?? 1;
-  cUnit.value = rec?.unit ?? 'days';
-  cNext.value = rec ? localInput(new Date(rec.nextRunAt).getTime()) : '';
-  cTrigger.value = card.trigger?.type || '';
-  draftHandoff = [...(card.handoff || [])];
-  autoNext = !rec;
-  // Card do Jira: só para ler; o conteúdo muda lá.
-  const fromJira = !!card.jira;
-  cJira.hidden = !fromJira;
-  cJiraLink.textContent = fromJira ? `${card.jira.key} ↗` : '';
-  cJiraLink.dataset.url = fromJira ? card.jira.url : '';
-  cName.readOnly = fromJira;
-  cDetails.readOnly = fromJira;
-  cExtras.hidden = fromJira;
-  cSave.hidden = fromJira;
-  openedCard = { cwd, id: card.id, title: card.title, details, recurrence: rec, repeat: repeatSnapshot(), nextInput: cNext.value };
-  renderHandoff();
-  cardModal.classList.remove('hidden');
-  cDetails.focus();
-}
-
-function closeCardForm() {
-  const changed = cName.value !== openedCard.title || cDetails.value !== openedCard.details || repeatSnapshot() !== openedCard.repeat;
-  if (changed && !confirm(t('confirm.discardCard'))) return;
-  hideCardForm();
-}
-
-function hideCardForm() {
-  cardModal.classList.add('hidden');
-  openedCard = null;
-  boardAdd.focus();
-}
-
-cardForm.addEventListener('submit', async (ev) => {
-  ev.preventDefault();
-  const title = cName.value.trim();
-  if (!title) return cName.focus();
-  const { cwd, id } = openedCard;
-  try {
-    const cards = await window.api.saveCard(cwd, id, {
-      title,
-      details: cDetails.value,
-      recurrence: formRecurrence(),
-      trigger: cTrigger.value ? { type: cTrigger.value } : null,
-      handoff: draftHandoff,
-    });
-    if (boardCwd === cwd) {
-      boardCards = cards;
-      renderBoard();
-    }
-    hideCardForm();
-  } catch (err) {
-    console.error('falha ao salvar a tarefa', err);
-    alert(t('board.saveError')); // o formulário continua aberto para não perder o texto
-  }
-});
-
-document.getElementById('c-cancel').addEventListener('click', closeCardForm);
-cardModal.addEventListener('mousedown', (ev) => {
-  if (ev.target === cardModal) closeCardForm();
-});
-
-// Entrega o card ao agente da coluna. Agente fora do escritório inicia primeiro, por isso a espera.
-async function startCard(card, agent) {
-  const cwd = boardCwd;
-  startingCards.add(card.id);
-  renderBoard();
-  const { cards, error } = await window.api.startCard(cwd, card.id);
-  startingCards.delete(card.id);
-  if (boardCwd === cwd) {
-    boardCards = cards;
-    refreshBoard();
-  }
-  if (error) alert(t(`board.startError.${error}`, { name: agent.def.name }));
-}
-
-// Hora futura: whenLabel só sabe falar do passado.
-function nextRunLabel(iso) {
-  const d = new Date(iso);
-  const hm = d.toLocaleTimeString(i18n.locale, { hour: '2-digit', minute: '2-digit' });
-  if (d.toDateString() === new Date().toDateString()) return t('when.today', { time: hm });
-  return `${d.toLocaleDateString(i18n.locale, { day: '2-digit', month: '2-digit' })} ${hm}`;
-}
-
-function renderCardRepeat(card, agent) {
-  const rec = card.recurrence;
-  const box = document.createElement('div');
-  box.className = 'card-repeat';
-  box.title = rec.lastRunAt ? t('board.repeatLast', { when: whenLabel(rec.lastRunAt) }) : t('board.repeatNever');
-  const every = document.createElement('span');
-  every.className = 'card-repeat-every';
-  every.textContent = `↻ ${t(`board.every.${rec.unit}`, { n: rec.every })}`;
-  const status = document.createElement('span');
-  status.className = 'card-repeat-status';
-  if (!agent) {
-    status.textContent = t('board.repeatPaused');
-  } else if (rec.lastError) {
-    status.classList.add('failed');
-    status.textContent = t(`board.startError.${rec.lastError}`, { name: agent.def.name });
-  } else if (new Date(rec.nextRunAt).getTime() <= Date.now()) {
-    status.textContent = t('board.repeatWaiting');
-  } else {
-    status.textContent = t('board.repeatNextAt', { when: nextRunLabel(rec.nextRunAt) });
-  }
-  box.append(every, status);
-  return box;
-}
-
-const RUN_ICONS = { queued: '⏳', running: '⚙️', waiting: '✋', review: '✅', stopped: '⏹' };
-
-// Estado da execução acompanhada: o app atualiza pelos hooks enquanto o agente trabalha.
-function renderCardRun(card) {
-  const pill = document.createElement('span');
-  pill.className = `card-run ${card.run.state}`;
-  pill.textContent = `${RUN_ICONS[card.run.state] || ''} ${t(`board.run.${card.run.state}`)}`;
-  pill.title = whenLabel(card.run.at);
-  if (card.run.tokens) pill.textContent += ` · ${t('usage.tokens', { n: shortTokens(card.run.tokens) })}`;
-  return pill;
-}
-
-// Gatilho do GitHub: o tipo e como está (esperando evento, eventos na fila, erro).
-// Passagem de bastão no card: "depois → Ana → Você", ou a entrega esperando o próximo ficar livre.
-function renderCardHandoff(card) {
-  const box = document.createElement('div');
-  box.className = 'card-handoff';
-  const nameOf = (step) => (step === 'me' ? meName() : agents.get(step)?.def.name || '?');
-  const parts = [];
-  if (card.handoffNote) parts.push(t('board.handoffWaiting'));
-  if (card.handoff?.length) parts.push(`${t('board.handoffNext')} ${card.handoff.map(nameOf).join(' → ')}`);
-  box.textContent = `🔁 ${parts.join(' · ')}`;
-  box.title = t('board.handoffHint');
-  return box;
-}
-
-function renderCardTrigger(card, agent) {
-  const tr = card.trigger;
-  const box = document.createElement('div');
-  box.className = 'card-repeat';
-  const what = document.createElement('span');
-  what.className = 'card-repeat-every';
-  what.textContent = `⚡ ${t(`board.trigger.${tr.type}`)}`;
-  const status = document.createElement('span');
-  status.className = 'card-repeat-status';
-  if (!agent) status.textContent = t('board.repeatPaused');
-  else if (tr.lastError) {
-    status.classList.add('failed');
-    status.textContent = t(`board.triggerError.${tr.lastError}`, { name: agent.def.name });
-  } else if (tr.pending?.length) status.textContent = t('board.triggerPending', { count: tr.pending.length });
-  else if (!tr.seen) status.textContent = t('board.triggerFirst');
-  else status.textContent = t('board.triggerWatching');
-  box.title = tr.checkedAt ? t('board.triggerChecked', { when: whenLabel(tr.checkedAt) }) : '';
-  box.append(what, status);
-  return box;
-}
-
-function renderCardStart(card, agent) {
-  if (card.run && !card.recurrence && !card.trigger) return renderCardRun(card);
-  if (card.startedAt && !card.recurrence) {
-    const done = document.createElement('span');
-    done.className = 'card-started';
-    done.textContent = `▶ ${t('board.started')}`;
-    done.title = t('board.startedWhen', { when: whenLabel(card.startedAt) });
-    return done;
-  }
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'card-start';
-  btn.disabled = startingCards.has(card.id);
-  const idleLabel = card.recurrence ? t('board.runNow') : t('board.start');
-  btn.textContent = btn.disabled ? t('board.starting') : `▶ ${idleLabel}`;
-  btn.addEventListener('click', () => startCard(card, agent));
-  return btn;
-}
-
-// Selo com a chave da issue (abre no Jira) e, se for o caso, o aviso de erro ou de fora do filtro.
-function renderCardJira(card) {
-  const box = document.createElement('div');
-  box.className = 'card-jira-row';
-  const link = document.createElement('a');
-  link.className = 'card-jira';
-  link.href = card.jira.url;
-  link.textContent = card.jira.key;
-  link.title = [t('jira.open'), card.jira.status?.name].filter(Boolean).join(' · ');
-  link.addEventListener('click', (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    window.api.openExternal(card.jira.url);
-  });
-  box.append(link);
-  const note = card.jira.error ? t(`jira.error.${card.jira.error}`) : card.jira.gone ? t('jira.gone') : '';
-  if (note) {
-    const warn = document.createElement('span');
-    warn.className = `card-jira-warn${card.jira.error ? ' failed' : ''}`;
-    warn.textContent = note;
-    box.append(warn);
-  }
-  return box;
-}
-
-function renderCard(card, agent) {
-  const starting = startingCards.has(card.id);
-  const el = document.createElement('div');
-  el.className = 'card';
-  el.draggable = !starting;
-  el.dataset.id = card.id;
-  const text = document.createElement('span');
-  text.className = 'card-text';
-  text.textContent = card.title;
-  el.title = card.jira ? t('jira.cardHint') : t('board.editHint');
-  const del = document.createElement('button');
-  del.type = 'button';
-  del.className = 'card-delete';
-  del.textContent = '×';
-  del.title = t('board.delete');
-  del.addEventListener('click', () => {
-    if (confirm(t('confirm.deleteCard', { title: card.title }))) boardDo(window.api.deleteCard(boardCwd, card.id));
-  });
-  del.hidden = starting || (card.jira && !card.jira.gone); // card do Jira só sai quando sai do filtro
-  el.append(text, del);
-  if (card.jira) el.appendChild(renderCardJira(card));
-  if (card.hasDetails) {
-    const mark = document.createElement('span');
-    mark.className = 'card-details-mark';
-    mark.title = t('board.hasDetails');
-    mark.setAttribute('aria-label', t('board.hasDetails'));
-    mark.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h6" /></svg>';
-    el.appendChild(mark);
-  }
-  if (card.from) {
-    const from = document.createElement('span');
-    from.className = 'card-from';
-    from.textContent = t('board.from', { name: card.from });
-    el.appendChild(from);
-  }
-  if (card.handoff?.length || card.handoffNote) el.appendChild(renderCardHandoff(card));
-  if (card.recurrence) el.appendChild(renderCardRepeat(card, agent));
-  if (card.trigger) el.appendChild(renderCardTrigger(card, agent));
-  if (agent) el.appendChild(renderCardStart(card, agent));
-  else if (card.run) el.appendChild(renderCardRun(card));
-  if ((card.recurrence || card.trigger) && card.run && agent) el.appendChild(renderCardRun(card));
-  const ignoresClick = (ev) => starting || ev.target.closest('button, a, .card-edit');
-  el.addEventListener('click', (ev) => {
-    if (ignoresClick(ev) || ev.detail !== 1) return;
-    clearTimeout(cardClickTimer);
-    cardClickTimer = setTimeout(() => openCardForm(card), CARD_CLICK_MS);
-  });
-  el.addEventListener('dblclick', (ev) => {
-    if (ignoresClick(ev) || card.jira) return; // o título do Jira não muda aqui
-    clearTimeout(cardClickTimer);
-    editCard(el, card);
-  });
-  el.addEventListener('dragstart', (ev) => {
-    draggingCard = card.id;
-    ev.dataTransfer.effectAllowed = 'move';
-    ev.dataTransfer.setData('text/plain', '');
-    el.classList.add('dragging');
-  });
-  el.addEventListener('dragend', () => {
-    const cancelled = !!draggingCard; // soltar numa coluna já limpa isto
-    draggingCard = null;
-    el.classList.remove('dragging');
-    clearCardDrop();
-    if (cancelled) refreshBoard(); // pode ter chegado alguma mudança durante o arraste
-  });
-  return el;
-}
-
-function clearCardDrop() {
-  cardSlot.remove();
-  for (const col of boardColumnsEl.querySelectorAll('.drop-target')) col.classList.remove('drop-target');
-}
-
-// Primeiro card abaixo do ponteiro: o card solto entra antes dele.
-function cardBelow(list, y) {
-  return [...list.querySelectorAll('.card:not(.dragging)')].find((c) => {
-    const r = c.getBoundingClientRect();
-    return y < r.top + r.height / 2;
-  });
-}
-
-function setupColumnDrop(col, list, column) {
-  col.addEventListener('dragover', (ev) => {
-    if (!draggingCard) return;
-    ev.preventDefault();
-    ev.dataTransfer.dropEffect = 'move';
-    if (!col.classList.contains('drop-target')) {
-      clearCardDrop();
-      col.classList.add('drop-target');
-    }
-    const below = cardBelow(list, ev.clientY) || null;
-    if (cardSlot.parentElement !== list || cardSlot.nextElementSibling !== below) list.insertBefore(cardSlot, below);
-  });
-  col.addEventListener('dragleave', (ev) => {
-    if (draggingCard && !col.contains(ev.relatedTarget)) clearCardDrop();
-  });
-  col.addEventListener('drop', (ev) => {
-    if (!draggingCard) return;
-    ev.preventDefault();
-    const id = draggingCard;
-    const below = cardBelow(list, ev.clientY);
-    draggingCard = null;
-    clearCardDrop();
-    boardDo(window.api.moveCard(boardCwd, id, column, below?.dataset.id));
-  });
-}
-
-function renderColumn({ id, title, agent, role, avatar }, cards) {
-  const col = document.createElement('section');
-  col.className = 'board-column';
-  col.dataset.column = id;
-  const head = document.createElement('header');
-  if (avatar) {
-    const img = document.createElement('img');
-    img.alt = '';
-    img.draggable = false;
-    img.src = avatar;
-    head.appendChild(img);
-  }
-  const name = document.createElement('span');
-  name.className = 'column-name';
-  name.textContent = title;
-  name.title = title;
-  const label = document.createElement('div');
-  label.className = 'column-label';
-  label.appendChild(name);
-  if (role) {
-    const roleEl = document.createElement('span');
-    roleEl.className = 'column-role';
-    roleEl.textContent = role;
-    roleEl.title = role;
-    label.appendChild(roleEl);
-  }
-  const count = document.createElement('span');
-  count.className = 'column-count';
-  count.textContent = cards.length;
-  head.append(label, count);
-  const list = document.createElement('div');
-  list.className = 'cards';
-  list.append(...cards.map((card) => renderCard(card, agent)));
-  col.append(head, list);
-  setupColumnDrop(col, list, id);
-  return col;
-}
-
-let boardFilterOpen = false;
-
-function setBoardFilterOpen(open) {
-  boardFilterOpen = open;
-  const root = document.getElementById('board-filter');
-  root.querySelector('.filter-button')?.setAttribute('aria-expanded', String(open));
-  root.querySelector('.filter-panel')?.toggleAttribute('hidden', !open);
-}
-
-function filterOption(key, label, checked, onChange, { avatar, profession } = {}) {
-  const row = document.createElement('label');
-  row.className = 'filter-option';
-  row.title = profession ? `${label} · ${profession}` : label;
-  const box = document.createElement('input');
-  box.type = 'checkbox';
-  box.checked = checked;
-  box.dataset.key = key;
-  box.addEventListener('change', onChange);
-  row.appendChild(box);
-  if (avatar) {
-    const img = document.createElement('img');
-    img.alt = '';
-    img.draggable = false;
-    img.src = avatar;
-    row.appendChild(img);
-  }
-  const text = document.createElement('span');
-  text.className = 'filter-option-text';
-  const name = document.createElement('span');
-  name.className = 'filter-option-name';
-  name.textContent = label;
-  text.appendChild(name);
-  if (profession) {
-    const role = document.createElement('span');
-    role.className = 'filter-option-role';
-    role.textContent = profession;
-    text.appendChild(role);
-  }
-  row.appendChild(text);
-  return row;
-}
-
-// Botão que abre uma caixinha com um checkbox por agente, como no Jira.
-// Nenhum marcado é o mesmo que todos: o quadro mostra todas as colunas.
-function renderBoardFilter(assignees, selected) {
-  const root = document.getElementById('board-filter');
-  const focused = root.contains(document.activeElement) ? document.activeElement.dataset.key : null;
-
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'filter-button';
-  button.dataset.key = 'button';
-  button.setAttribute('aria-haspopup', 'true');
-  button.setAttribute('aria-expanded', String(boardFilterOpen));
-  button.classList.toggle('active', selected.size > 0);
-  const label = document.createElement('span');
-  label.textContent = t('board.filter');
-  button.appendChild(label);
-  if (selected.size) {
-    const badge = document.createElement('span');
-    badge.className = 'filter-count';
-    badge.textContent = selected.size;
-    button.appendChild(badge);
-  }
-  const caret = document.createElement('span');
-  caret.className = 'filter-caret';
-  caret.textContent = '▾';
-  button.appendChild(caret);
-  button.addEventListener('click', () => setBoardFilterOpen(!boardFilterOpen));
-
-  const panel = document.createElement('div');
-  panel.className = 'filter-panel';
-  panel.hidden = !boardFilterOpen;
-  panel.append(
-    filterOption('all', t('board.filterAll'), selected.size === 0, () => {
-      selected.clear();
-      renderBoard();
-    }),
-    ...assignees.map((c) =>
-      filterOption(
-        c.id,
-        c.title,
-        selected.has(c.id),
-        () => {
-          if (!selected.delete(c.id)) selected.add(c.id);
-          if (selected.size === assignees.length) selected.clear();
-          renderBoard();
-        },
-        { avatar: c.avatar, profession: c.role },
-      ),
-    ),
-  );
-
-  root.replaceChildren(button, panel);
-  if (focused) root.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
-}
-
-document.addEventListener('mousedown', (ev) => {
-  if (boardFilterOpen && !document.getElementById('board-filter').contains(ev.target)) setBoardFilterOpen(false);
-});
-
-function renderBoard() {
-  const office = officeOf(boardCwd);
-  const owner = boardAgent ? agents.get(boardAgent) : null;
-  if (boardAgent && owner?.def.cwd !== boardCwd) boardAgent = null; // saiu do escritório
-  document.getElementById('board-title').textContent = owner ? owner.def.name : office.name;
-  const boardPath = document.getElementById('board-path');
-  boardPath.textContent = owner ? t('board.agentTasks') : tildify(boardCwd);
-  boardPath.title = owner ? '' : boardCwd;
-  const toOffice = document.getElementById('board-to-office');
-  toOffice.hidden = !owner;
-  toOffice.textContent = `← ${t('board.toOffice')}`;
-  const ownerAvatar = document.getElementById('board-avatar');
-  ownerAvatar.hidden = !owner;
-  if (owner) ownerAvatar.src = owner.item.querySelector('.avatar img').src;
-  if (owner) return renderAgentBoard(owner);
-
-  // Quem pode receber tarefas: os agentes da pasta e o humano, que não pertence a
-  // nenhuma pasta e por isso aparece em todos os quadros.
-  const assignees = [
-    { id: 'me', title: `${meName()} (${t('board.meTag')})`, role: t('me.role'), avatar: meAvatarSrc },
-    ...(groupedAgents().get(boardCwd) || []).map((agent) => ({
-      id: agent.def.id,
-      title: agent.def.name,
-      agent,
-      role: agent.def.profession,
-      avatar: agent.item.querySelector('.avatar img').src,
-    })),
-  ];
-  if (!boardFilters.has(boardCwd)) boardFilters.set(boardCwd, new Set());
-  const selected = boardFilters.get(boardCwd);
-  for (const id of selected) if (!assignees.some((c) => c.id === id)) selected.delete(id); // saiu da pasta
-  renderBoardFilter(assignees, selected);
-
-  const todo = { id: 'todo', title: t('board.todo') };
-  const done = { id: 'done', title: t('board.done') };
-  // Card de um agente que saiu conta como To-do. O filtro só esconde colunas, então
-  // a conta usa todos os agentes da pasta.
-  const known = new Set([todo, ...assignees, done].map((c) => c.id));
-  const columnOf = (card) => (known.has(card.column) ? card.column : 'todo');
-  const visible = [todo, ...assignees.filter((c) => !selected.size || selected.has(c.id)), done];
-
-  const scroll = new Map([...boardColumnsEl.querySelectorAll('.board-column')].map((c) => [c.dataset.column, c.querySelector('.cards').scrollTop]));
-  const hadFocus = document.activeElement === boardAdd;
-  boardColumnsEl.replaceChildren(
-    ...visible.map((column) => renderColumn(column, boardCards.filter((card) => columnOf(card) === column.id))),
-  );
-  for (const col of boardColumnsEl.children) col.querySelector('.cards').scrollTop = scroll.get(col.dataset.column) || 0;
-  boardAdd.placeholder = t('board.add');
-  boardColumnsEl.querySelector('[data-column="todo"]').appendChild(boardAdd);
-  if (hadFocus) boardAdd.focus();
-}
-
-// Só as tarefas de um funcionário: a coluna dele e as concluídas por ele.
-function renderAgentBoard(owner) {
-  setBoardFilterOpen(false);
-  document.getElementById('board-filter').replaceChildren();
-  const id = owner.def.id;
-  const column = { id, title: owner.def.name, agent: owner, role: owner.def.profession, avatar: owner.item.querySelector('.avatar img').src };
-  const done = { id: 'done', title: t('board.done') };
-  const scroll = new Map([...boardColumnsEl.querySelectorAll('.board-column')].map((c) => [c.dataset.column, c.querySelector('.cards').scrollTop]));
-  const hadFocus = document.activeElement === boardAdd;
-  boardColumnsEl.replaceChildren(
-    renderColumn(column, boardCards.filter((card) => card.column === id)),
-    renderColumn(done, boardCards.filter((card) => card.column === 'done' && card.doneBy === id)),
-  );
-  for (const col of boardColumnsEl.children) col.querySelector('.cards').scrollTop = scroll.get(col.dataset.column) || 0;
-  boardAdd.placeholder = t('board.add');
-  boardColumnsEl.querySelector(`[data-column="${CSS.escape(id)}"]`).appendChild(boardAdd);
-  if (hadFocus) boardAdd.focus();
-}
-
-document.getElementById('board-to-office').addEventListener('click', () => boardCwd && openBoard(boardCwd));
-
-boardAdd.addEventListener('keydown', async (ev) => {
-  if (ev.key !== 'Enter' || ev.isComposing) return;
-  ev.preventDefault();
-  const title = boardAdd.value.trim();
-  if (!title) return;
-  boardAdd.value = '';
-  const cwd = boardCwd;
-  const owner = boardAgent;
-  if (owner) {
-    // Nas tarefas do funcionário, o card novo já entra na coluna dele (sem iniciar).
-    const cards = await window.api.addCard(cwd, title);
-    const card = cards[cards.length - 1]; // o card novo entra no fim
-    if (card && card.column !== 'todo') return boardDo(Promise.resolve(cards));
-    await boardDo(card ? window.api.moveCard(cwd, card.id, owner) : Promise.resolve(cards));
-  } else {
-    await boardDo(window.api.addCard(cwd, title));
-  }
-  const list = boardColumnsEl.querySelector(`[data-column="${CSS.escape(owner || 'todo')}"] .cards`);
-  if (list) list.scrollTop = list.scrollHeight;
-});
-
-
-// O agendador do app entregou ou está entregando um card recorrente.
-window.api.onBoardUpdated((cwd, cards, starting) => {
-  startingCards.clear();
-  for (const id of starting) startingCards.add(id);
-  if (boardCwd !== cwd) return;
-  boardCards = cards;
-  refreshBoard();
-});
-
-// "Próxima: hoje 14:30" vira "Esperando o agente" quando a hora passa.
-setInterval(() => {
-  if (boardCards.some((card) => card.recurrence)) refreshBoard();
-}, 30000);
 
 // ---------- Notas (uma lista por escritório, cada nota com quem escreveu) ----------
 // Aba Notas do painel do escritório: lista na esquerda, a nota aberta na direita.
@@ -4276,7 +3401,6 @@ window.api.onAgentUpdated((def, needsRestart) => {
   def.appearance = Avatar.normalizeAppearance(def.appearance);
   agent.def = def;
   renderItem(agent);
-  refreshBoard();
   refreshNotes();
   if (def.id === activeId) {
     updateAway();
@@ -4335,11 +3459,6 @@ document.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') closeTaskForm();
     return;
   }
-  if (!cardModal.classList.contains('hidden')) {
-    if (ev.key === 'Escape') closeCardForm();
-    if (ev.key === 'Enter' && ev.metaKey) cardForm.requestSubmit();
-    return;
-  }
   if (!officeModal.classList.contains('hidden')) {
     if (ev.key === 'Escape') closeOfficeForm();
     if (ev.key === 'Enter' && ev.metaKey) officeForm.requestSubmit();
@@ -4349,10 +3468,6 @@ document.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') closeSettings();
     if (ev.key === 'Enter' && ev.metaKey) settingsForm.requestSubmit();
     return;
-  }
-  if (boardCwd && boardFilterOpen && ev.key === 'Escape') {
-    setBoardFilterOpen(false);
-    return document.querySelector('#board-filter .filter-button')?.focus();
   }
   if (memoryCwd && ev.key === 'Escape') return closeMemory();
   if ((ev.metaKey || ev.ctrlKey) && ev.key === 'k') {
@@ -4809,7 +3924,6 @@ async function loadMemory() {
 
 function openMemory(cwd) {
   closeMenu();
-  OfficeMap.close();
   memoryCwd = cwd;
   memoryData = null;
   memorySelected = null;
@@ -5018,7 +4132,6 @@ function relocalize(bundle) {
   updateAway();
   renderSearch();
   renderMe();
-  OfficeMap.relabel();
   OfficeHub.relabel();
   if (memoryCwd) {
     delete memoryCode.dataset.key; // o aviso de arquivo cortado muda de idioma
@@ -5085,13 +4198,6 @@ updatesInstallBtn.addEventListener('click', () => window.api.installUpdate());
 updatesCheckBtn.addEventListener('click', () => window.api.checkUpdates());
 updatesChangesBtn.addEventListener('click', () => updatesState?.url && window.api.openExternal(updatesState.url));
 
-// O conjunto só muda de vez em quando; refazer a lista a cada card repintaria o quadro à toa.
-window.api.onPendingOffices((cwds) => {
-  const changed = cwds.length !== pendingOffices.size || cwds.some((cwd) => !pendingOffices.has(cwd));
-  pendingOffices = new Set(cwds);
-  if (changed) layoutSidebar();
-});
-
 (async () => {
   i18n = await window.api.getI18n();
   applyI18n();
@@ -5108,7 +4214,6 @@ window.api.onPendingOffices((cwds) => {
 
   const officeData = await window.api.listOffices();
   ({ offices, order: officeOrder, notes: projectNotes } = officeData);
-  pendingOffices = new Set(officeData.pending);
   missingFolders = new Set(await window.api.missingFolders());
   for (const def of await window.api.listAgents()) addAgent(def);
   for (const [id, kind] of Object.entries(await window.api.stuckAgents())) {
@@ -5122,6 +4227,6 @@ window.api.onPendingOffices((cwds) => {
     last = window.api.ui.get(LAST_ACTIVE_KEY);
   } catch {}
   const first = agents.has(last) ? last : orderedIds()[0];
-  if (first) activate(first);
+  if (first) activate(first, { reveal: false });
   restoreOpenSessions();
 })();

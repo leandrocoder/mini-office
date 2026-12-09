@@ -1,5 +1,5 @@
 // Busca no histórico: pedidos e respostas de todas as sessões dos agentes (.jsonl do
-// Claude e do Codex) e os cards do quadro. Sem índice: lê os arquivos na hora, do mais
+// Claude e do Codex). Extensions add their own (the Tasks extension: cards). Sem índice: lê os arquivos na hora, do mais
 // recente ao mais antigo, e para quando tem resultados suficientes.
 const fs = require('fs');
 
@@ -81,21 +81,4 @@ function searchSessions(sources, query, limit = 40) {
   return hits.slice(0, limit);
 }
 
-// cards: [{ cwd, card, details }]. Devolve [{ kind: 'card', cwd, cardId, title, snippet, at }].
-function searchCards(cards, query, limit = 20) {
-  const q = fold(query).trim();
-  if (q.length < 2) return [];
-  return cards
-    .filter(({ card, details }) => fold(card.title).includes(q) || fold(details).includes(q))
-    .slice(0, limit)
-    .map(({ cwd, card, details }) => ({
-      kind: 'card',
-      cwd,
-      cardId: card.id,
-      title: card.title,
-      snippet: fold(card.title).includes(q) ? '' : snippet(details, query),
-      at: card.createdAt || null,
-    }));
-}
-
-module.exports = { searchSessions, searchCards, entryText, snippet, fold };
+module.exports = { searchSessions, entryText, snippet, fold };

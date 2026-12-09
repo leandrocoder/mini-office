@@ -1,0 +1,280 @@
+/* Office map: fills the extension's screen. */
+.om-root {
+  --om-panel: rgba(24, 27, 36, 0.92);
+  --om-line: rgba(255, 255, 255, 0.09);
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background: #171a22;
+  overflow: hidden;
+  user-select: none;
+}
+
+.om-root.hidden,
+.om-root [hidden] {
+  display: none;
+}
+
+.om-root .om-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+  outline: none;
+}
+
+.om-root .om-canvas.dragging {
+  cursor: grabbing;
+}
+
+.om-root .om-canvas.pointing {
+  cursor: pointer;
+}
+
+.om-bar {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  pointer-events: none;
+}
+
+.om-bar > * {
+  pointer-events: auto;
+}
+
+.om-title,
+.om-legend,
+.om-card,
+.om-btn {
+  background: var(--om-panel);
+  border: 1px solid var(--om-line);
+  backdrop-filter: blur(6px);
+}
+
+.om-title {
+  border-radius: 10px;
+  padding: 6px 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.om-spacer {
+  flex: 1;
+}
+
+.om-btn {
+  color: var(--text);
+  border-radius: 8px;
+  padding: 5px 11px;
+  font: inherit;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.om-btn:hover {
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.om-btn.on {
+  background: #27412f;
+  border-color: #3f8a55;
+}
+
+.om-close {
+  font-size: 16px;
+  line-height: 1;
+  padding: 4px 10px;
+}
+
+.om-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+
+.om-none {
+  position: absolute;
+  top: 45%;
+  left: 0;
+  right: 0;
+  text-align: center;
+}
+
+.om-legend {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  border-radius: 10px;
+  padding: 7px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: center;
+  color: var(--muted);
+  max-width: calc(100% - 20px);
+}
+
+.om-legend > span {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.om-legend b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.om-card {
+  position: absolute;
+  right: 10px;
+  top: 54px;
+  width: 270px;
+  border-radius: 12px;
+  padding: 14px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  user-select: text;
+}
+
+.om-card-close {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  background: none;
+  border: 0;
+  color: var(--muted);
+  font-size: 16px;
+}
+
+.om-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.om-bust {
+  width: 64px;
+  height: 64px;
+  border-radius: 10px;
+  background: #2a3042;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  overflow: hidden;
+  flex: none;
+}
+
+.om-bust img {
+  width: 60px;
+  image-rendering: pixelated;
+}
+
+.om-name {
+  margin: 0;
+  font-size: 15px;
+}
+
+.om-sub {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.om-row {
+  margin-top: 10px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.om-doing {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  min-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.om-actions {
+  margin-top: 12px;
+  display: flex;
+  gap: 6px;
+}
+
+.om-actions .om-btn {
+  flex: 1;
+}
+
+
+/* Approve without opening the conversation (same look as the office panel). */
+.om-stuck[hidden],
+.om-approve[hidden],
+.om-answer-msg[hidden] {
+  display: none;
+}
+
+.om-stuck {
+  margin-top: 6px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: rgba(250, 204, 21, 0.12);
+  border: 1px solid rgba(250, 204, 21, 0.35);
+  color: #facc15;
+  font-size: 11px;
+}
+
+.om-approve {
+  margin-top: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  background: rgba(250, 204, 21, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.om-approve-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.om-approve-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.om-approve-buttons .om-btn {
+  flex: 1;
+  border-radius: 7px;
+  padding: 5px 10px;
+}
+
+.om-approve .om-allow {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: #10231a;
+  font-weight: 600;
+}
+
+.om-answer-msg {
+  margin: 0;
+  font-size: 11px;
+}
+
+/* The screen body holds the map edge to edge. */
+#ext-view .ext-view-body:has(> .om-root) {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+}

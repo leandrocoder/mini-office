@@ -62,7 +62,7 @@ function handleEvent(event, payload) {
     if (route.name === 'card') loadCard(); // the agent's activity is the card's progress
   } else if (event === 'screen' && route.name === 'agent' && payload?.id === route.id) loadDetail();
   else if (event === 'screen') stateSoon(); // um menu pode ter aberto na tela de alguém
-  else if (event === 'boards' && isTab('board')) loadBoards();
+  else if (event === 'boards' && (isTab('board') || payload?.toggled)) loadBoards();
   else if (event === 'boards' && route.name === 'card') loadCard();
   else if (event === 'notes' && isTab('notes') && payload?.cwd === route.cwd) loadNotes();
 }
@@ -141,12 +141,16 @@ async function loadBoards() {
   const next = await api('/api/boards');
   if (next.error) return;
   boards = next;
+  // The Tasks extension is off in the app: no board here either.
+  const boardTab = tabsEl.querySelector('[data-tab="board"]');
+  if (boardTab) boardTab.hidden = !!next.off;
+  if (next.off && isTab('board')) return go({ ...route, tab: 'agents' }, { replace: true });
   if (isTab('board')) renderBoard();
 }
 
 function refreshAll() {
   loadState();
-  if (isTab('board')) loadBoards();
+  loadBoards(); // also tells whether there is a board at all (the Tasks extension)
   if (route.name === 'card') loadCard();
   if (isTab('artifacts')) loadArtifacts();
   if (isTab('notes')) loadNotes();

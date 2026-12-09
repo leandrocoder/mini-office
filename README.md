@@ -34,33 +34,36 @@ built by `npm run build:avatar` (runs on its own before `npm start`).
 
 ## Office panel
 
-Clicking the office name in the side list opens its panel in the center, with the conversation on
-the right (the ▾ arrow still collapses the office). Everything about the office lives there: tasks,
-notes, artifacts, Claude memory, settings and "hire". Esc or × closes the panel.
+Clicking the office name in the side list opens its panel in the center (the ▾ arrow still
+collapses the office). Everything about the office lives there: notes, artifacts, Claude
+memory, settings and "hire", plus what extensions add (the Tasks extension's board summary). Esc or × closes the panel.
+
+The center is one main stage: it shows one thing at a time, the conversation, the office panel, the
+office map or an extension's screen. Opening the panel or the map puts the conversation away, and
+clicking an employee (in the list, the panel, the map or the search) closes them and shows the
+conversation. Closing the panel or the map brings the conversation back.
 
 The conversation has a bar on top with the employee's avatar and name (click opens their profile)
-and a × that closes the conversation, leaving the panel full screen. Clicking an employee brings the
-conversation back. The border between the two can be dragged to change the width. Opening another
-employee with the panel open switches the panel to their office.
+and a × that closes the conversation.
 
-- **Top**: the room drawn with the office colors, greeting, name, description and folder. Clicking
-  the room opens the office map focused on this office.
-- **Numbers**: who is working, open tasks and tasks done today, open PRs (warns if CI fails) and
-  hours worked today with the day's tokens.
+- **Top**: the room drawn with the office colors, greeting, name, description and folder. With the
+  Office map extension on, clicking the room opens the map focused on this office.
+- **Numbers**: who is working, open PRs (warns if CI fails) and hours worked today with the day's
+  tokens. Extensions add their own: the Tasks extension shows open tasks and tasks done today.
 - **Overview**: one card per employee with status, what they are doing, hours today and tokens.
   **Message** sends a text straight to them without opening the conversation (it arrives as a
-  request from you). Next to it, a summary of the board, the latest notes and the PRs. **Changes**
+  request from you). Next to it, the boxes extensions add (the board summary, with Tasks on), the
+  latest notes and the PRs. **Changes**
   opens the employee's diff.
-- **Tasks**: the office board.
 - **Notes**: the office's note list (see [Notes](#notes)).
 - **Artifacts**: the HTML pages from every employee in the office, with the avatar of who made it.
   Click opens the page right there; 📁 opens the folder. When an employee uses `open_page`, the
   panel opens on this tab.
-- **Employee of the month**: podium and ranking for the month (10 points per finished card, 1 point
-  per 15 min worked). The first in each office gets a 👑 in the side list.
+- **Employee of the month**: podium and ranking for the month (1 point per 15 min worked, and with
+  the Tasks extension on, 10 points per finished card). The first in each office gets a 👑 in the side list.
 
 The time clock counts 10 s for every 10 s the employee is working (same rule as the map) and keeps
-70 days in `data/ui.json`. A card gets `doneAt` when it moves to Done.
+70 days in `data/ui.json`.
 
 Other features tied to the panel:
 
@@ -74,7 +77,7 @@ Other features tied to the panel:
 
 ## Autopilot work
 
-- **Automatic queue** (office settings): whoever is in the office and free picks up the next card
+- **Automatic queue** (Tasks > ⚙ Settings): whoever is in the office and free picks up the next card
   in their column on their own, top to bottom. Recurring and triggered cards follow their own
   schedule.
 - **Approve without opening the conversation**: when someone asks for approval, their card in the
@@ -268,6 +271,92 @@ Each agent has its own port. The agent, the setup script and the run script get 
 `MINI_OFFICE_ROOT` (the repository's main folder) and `MINI_OFFICE_AGENT`; the run script also gets
 `PORT`.
 
+## Extensions
+
+Extensions add features without rebuilding the app. The **activity bar**, the thin bar on the left
+edge of the window, works like VS Code's. Its first two icons pick what the side bar shows:
+**Employees** (the list of agents, as always) or **Extensions**. Clicking an icon only goes to its
+item, and clicking the selected one again changes nothing. Below them comes one icon per active extension with a screen, and the Settings gear is
+at the bottom.
+
+With **Extensions** selected, the side bar lists the extensions: a search field and the groups
+**Installed**, **Disabled** and **Problems**, and on top buttons to install from a folder (copied to
+`<data>/extensions/<id>`), open the extensions folder and refresh the list. Clicking an extension
+opens its details in the center: icon, author, version, **Enable**/**Disable**, **Uninstall**,
+**Reload** after editing its files, **Show folder**, **Show in**, its README.md, folder and status.
+All of this works with the app open.
+
+The conversation shows only with **Employees** selected. Clicking an extension's icon opens its own
+screen, which takes the whole width, with its own side bar if it has one; a screen without one hides
+the side bar, so it never shows another item's list. × or Esc closes the screen and the employees and
+the conversation come back. Opening an agent (from the list, the search, a notification) also goes back to Employees. Extensions never go inside the office panel. **Show in**
+picks where each extension appears: the side bar, the palette (⌘P) or the agent page, next to the
+agent's name. Extensions run with the same access as the app, so only install ones you
+trust.
+
+Extensions bundled with the app live in `extensions/` (they can be turned off, not uninstalled). An
+installed copy with the same id replaces the bundled one. How to write one, and the full API, is in
+[extensions/README.md](extensions/README.md).
+
+The host is `src/extensions.js` (main process: discovery, on/off state in `data/extensions.json`,
+`ctx` and storage in `data/extension-data/<id>/`) and `src/renderer/extensions.js` (window: loads
+`renderer.js` and `style.css` from `mo-ext://<id>/`, the `ext` API and the Settings tab). The
+services extensions get (`ctx.shell.run`, `ctx.agents.ask`...) are in `src/main.js`. The smoke test
+of `npm run package` checks that the bundled Workflows extension loads and runs a workflow.
+
+### Workflows (bundled extension)
+
+The Workflows screen (its icon on the activity bar) keeps, per office, lists of steps that run in
+order with one click (▶ **Run**). While it is open the side bar lists the offices, with how many
+workflows each has; click one to see its workflows in the center (it starts on the office of the open
+conversation). An office with a workflow running is highlighted, and the icon on the bar shows how
+many are running. There are two kinds of step:
+
+- **Terminal**: a command that runs in the office folder with your login shell (`zsh -lc` on Mac,
+  `cmd /c` on Windows). It fails when the exit code is not 0, and stops after 30 minutes.
+- **Agent**: a request to one of the office's employees. It arrives as a request from you (the
+  agent is started if it is out) and the step waits until the agent finishes. It fails if the agent
+  is waiting for you to answer something or leaves the office.
+
+Each workflow has a **Runs as** agent: **Current agent** (the default) or a fixed employee. The
+current agent is the one you run it from: on the agent page it is that agent; from the panel or the
+palette it is the agent whose conversation is open, if they are in the office (otherwise the run
+is refused with a message). An agent step uses the workflow's agent unless it picks another one.
+The avatars of the agents a workflow talks to show next to its name, on the screen and in the agent
+page menu (◎ marks the current agent when there is none to show).
+
+If a step fails the rest is skipped. **Stop** kills the running command (and everything it started);
+on an agent step it only stops waiting, the agent keeps working. The output of each step shows
+under it. The previous step's output goes on to the next one: `{{output}}` in an agent request, the
+`MINI_OFFICE_OUTPUT` variable in a command. E.g. `npm test`, then an agent step with
+`Fix the failing tests: {{output}}`, then `npm test` again.
+
+On the agent page, next to the agent's name, the **⚡ Workflows ▾** button opens a menu with the
+workflows of their office: click runs one, click again while it runs stops it, and the right side
+shows how the last run ended. **Manage workflows…** opens the screen on that office. While something runs, the button
+pulses and shows how many. Extensions > Workflows > **Show in** turns these buttons off.
+
+Workflows are saved in the extension storage, per office; the last run of each stays in memory
+until the app closes. The palette (⌘P) has **Run workflow: name** for each one. Code in
+`extensions/workflows/` (`runner.js` has the logic and is tested in `test/workflows.test.js`).
+
+### Office map (bundled extension)
+
+Every office seen from above, in a pixel-art world, live. Each office is a room with one desk per
+employee: who is working types at the computer, who is free sometimes gets up for a coffee, the sofa
+or a chat with a coworker, who is calling raises a hand and who is away is not there (walks out and
+in through the door). Its icon on the activity bar opens it on its own screen; clicking the room on
+the office panel opens it on that office, and the palette (⌘P) has **Office map**.
+
+Drag to move, scroll to zoom, `0` or **See all** shows every office, `+` and `-` zoom. Clicking an
+employee opens a card with what they are doing, **Follow** (the camera follows them), **Approve** or
+**Deny** when they ask for a permission, and **Open conversation** (double click does the same).
+Esc closes the card, then the map.
+
+The room look (walls, floor, sofa) is picked in the office form and stays in the app, so the office
+panel draws the room even with the map turned off. Code in `extensions/office-map/`; the room art is
+`src/renderer/office-room.js`, given to extensions as `ext.art.room`.
+
 ## MCP servers per agent
 
 In the office details (✎), **MCP servers in this folder** lists the servers a session there can
@@ -396,12 +485,23 @@ You also have an avatar, in the side list footer. Clicking it opens the name and
 first time, the name is the first name of your macOS account and the look is random. The data lives
 in `data/app.json` and applies to every office.
 
-## Task board
+## Tasks (bundled extension)
 
-Each office has its own board, opened by the columns icon on its header (shows on hover). The
-columns are **To do**, one per agent in the folder and **Done**. Type in the **To do** box and press
-`Enter` to create a task, drag to change column or position, double click to edit. `Esc` or clicking
-an agent closes the board.
+The task board is an extension, `extensions/tasks/`. Turned off (Extensions > Tasks), tasks leave the
+whole app: the screen, the board tools the agents get, recurring and triggered cards, the automatic
+queue, Jira, the board on the phone and the office panel parts. Turned on again, everything is back,
+since the data stays in its folder.
+
+Its icon on the activity bar opens the board screen: the offices on the side bar (with the number of
+open cards), the board of the selected one in the center. The palette (⌘P) has **Board: office**, the
+office panel's **Open board** and the search hits for cards open it too. Each office has its own
+board. The columns are **To do**, one per agent in the folder and **Done**. Type in the **To do** box
+and press `Enter` to create a task, drag to change column or position, double click to edit. `Esc`
+or clicking Employees closes the board.
+
+**⚙ Settings** on the board opens the office's task settings: the automatic queue, the Jira filter
+that brings issues to the board as cards, and the Jira connection (site, e-mail and API token, kept
+encrypted by the system).
 
 The chips above the columns filter the board: click yourself or one or more agents to see only their
 columns, and **All** to go back. **To do** and **Done** always stay visible and complete, because a
@@ -420,10 +520,12 @@ button again, and moving to **Done** stays manual.
 
 If the agent is fired, its tasks go back to **To do**. An office with no agents stays in the list as
 long as it has a pending task (any card outside **Done**) or project notes. In place of the agents it
-shows **Pending Tasks**, **Notes** or **Pending Tasks and Notes**: with tasks, clicking opens the
-board; with only notes, it opens the notes. When nothing is left, it leaves the list when you close
-the board or the notes. Done cards stay saved and show up again if an agent joins that folder. The
-board is saved in the office's `board.json`, and follows the folder if it is renamed.
+shows **Pending Tasks**, **Notes** or both: with tasks, clicking opens the board; with only notes, it
+opens the notes. When nothing is left, it leaves the list. Done cards stay saved and show up again if
+an agent joins that folder. The board is saved in `data/extension-data/tasks/boards/`, one file per
+office, and follows the folder if it is renamed. Older versions kept the boards in the office's
+`board.json` and the details in `task-details/`; the extension moves them to its folder on the first
+launch, with the automatic queue, the Jira filter of each office and the Jira connection.
 
 One click on the card opens the task, with the title and a long details text (up to 100 thousand
 characters). Double click renames it right on the card. A card with details shows a lines icon.
@@ -469,7 +571,7 @@ The app is in charge, so the schedule only moves with it open and the Mac awake.
 - **Pause:** move the card to **To do**, the human's column or **Done**. When it goes back to an
   agent, what was missed in between doesn't run. To turn it off, uncheck **Repeat this task**.
 
-The schedule lives in the card itself, in `board.json`.
+The schedule lives in the card itself, in the office's board file.
 
 ## Where the data lives
 
@@ -483,8 +585,6 @@ data/
   app.json                    your profile and the order of agents and offices
   agents/<id>.json            one agent
   offices/<hash>/office.json  office name, description and notes
-  offices/<hash>/board.json   board cards
-  task-details/<cardId>.md    long text of each task, as plain text
   ui.json                     panel: hours worked, widths, open tab
   usage.json                  account usage
   remote.json                 phone access token
@@ -492,6 +592,10 @@ data/
   uploads/<agentId>/          files sent from the phone
   personas/<agentId>.md       "Other CLI" persona
   worktrees/                  agent worktrees
+  extensions/<id>/            installed extensions
+  extensions.json             extensions turned off and places hidden
+  extension-data/<id>/        what each extension saves (the workflows, the task boards in
+                              tasks/boards/ with the long text of each card in tasks/details/)
   corrupt/                    files that could not be read
 ```
 
@@ -543,11 +647,12 @@ Each agent gets these Mini Office tools (MCP, no approval needed):
 
 - `list_agents`: lists the coworkers, including the ones out of the office;
 - `send_task`: hands a task to a coworker. If they are out, the app starts a new conversation and
-  sends it. The task starts right away and becomes a card in their column on the board ("from <who
-  asked>"). When they finish, whoever asked gets their final reply as a new request, starting with
+  sends it. The task starts right away and, with the Tasks extension on, becomes a card in their
+  column on the board ("from <who asked>"). When they finish, whoever asked gets their final reply as a new request, starting with
   `[Mini Office reply]`. The reply waits for the asker to be free (no request in progress, no open
   question for you, no draft of yours in the field). With `reply: false`, nothing comes back. If the
   coworker leaves the office before finishing, the asker is told.
+- With the Tasks extension on, the board tools:
 - `add_task`: creates a card in the To-do column of the agent's office board, with a title and
   optional Markdown details, without starting the task. Returns the card id;
 - `list_tasks`: lists the cards and columns of the office board, with id, title, column, details and
@@ -785,6 +890,8 @@ Initial setting values (applies to whatever wasn't changed on the settings scree
 - `src/remote.js`, `src/remote-ui.js` and `src/remote/`: server, loader (`src/remote/`) and UI (`src/remote/ui`) for phone access
 - `src/tokens.js`, `src/checkpoints.js`, `src/triggers.js`, `src/search.js`: usage, checkpoints, GitHub triggers and history search
 - `src/runs.js`: tracked runs (card status and the `send_task` reply)
+- `src/extensions.js` and `src/renderer/extensions.js`: extension host (see [Extensions](#extensions))
+- `extensions/`: extensions bundled with the app (Workflows) and the guide to write one
 - `src/worktrees.js`: per-agent worktree, diff, commit, push, PR and merge
 - `src/screens.js` and `src/menu.js`: copy of each terminal's screen and reading of the open options menu
 - `src/background.js`: each agent's background tasks (read from the session history)

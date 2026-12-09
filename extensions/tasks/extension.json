@@ -1,0 +1,15 @@
+{
+  "id": "tasks",
+  "name": "Tasks",
+  "version": "1.0.0",
+  "author": "Mini Office",
+  "description": {
+    "en": "A task board per office: To do, you, one column per agent, Done. Start a card and it goes to the agent and follows its work. Recurring cards, GitHub triggers, hand-offs between agents, an automatic queue and Jira issues as cards. Agents get the add_task, list_tasks, update_task, move_task and delete_task tools, and the board is on the phone too.",
+    "pt-BR": "Um quadro de tarefas por escritório: A fazer, você, uma coluna por agente, Concluído. Inicie um card e ele vai para o agente e acompanha o trabalho. Cards recorrentes, gatilhos do GitHub, passagem de bastão entre agentes, fila automática e issues do Jira como cards. Os agentes ganham as ferramentas add_task, list_tasks, update_task, move_task e delete_task, e o quadro aparece no celular também.",
+    "es": "Un tablero de tareas por oficina: Por hacer, tú, una columna por agente, Hecho. Inicia una tarjeta y va al agente y sigue su trabajo. Tarjetas recurrentes, disparadores de GitHub, pases entre agentes, cola automática e issues de Jira como tarjetas. Los agentes reciben las herramientas add_task, list_tasks, update_task, move_task y delete_task, y el tablero también está en el celular."
+  },
+  "main": "main.js",
+  "renderer": "renderer.js",
+  "style": "style.css",
+  "icon": "icon.svg"
+}

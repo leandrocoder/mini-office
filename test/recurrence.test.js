@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { nextAfter, cleanRecurrence, isDue, afterSuccess, afterFailure, resumed } = require('../src/recurrence');
+const { nextAfter, cleanRecurrence, isDue, afterSuccess, afterFailure, resumed } = require('../extensions/tasks/recurrence');
 
 const at = (s) => new Date(s).getTime();
 const iso = (s) => new Date(s).toISOString();

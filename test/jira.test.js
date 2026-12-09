@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const jira = require('../src/jira');
+const jira = require('../extensions/tasks/jira');
 
 const todo = { name: 'To Do', category: 'new' };
 const progress = { name: 'In Progress', category: 'indeterminate' };

@@ -1,0 +1,885 @@
+// Extensions in the window: loads each active extension's style.css and renderer.js from
+// mo-ext://<id>/ and gives the script an API (ext): its own screen opened from the activity bar
+// on the left edge (like VS Code), commands in the palette, buttons on the agent page, and
+// talking to its main.js. The Extensions screen itself (the store) is in extension-store.js.
+//
+// An extension's renderer.js starts with:
+//   MiniOffice.extension((ext) => { ... });
+// Everything registered through ext is removed when the extension is turned off.
+//
+// Runs after renderer.js and office-hub.js and uses their functions (agents, officeOf, t...).
+
+const ExtensionHost = (() => {
+  const SCHEME = 'mo-ext';
+  const live = new Map(); // id -> { info, strings, disposers, eventHandlers, nodes }
+  let pending = new Map(); // script url -> id, while the script loads
+
+  const fmt = (text, vars) => (vars ? String(text).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m)) : text);
+  const urlOf = (id, file) => `${SCHEME}://${id}/${file.split('/').map(encodeURIComponent).join('/')}?v=${Date.now()}`;
+
+  const agentInfo = (a) => ({
+    id: a.def.id,
+    name: a.def.name,
+    cwd: a.def.cwd,
+    running: !!a.running,
+    status: mapStatus(a),
+    avatar: a.item?.querySelector('.avatar img')?.src || '',
+    profession: a.def.profession || '',
+    appearance: a.def.appearance || null,
+    doing: mapDoing(a), // what it is doing now, e.g. "✏️ Editing main.js"
+    approval: !!(a.running && a.attention === 'approval'),
+    stuck: (a.running && a.stuck) || null,
+  });
+
+  // Agents changed (status, name, office, look): extensions that asked are told.
+  const agentListeners = new Set();
+  let agentsTimer = 0;
+  function agentsChanged() {
+    if (agentsTimer) return;
+    agentsTimer = setTimeout(() => {
+      agentsTimer = 0;
+      for (const fn of agentListeners) {
+        try {
+          fn();
+        } catch (err) {
+          console.warn('[ext] agents.onChange', err);
+        }
+      }
+    }, 50);
+  }
+
+  // What clicking the room on the office panel does (the office map opens there).
+  let roomAction = null;
+
+  // ---------- Office panel parts, kept offices and search hits from extensions ----------
+  const hubTiles = new Map(); // fn(cwd) -> { icon, value, label, sub, open } | null   (fn -> ext id)
+  const hubSections = new Map(); // fn(cwd) -> Node | null
+  const hubScores = new Map(); // fn(cwd, agentId, month) -> number of tasks done
+  const keeps = new Map(); // ext id -> { cwds: Set, label, open(cwd) }
+  const hitOpeners = new Map(); // ext id -> fn(hit)
+
+  function collect(map, cwd, what) {
+    const out = [];
+    for (const [fn, extId] of map) {
+      try {
+        const item = fn(cwd);
+        if (item) out.push(item);
+      } catch (err) {
+        console.warn(`[ext:${extId}] hub ${what}`, err);
+      }
+    }
+    return out;
+  }
+
+  function hubScore(cwd, agentId, month) {
+    let n = 0;
+    for (const [fn, extId] of hubScores) {
+      try {
+        n += Number(fn(cwd, agentId, month)) || 0;
+      } catch (err) {
+        console.warn(`[ext:${extId}] hub score`, err);
+      }
+    }
+    return n;
+  }
+
+  const repaintHub = () => typeof OfficeHub !== 'undefined' && OfficeHub.refresh();
+  const relayoutOffices = () => typeof layoutSidebar === 'function' && layoutSidebar();
+
+  // ---------- Places ----------
+  // Where an extension shows up in the window. Each one can be hidden per extension in
+  // the Extensions screen (options in data/extensions.json). Registering in a place is a
+  // contribution: attach() puts it on screen and returns how to take it off.
+  const PLACES = ['view', 'palette', 'agentBar'];
+  const placeOn = (entry, place) => entry.info.options?.[place] !== false;
+
+  function applyContrib(entry, c) {
+    const on = live.get(entry.info.id) === entry && placeOn(entry, c.place);
+    if (on && !c.detach) {
+      try {
+        c.detach = c.attach() || (() => {});
+      } catch (err) {
+        console.warn(`[ext:${entry.info.id}] ${c.place}`, err);
+      }
+    } else if (!on && c.detach) {
+      const detach = c.detach;
+      c.detach = null;
+      detach();
+    }
+  }
+
+  function contribute(entry, place, attach) {
+    const c = { place, attach, detach: null };
+    entry.contribs.push(c);
+    applyContrib(entry, c);
+    return () => {
+      entry.contribs = entry.contribs.filter((x) => x !== c);
+      const detach = c.detach;
+      c.detach = null;
+      detach?.();
+    };
+  }
+
+  // ---------- Activity bar and extension screens ----------
+  // Each extension with a view gets an icon in the bar on the left edge. Clicking it opens the
+  // extension's screen in the center (where the office panel goes, conversation on the right);
+  // clicking again closes it. One screen in the center at a time: panel, map or extension.
+  const VIEW_KEY = 'ext-view';
+  const activityEl = document.getElementById('activity-bar');
+  const viewEl = document.createElement('div');
+  viewEl.id = 'ext-view';
+  viewEl.className = 'hidden';
+  viewEl.innerHTML = `
+    <header class="ext-view-head">
+      <span class="ext-view-icon"></span>
+      <h2 class="ext-view-title"></h2>
+      <button type="button" class="ext-view-close">×</button>
+    </header>
+    <div class="ext-view-body"></div>`;
+  document.getElementById('main').prepend(viewEl);
+  const viewBody = viewEl.querySelector('.ext-view-body');
+  // id -> { title?, render(body), keep?(), leave?(), icon() -> node, builtIn }. Built-in screens
+  // (the extension store) come first on the bar.
+  const views = new Map();
+  const badges = new Map(); // extension id -> text on the icon
+  let openId = null;
+  let reopenId = window.api.ui.get(VIEW_KEY); // the screen that was open when the app closed
+
+  function iconNode(info) {
+    if (info?.iconFile) {
+      const img = document.createElement('img');
+      img.src = urlOf(info.id, info.iconFile);
+      img.alt = '';
+      img.draggable = false;
+      return img;
+    }
+    return Object.assign(document.createElement('span'), { textContent: info?.icon || '🧩' });
+  }
+
+  const viewIcon = (id) => {
+    try {
+      return views.get(id)?.icon?.() || iconNode(live.get(id)?.info);
+    } catch {
+      return iconNode(null);
+    }
+  };
+
+  const viewTitle = (id) => {
+    try {
+      return views.get(id)?.title?.() || live.get(id)?.info.name || id;
+    } catch {
+      return live.get(id)?.info.name || id;
+    }
+  };
+
+  // Settings (the gear at the bottom of the bar) opens the same way as the sidebar's ⚙︎.
+  document.getElementById('activity-settings')?.addEventListener('click', () => document.getElementById('open-settings').click());
+
+  // ---------- Side bar panes ----------
+  // The side bar shows one pane at a time, like VS Code: the employees (the app's list), the
+  // extensions (extension-store.js) or an extension's own side bar (ext.side.set), which comes
+  // with its screen. The first two icons pick their pane; clicking the selected one again hides
+  // the side bar. An extension's icon opens its screen and, if it has one, its side bar.
+  const PANE_KEY = 'side-pane';
+  const sidebar = document.getElementById('sidebar');
+  const panes = new Map(); // id -> { title(), icon() -> node, shown?() }
+  let pane = 'agents';
+  const NONE = 'none';
+
+  const AGENTS_SVG =
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2" /><path d="M3.5 19.5c.6-3.3 2.8-5 5.5-5s4.9 1.7 5.5 5" /><circle cx="16.8" cy="9.2" r="2.5" /><path d="M15.6 14.3c2.6-.4 4.6 1.1 5 4.7" /></svg>';
+  panes.set('agents', {
+    title: () => t('side.agents'),
+    icon: () => Object.assign(document.createElement('span'), { className: 'activity-pane', innerHTML: AGENTS_SVG }),
+  });
+
+  const sideHidden = () => sidebar.classList.contains('collapsed');
+
+  // Extension side bars: ext id -> { render(container), keep?(), leave?() }.
+  const sides = new Map();
+  const sideEl = document.getElementById('side-view');
+  const sideBody = sideEl.querySelector('.side-view-body');
+  const sideOf = (p) => (p.startsWith('ext:') ? p.slice(4) : null);
+
+  function renderSide({ force = false } = {}) {
+    const id = sideOf(pane);
+    const side = id && sides.get(id);
+    if (!side) return;
+    if (!force && side.keep?.()) return; // e.g. a search being typed
+    sideEl.querySelector('.side-view-title').textContent = viewTitle(id);
+    const scroll = sideBody.scrollTop;
+    sideBody.replaceChildren();
+    try {
+      side.render(sideBody);
+    } catch (err) {
+      console.warn(`[ext:${id}] side`, err);
+      sideBody.append(Object.assign(document.createElement('p'), { className: 'hint', textContent: String(err?.message || err) }));
+    }
+    sideBody.scrollTop = scroll;
+  }
+
+  // Switches the pane only (no layout, no screens closed). NONE: a screen without its own side bar
+  // is open, so the side bar hides (it never shows another item's list).
+  function setPane(id) {
+    if (id !== NONE && !panes.has(id) && !sides.has(sideOf(id) || '')) id = 'agents';
+    if (pane !== id) {
+      const left = sideOf(pane) && sides.get(sideOf(pane));
+      try {
+        left?.leave?.();
+      } catch (err) {
+        console.warn(`[side] ${pane} leave`, err);
+      }
+      if (left) sideBody.replaceChildren();
+    }
+    pane = id;
+    sidebar.dataset.pane = sideOf(id) ? 'ext' : id;
+    window.api.ui.set(PANE_KEY, panes.has(id) && id !== 'agents' ? id : null); // an extension's comes back with its screen
+    if (id === NONE) return paintActivity();
+    if (sideHidden()) setSidebarHidden(false);
+    if (sideOf(id)) renderSide({ force: true });
+    else {
+      try {
+        panes.get(id).shown?.();
+      } catch (err) {
+        console.warn(`[side] ${id}`, err);
+      }
+    }
+    paintActivity();
+  }
+
+  // Clicking an icon only goes to its item; clicking the selected one again changes nothing.
+  function showPane(id) {
+    if (!panes.has(id)) id = 'agents';
+    if (id === 'agents' && openId) closeView({ layout: false }); // back to the conversation
+    setPane(id);
+    paintLayout();
+    if (id === 'agents') focusActive();
+  }
+
+  // The user closed a screen (×, Esc, its icon again): back to the employees and the conversation.
+  function dismissView() {
+    closeView({ layout: false });
+    if (pane !== 'agents') setPane('agents');
+    paintLayout();
+    focusActive();
+  }
+
+  // The conversation shows only with Employees selected and no extension screen open.
+  const employeesSelected = () => pane === 'agents' && !openId;
+
+  // An agent was opened (list, search, notification...): back to Employees.
+  function showEmployees() {
+    if (pane !== 'agents') showPane('agents');
+    else if (openId) closeView({ layout: false });
+  }
+
+  // A side bar pane from the app (the extensions list).
+  function addPane(id, def) {
+    panes.set(id, def);
+    if (window.api.ui.get(PANE_KEY) === id) showPane(id);
+    else paintActivity();
+  }
+
+  // The top bar's side bar button also hides and shows it: the icons follow.
+  new MutationObserver(() => paintActivity()).observe(sidebar, { attributes: true, attributeFilter: ['class'] });
+  sidebar.dataset.pane = pane;
+
+  function paneButton(id) {
+    const def = panes.get(id);
+    const on = id === pane && !sideHidden() && !(id === 'agents' && openId);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `activity-btn${on ? ' on' : ''}`;
+    b.title = def.title();
+    b.setAttribute('aria-label', b.title);
+    b.setAttribute('aria-pressed', String(on));
+    b.append(def.icon());
+    b.addEventListener('click', () => showPane(id));
+    return b;
+  }
+
+  function paintActivity() {
+    const top = activityEl?.querySelector('.activity-top');
+    if (!top) return;
+    const ids = [...views.keys()].filter((id) => !views.get(id).hidden && (views.get(id).builtIn || live.has(id)));
+    ids.sort((a, b) => Number(!!views.get(b).builtIn) - Number(!!views.get(a).builtIn));
+    top.replaceChildren(
+      ...[...panes.keys()].map(paneButton),
+      ...(ids.length ? [Object.assign(document.createElement('span'), { className: 'activity-sep' })] : []),
+      ...ids.map((id) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `activity-btn${id === openId ? ' on' : ''}`;
+        b.title = viewTitle(id);
+        b.setAttribute('aria-label', b.title);
+        b.setAttribute('aria-pressed', String(id === openId));
+        b.append(viewIcon(id));
+        const badge = badges.get(id);
+        if (badge) b.append(Object.assign(document.createElement('span'), { className: 'activity-badge', textContent: String(badge) }));
+        b.addEventListener('click', () => openView(id)); // already open: stays
+        return b;
+      }),
+    );
+  }
+
+  function paintViewHead() {
+    if (!openId) return;
+    viewEl.querySelector('.ext-view-icon').replaceChildren(viewIcon(openId));
+    viewEl.querySelector('.ext-view-title').textContent = viewTitle(openId);
+    const close = viewEl.querySelector('.ext-view-close');
+    close.title = t('hub.close');
+    close.setAttribute('aria-label', close.title);
+  }
+
+  function renderView({ force = false } = {}) {
+    const view = openId && views.get(openId);
+    if (!view) return;
+    if (!force && view.keep?.()) return; // e.g. a form being filled
+    const scroll = viewBody.scrollTop;
+    viewBody.replaceChildren();
+    try {
+      view.render(viewBody);
+    } catch (err) {
+      console.warn(`[ext:${openId}] view`, err);
+      viewBody.append(Object.assign(document.createElement('p'), { className: 'hint', textContent: String(err?.message || err) }));
+    }
+    viewBody.scrollTop = scroll;
+  }
+
+  function leaveView() {
+    try {
+      views.get(openId)?.leave?.();
+    } catch (err) {
+      console.warn(`[ext:${openId}] leave`, err);
+    }
+  }
+
+  function openView(id) {
+    if (!views.has(id)) return;
+    if (openId === id) return renderView();
+    if (openId) leaveView();
+    closeMenu();
+    if (OfficeHub.isOpen()) OfficeHub.close({ focus: false });
+    if (memoryCwd) closeMemory();
+    openId = id;
+    window.api.ui.set(VIEW_KEY, id);
+    viewEl.classList.remove('hidden');
+    viewBody.scrollTop = 0;
+    paintViewHead();
+    renderView({ force: true });
+    // Its side bar comes with it; another extension's goes away.
+    // A screen from the Extensions list (the details) keeps that list; any other without its own
+    // side bar hides it.
+    if (sides.has(id)) setPane(`ext:${id}`);
+    else if (!views.get(id).builtIn || pane !== 'extensions') setPane(NONE);
+    paintActivity();
+    paintLayout();
+  }
+
+  // layout: false when whoever closes it repaints the layout itself (the panel or the map).
+  function closeView({ layout = true } = {}) {
+    if (!openId) return;
+    leaveView();
+    const owner = openId;
+    openId = null;
+    if (sideOf(pane) === owner || pane === NONE) setPane('agents'); // its side bar goes with it
+    window.api.ui.set(VIEW_KEY, null);
+    viewBody.replaceChildren();
+    viewEl.classList.add('hidden');
+    paintActivity();
+    if (layout) {
+      paintLayout();
+      focusActive();
+    }
+  }
+
+  viewEl.querySelector('.ext-view-close').addEventListener('click', () => dismissView());
+  document.addEventListener(
+    'keydown',
+    (ev) => {
+      if (ev.key !== 'Escape' || !openId || document.querySelector('.modal:not(.hidden)')) return;
+      const target = ev.target;
+      if (target?.closest?.('#convo, #search-panel, .tb-search, .palette')) return; // Esc there belongs to them
+      if (target?.matches?.('input, textarea, select') && viewEl.contains(target)) return target.blur();
+      ev.stopPropagation();
+      if (views.get(openId)?.escape?.()) return; // the screen used it (e.g. closed a card)
+      dismissView();
+    },
+    true,
+  );
+
+  // ---------- Agent bar ----------
+  // Buttons next to the agent's name at the top of the conversation. A provider gets the open
+  // agent and returns [{ icon, label, title, run, busy, state, menu }]. With `menu` (a list of
+  // entries, or a function that returns one) the button opens a dropdown menu like the app's
+  // menus. Entry: { icon, avatar, label, hint, title, run, busy, state, disabled, danger } or
+  // { separator: true }.
+  const agentBarEl = document.getElementById('convo-ext');
+  const agentBar = new Map(); // provider -> extension id
+  const barMenuEl = document.createElement('div');
+  barMenuEl.className = 'menu convo-ext-menu hidden';
+  barMenuEl.setAttribute('role', 'menu');
+  document.body.append(barMenuEl);
+  let barMenuKey = null; // which button has the menu open: `${ext}\n${label}`
+  let barItems = [];
+
+  const barKey = (item) => `${item.ext}\n${item.label || item.icon || ''}`;
+  const stateCls = (item) => [item.busy && 'busy', ['done', 'failed'].includes(item.state) && item.state].filter(Boolean);
+
+  function closeBarMenu() {
+    if (!barMenuKey) return;
+    barMenuKey = null;
+    barMenuEl.classList.add('hidden');
+    for (const b of agentBarEl?.querySelectorAll('.convo-ext-btn.open') || []) b.classList.remove('open');
+  }
+
+  function paintBarMenu() {
+    const item = barItems.find((i) => barKey(i) === barMenuKey);
+    const anchor = [...(agentBarEl?.children || [])].find((b) => b.dataset.key === barMenuKey);
+    if (!item || !anchor) return closeBarMenu();
+    let entries = [];
+    try {
+      entries = (typeof item.menu === 'function' ? item.menu() : item.menu) || [];
+    } catch (err) {
+      console.warn(`[ext:${item.ext}] menu`, err);
+    }
+    const scroll = barMenuEl.scrollTop;
+    barMenuEl.replaceChildren(
+      ...entries.map((entry) => {
+        if (entry?.separator) return Object.assign(document.createElement('div'), { className: 'menu-sep' });
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.setAttribute('role', 'menuitem');
+        b.className = ['convo-ext-entry', entry.danger && 'danger', ...stateCls(entry)].filter(Boolean).join(' ');
+        b.disabled = !!entry.disabled || typeof entry.run !== 'function';
+        if (entry.title) b.title = entry.title;
+        b.append(Object.assign(document.createElement('span'), { className: 'convo-ext-icon', textContent: entry.icon || '' }));
+        for (const src of [].concat(entry.avatar || [])) {
+          b.append(Object.assign(document.createElement('img'), { className: 'convo-ext-avatar', src, alt: '', draggable: false }));
+        }
+        b.append(Object.assign(document.createElement('span'), { className: 'convo-ext-label', textContent: entry.label || '' }));
+        if (entry.hint) b.append(Object.assign(document.createElement('span'), { className: 'convo-ext-hint', textContent: entry.hint }));
+        b.addEventListener('click', () => {
+          closeBarMenu();
+          entry.run();
+        });
+        return b;
+      }),
+    );
+    barMenuEl.classList.remove('hidden');
+    anchor.classList.add('open');
+    const r = anchor.getBoundingClientRect();
+    const w = barMenuEl.offsetWidth;
+    barMenuEl.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`;
+    barMenuEl.style.top = `${r.bottom + 4}px`;
+    barMenuEl.style.maxHeight = `${Math.max(120, window.innerHeight - r.bottom - 16)}px`;
+    barMenuEl.scrollTop = scroll;
+  }
+
+  function paintAgentBar() {
+    if (!agentBarEl) return;
+    const agent = agents.get(activeId);
+    const items = [];
+    if (agent) {
+      for (const [provider, id] of agentBar) {
+        try {
+          for (const item of provider(agentInfo(agent)) || []) {
+            if (item && (typeof item.run === 'function' || item.menu)) items.push({ ...item, ext: id });
+          }
+        } catch (err) {
+          console.warn(`[ext:${id}] agentBar`, err);
+        }
+      }
+    }
+    barItems = items;
+    const { button } = OfficeHub.ui;
+    agentBarEl.replaceChildren(
+      ...items.map((item) => {
+        const key = barKey(item);
+        const cls = ['convo-ext-btn', item.menu && 'has-menu', ...stateCls(item)].filter(Boolean).join(' ');
+        const b = button(cls, '', () => {
+          if (!item.menu) return item.run();
+          if (barMenuKey === key) return closeBarMenu();
+          closeMenu(); // the app's own menu
+          barMenuKey = key;
+          paintBarMenu();
+        }, item.title || item.label || '');
+        if (item.menu) {
+          b.setAttribute('aria-haspopup', 'menu');
+          b.addEventListener('mousedown', (ev) => ev.stopPropagation()); // the click toggles it
+        }
+        if (item.icon) b.append(Object.assign(document.createElement('span'), { className: 'convo-ext-icon', textContent: item.icon }));
+        if (item.label) b.append(Object.assign(document.createElement('span'), { className: 'convo-ext-label', textContent: item.label }));
+        if (item.menu) b.append(Object.assign(document.createElement('span'), { className: 'convo-ext-caret', textContent: '▾' }));
+        b.dataset.ext = item.ext;
+        b.dataset.key = key;
+        return b;
+      }),
+    );
+    agentBarEl.hidden = !items.length;
+    // An open menu follows the changes (e.g. a workflow that started or ended).
+    if (barMenuKey) paintBarMenu();
+  }
+
+  document.addEventListener('mousedown', (ev) => {
+    if (barMenuKey && !barMenuEl.contains(ev.target)) closeBarMenu();
+  });
+  document.addEventListener(
+    'keydown',
+    (ev) => {
+      if (ev.key === 'Escape' && barMenuKey) {
+        ev.stopPropagation();
+        closeBarMenu();
+      }
+    },
+    true,
+  );
+  window.addEventListener('blur', closeBarMenu);
+  window.addEventListener('resize', closeBarMenu);
+
+  function makeApi(id) {
+    const entry = live.get(id);
+    const own = (dispose) => {
+      entry.disposers.push(dispose);
+      return dispose;
+    };
+    return {
+      id,
+      t: (key, vars) => fmt(entry.strings[key] ?? key, vars),
+      appT: (key, vars) => t(key, vars),
+      locale: () => i18n.locale,
+      invoke: (channel, ...args) => window.api.extensions.invoke(id, channel, args),
+      on(channel, cb) {
+        const list = (entry.eventHandlers[channel] ||= []);
+        list.push(cb);
+        return own(() => list.splice(list.indexOf(cb) >>> 0, 1));
+      },
+      onDispose: (fn) => own(fn),
+      // The extension's screen: icon in the activity bar, opens in the center.
+      view: {
+        set: (view) =>
+          own(
+            contribute(entry, 'view', () => {
+              views.set(id, { ...view, icon: () => iconNode(live.get(id)?.info), builtIn: false });
+              paintActivity();
+              if (reopenId === id) {
+                reopenId = null;
+                openView(id);
+              }
+              return () => {
+                if (openId === id) closeView();
+                views.delete(id);
+                paintActivity();
+              };
+            }),
+          ),
+        open: () => openView(id),
+        close: () => openId === id && closeView(),
+        isOpen: () => openId === id,
+        rerender: () => openId === id && renderView(),
+        // Text on the icon (e.g. how many are running); empty or 0 hides it.
+        setBadge: (text) => {
+          if (text) badges.set(id, text);
+          else badges.delete(id);
+          paintActivity();
+        },
+      },
+      // Its own side bar, shown in the app's side bar (with scroll) while its screen is open.
+      // Comes with the screen, so it follows the "side bar" place.
+      side: {
+        set: (side) =>
+          own(
+            contribute(entry, 'view', () => {
+              sides.set(id, side);
+              if (openId === id) setPane(`ext:${id}`);
+              return () => {
+                if (sideOf(pane) === id) {
+                  setPane('agents');
+                  paintLayout();
+                }
+                sides.delete(id);
+              };
+            }),
+          ),
+        rerender: () => sideOf(pane) === id && renderSide(),
+        isShown: () => sideOf(pane) === id && !sideHidden(),
+      },
+      palette: { add: (provider) => own(contribute(entry, 'palette', () => OfficeHub.addCommands(provider))) },
+      agentBar: {
+        add: (provider) =>
+          own(
+            contribute(entry, 'agentBar', () => {
+              agentBar.set(provider, id);
+              paintAgentBar();
+              return () => {
+                agentBar.delete(provider);
+                paintAgentBar();
+              };
+            }),
+          ),
+        refresh: () => paintAgentBar(),
+      },
+      offices: {
+        list: () => [...officeEls.keys()].map((cwd) => ({ cwd, name: officeOf(cwd).name, look: officeOf(cwd).look || {} })),
+        open: (cwd) => OfficeHub.open(cwd), // the office panel
+        get: (cwd) => ({ cwd, name: officeOf(cwd).name, description: officeOf(cwd).description || '', look: officeOf(cwd).look || {} }),
+        // Offices the side list keeps even without agents (e.g. with open tasks). In an empty
+        // office the list shows label, a link that calls open(cwd).
+        keep: (cwds, { label = '', open } = {}) => {
+          const next = { cwds: new Set(cwds || []), label, open: open || (() => {}) };
+          const before = keeps.get(id);
+          keeps.set(id, next);
+          const same = before && before.label === label && before.cwds.size === next.cwds.size && [...next.cwds].every((c) => before.cwds.has(c));
+          if (!same) relayoutOffices();
+          if (!entry.keepDisposer) {
+            entry.keepDisposer = own(() => {
+              keeps.delete(id);
+              relayoutOffices();
+            });
+          }
+        },
+        // Clicking the room on the office panel calls fn(cwd). Comes with the screen.
+        setRoomAction: (fn) =>
+          own(
+            contribute(entry, 'view', () => {
+              roomAction = fn;
+              OfficeHub.relabel();
+              return () => {
+                if (roomAction === fn) roomAction = null;
+                OfficeHub.relabel();
+              };
+            }),
+          ),
+      },
+      // The office panel: tiles on top, boxes on the overview, points in the ranking.
+      // Each fn gets the office's cwd and returns null to show nothing there.
+      hub: {
+        tile: (fn) => {
+          hubTiles.set(fn, id);
+          repaintHub();
+          return own(() => hubTiles.delete(fn) && repaintHub());
+        },
+        section: (fn) => {
+          hubSections.set(fn, id);
+          repaintHub();
+          return own(() => hubSections.delete(fn) && repaintHub());
+        },
+        // fn(cwd, agentId, month 'YYYY-MM') -> tasks the agent finished that month (10 points each).
+        score: (fn) => {
+          hubScores.set(fn, id);
+          repaintHub();
+          return own(() => hubScores.delete(fn) && repaintHub());
+        },
+        refresh: () => repaintHub(),
+      },
+      agents: {
+        list: (cwd) => [...agents.values()].filter((a) => !cwd || a.def.cwd === cwd).map(agentInfo),
+        get: (agentId) => (agents.has(agentId) ? agentInfo(agents.get(agentId)) : null),
+        active: () => (agents.has(activeId) ? agentInfo(agents.get(activeId)) : null), // the open conversation
+        open: (agentId) => activate(agentId),
+        // Answers a permission request without opening the conversation; resolves to an error text or null.
+        answer: (agentId, allow) => answerApproval(agentId, allow),
+        // Something about the agents changed (status, name, office, look).
+        onChange: (fn) => {
+          agentListeners.add(fn);
+          return own(() => agentListeners.delete(fn));
+        },
+      },
+      // The history search: hits the extension's main part returned are opened here.
+      search: {
+        onOpen: (fn) => {
+          hitOpeners.set(id, fn);
+          return own(() => hitOpeners.get(id) === fn && hitOpeners.delete(id));
+        },
+      },
+      // Your name and picture (you are a column on the task board, for example).
+      me: () => ({ name: meName(), avatar: typeof meAvatarSrc !== 'undefined' ? meAvatarSrc : '' }),
+      // The app's drawing kits: the office room (walls, floor, desks) and the pixel avatars.
+      art: { room: window.OfficeRoom, avatar: window.HabblaudAvatar },
+      ui: {
+        ...OfficeHub.ui,
+        chime: (kind) => OfficeHub.chime(kind),
+        confirm: (text) => confirm(text),
+        confetti: () => OfficeHub.confetti(),
+        openExternal: (url) => window.api.openExternal(url),
+        // "3 min ago", "yesterday 14:30"... in the app's language.
+        when: (iso) => whenLabel(iso),
+        tokens: (n) => shortTokens(n),
+        tildify: (p) => tildify(p),
+      },
+    };
+  }
+
+  function addNode(entry, node) {
+    document.head.append(node);
+    entry.nodes.push(node);
+  }
+
+  async function load(info) {
+    const entry = { info, strings: {}, disposers: [], eventHandlers: {}, nodes: [], contribs: [] };
+    live.set(info.id, entry);
+    entry.strings = await window.api.extensions.strings(info.id).catch(() => ({}));
+    if (info.style) {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = urlOf(info.id, info.style);
+      addNode(entry, link);
+    }
+    if (info.renderer) {
+      const script = document.createElement('script');
+      script.src = urlOf(info.id, info.renderer);
+      pending.set(script.src, info.id);
+      script.onerror = () => {
+        entry.error = t('extensions.error.windowFailed');
+        paintSettings();
+      };
+      script.onload = () => {
+        pending.delete(script.src);
+        paintSettings(); // the places it registered get their checkboxes
+      };
+      addNode(entry, script);
+    }
+  }
+
+  function unload(id) {
+    const entry = live.get(id);
+    if (!entry) return;
+    live.delete(id);
+    for (const fn of entry.disposers.reverse()) {
+      try {
+        fn();
+      } catch (err) {
+        console.warn(`[ext:${id}] dispose`, err);
+      }
+    }
+    for (const node of entry.nodes) node.remove();
+  }
+
+  // Loads what was turned on, removes what was turned off. A changed extension (reload)
+  // is unloaded and loaded again.
+  let list = [];
+  async function sync() {
+    list = await window.api.extensions.list().catch(() => []);
+    const want = new Map(list.filter((e) => e.active).map((e) => [e.id, e]));
+    for (const [id, entry] of live) {
+      const next = want.get(id);
+      if (!next || next.dir !== entry.info.dir || next.version !== entry.info.version || reloading.has(id)) unload(id);
+    }
+    reloading.clear();
+    // Same extension, new options: show or hide its places without loading it again.
+    for (const [id, entry] of live) {
+      entry.info = want.get(id);
+      for (const c of entry.contribs) applyContrib(entry, c);
+    }
+    for (const [id, info] of want) if (!live.has(id)) await load(info);
+    paintSettings();
+  }
+  const reloading = new Set();
+
+  window.MiniOffice = {
+    // Called by the extension's renderer.js while it loads.
+    extension(setup) {
+      const src = document.currentScript?.src;
+      const id = src && pending.get(src);
+      if (!id || !live.has(id)) return console.warn('[ext] MiniOffice.extension called outside an extension script');
+      try {
+        const dispose = setup(makeApi(id));
+        if (typeof dispose === 'function') live.get(id).disposers.push(dispose);
+      } catch (err) {
+        console.warn(`[ext:${id}]`, err);
+        live.get(id).error = String(err?.message || err);
+        paintSettings();
+      }
+    },
+  };
+
+  window.api.extensions.onEvent((id, channel, payload) => {
+    for (const cb of [...(live.get(id)?.eventHandlers[channel] || [])]) {
+      try {
+        cb(payload);
+      } catch (err) {
+        console.warn(`[ext:${id}] ${channel}`, err);
+      }
+    }
+  });
+  window.api.extensions.onChanged(sync);
+  window.api.onI18n(async () => {
+    for (const [id, entry] of live) entry.strings = await window.api.extensions.strings(id).catch(() => entry.strings);
+    list = await window.api.extensions.list().catch(() => list);
+    for (const info of list) if (live.has(info.id) && info.active) live.get(info.id).info = info;
+    paintActivity();
+    paintViewHead();
+    renderView({ force: true });
+    renderSide({ force: true });
+    paintAgentBar();
+    paintSettings();
+  });
+
+  // ---------- For the store (extension-store.js) ----------
+
+  // Something about the extensions changed: the store repaints.
+  const changeListeners = new Set();
+  function paintSettings() {
+    for (const fn of changeListeners) {
+      try {
+        fn();
+      } catch (err) {
+        console.warn('[ext] store', err);
+      }
+    }
+  }
+
+  // A built-in screen (the extension details). hidden: no icon on the bar, it opens from the
+  // side bar instead.
+  function addView(id, def) {
+    views.set(id, { ...def, builtIn: true });
+    paintActivity();
+    if (reopenId === id) {
+      reopenId = null;
+      openView(id);
+    }
+  }
+
+  const errorText = (res) => {
+    const key = `extensions.error.${res.error}`;
+    const text = t(key, { detail: res.detail || '' });
+    return text === key ? t('extensions.error', { detail: res.detail || res.error }) : text;
+  };
+
+  sync();
+  return {
+    sync,
+    list: () => list,
+    paintAgentBar,
+    open: openView,
+    closeView,
+    viewOpen: () => openId,
+    rerenderView: (id) => openId === id && renderView(),
+    repaintViewHead: () => paintViewHead(),
+    addView,
+    addPane,
+    showPane,
+    pane: () => (sideHidden() ? null : pane),
+    employeesSelected,
+    showEmployees,
+    agentsChanged,
+    roomAction: () => roomAction,
+    hubTiles: (cwd) => collect(hubTiles, cwd, 'tile'),
+    hubSections: (cwd) => collect(hubSections, cwd, 'section'),
+    hubScore,
+    hasScores: () => hubScores.size > 0,
+    keptOffices: () => [...new Set([...keeps.values()].flatMap((k) => [...k.cwds]))],
+    keeper: (cwd) => [...keeps.values()].find((k) => k.cwds.has(cwd)) || null,
+    openHit: (hit) => {
+      const fn = hitOpeners.get(hit.ext);
+      if (fn) fn(hit);
+    },
+    onChange: (fn) => changeListeners.add(fn),
+    iconNode,
+    errorText,
+    // Places the extension's window part registered in (known once it ran).
+    placesOf: (id) => PLACES.filter((place) => live.get(id)?.contribs.some((c) => c.place === place)),
+    windowError: (id) => live.get(id)?.error || null,
+    markReloading: (id) => reloading.add(id),
+  };
+})();

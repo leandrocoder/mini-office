@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src artifact:"
+      content="default-src 'self'; script-src 'self' mo-ext:; style-src 'self' 'unsafe-inline' mo-ext:; img-src 'self' data: mo-ext:; font-src 'self' mo-ext:; frame-src artifact:"
     />
     <title>Mini Office</title>
     <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css" />
@@ -15,9 +15,6 @@
       <div class="tb-left">
         <button id="sidebar-toggle" class="tb-button" type="button" data-i18n-title="sidebar.toggle" data-i18n-aria-label="sidebar.toggle" aria-pressed="true">
           <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M6 3v10" /></svg>
-        </button>
-        <button id="map-toggle" class="tb-button" type="button" data-i18n-title="map.toggle" data-i18n-aria-label="map.toggle" aria-pressed="false">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1" /><path d="M2 8h5.5M7.5 2.5v8M10.5 8v5.5M10.5 8H14" /></svg>
         </button>
       </div>
       <div class="tb-center">
@@ -50,6 +47,14 @@
     </header>
 
     <div id="app">
+      <!-- Activity bar (like VS Code's): on top, what the side bar shows (employees, extensions)
+           and one icon per active extension (click opens its screen); Settings at the bottom. -->
+      <nav id="activity-bar">
+        <div class="activity-top"></div>
+        <button id="activity-settings" class="activity-btn" type="button" data-i18n-title="sidebar.settings" data-i18n-aria-label="settings.title">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
+        </button>
+      </nav>
       <aside id="sidebar">
         <div class="sidebar-header">
           <img class="app-logo" src="assets/logo.png" alt="Mini Office" draggable="false" />
@@ -59,6 +64,13 @@
           </div>
         </div>
         <div id="agent-list"></div>
+        <!-- Side bar showing the extensions (activity bar > Extensions); see extension-store.js. -->
+        <div id="side-extensions" class="side-pane"></div>
+        <!-- An extension's own side bar (ext.side.set), shown with its screen. -->
+        <div id="side-view" class="side-pane">
+          <div class="side-view-head"><span class="side-view-title"></span></div>
+          <div class="side-view-body"></div>
+        </div>
       </aside>
 
       <main id="main">
@@ -73,6 +85,8 @@
               <span id="convo-sep">-</span>
               <button id="convo-office" type="button"></button>
             </div>
+            <!-- Buttons from extensions (ext.agentBar), next to the agent's name. -->
+            <div id="convo-ext"></div>
             <span class="spacer"></span>
             <button id="convo-close" type="button" data-i18n-title="convo.close" data-i18n-aria-label="convo.close">×</button>
           </div>
@@ -122,57 +136,8 @@
             </section>
           </div>
         </div>
-        <div id="office-map" class="hidden">
-          <canvas class="om-canvas" tabindex="0"></canvas>
-          <div id="map-resizer" data-i18n-title="map.resize"></div>
-          <div class="om-bar">
-            <div class="om-title" data-i18n="map.title"></div>
-            <span class="om-spacer"></span>
-            <button class="om-btn om-fit" type="button" data-i18n="map.fit"></button>
-            <button class="om-btn om-close" type="button" data-i18n-title="map.close" data-i18n-aria-label="map.close">×</button>
-          </div>
-          <p class="om-none hint" data-i18n="map.none" hidden></p>
-          <div class="om-legend"></div>
-          <div class="om-card" hidden>
-            <button class="om-card-close" type="button" data-i18n-aria-label="map.closeCard">×</button>
-            <div class="om-head">
-              <div class="om-bust"><img alt="" draggable="false" /></div>
-              <div>
-                <h3 class="om-name"></h3>
-                <div class="om-sub om-prof"></div>
-                <div class="om-sub om-office"></div>
-              </div>
-            </div>
-            <div class="om-row"><span class="om-dot om-status-dot"></span><span class="om-status"></span></div>
-            <div class="om-doing"></div>
-            <div class="om-stuck" hidden></div>
-            <div class="om-approve" hidden>
-              <span class="om-approve-label" data-i18n="approve.asking"></span>
-              <div class="om-approve-buttons">
-                <button class="om-btn om-allow" type="button" data-i18n="approve.allow"></button>
-                <button class="om-btn om-deny" type="button" data-i18n="approve.deny"></button>
-              </div>
-              <div class="om-answer-msg hint" hidden></div>
-            </div>
-            <div class="om-actions">
-              <button class="om-btn om-follow" type="button"></button>
-              <button class="om-btn om-open" type="button" data-i18n="map.open"></button>
-            </div>
-          </div>
-        </div>
-        <!-- Partes que o painel do escritório mostra nas abas Tarefas, Notas e Artefatos. -->
+        <!-- Parts the office panel shows in its Notes and Artifacts tabs. -->
         <div id="hub-parts" hidden>
-          <div id="board" class="hidden">
-            <div class="board-head">
-              <button id="board-to-office" type="button" hidden></button>
-              <img id="board-avatar" alt="" draggable="false" hidden />
-              <h2 id="board-title"></h2>
-              <span id="board-path"></span>
-              <span class="spacer"></span>
-            </div>
-            <div id="board-filter"></div>
-            <div id="board-columns"></div>
-          </div>
           <div id="notes" class="hidden">
             <aside class="notes-side">
               <div class="notes-side-head">
@@ -440,69 +405,6 @@
     </div>
 
 
-    <div id="card-modal" class="modal hidden">
-      <form id="card-form" class="dialog" autocomplete="off">
-        <h2 data-i18n="board.detailsTitle"></h2>
-
-        <div id="c-jira" class="card-jira-note" hidden>
-          <a id="c-jira-link" href="#" class="card-jira"></a>
-          <span data-i18n="jira.readOnlyHint"></span>
-        </div>
-
-        <label for="c-name" data-i18n="board.cardName"></label>
-        <textarea id="c-name" rows="2" maxlength="300"></textarea>
-
-        <label for="c-details" data-i18n="board.details"></label>
-        <textarea id="c-details" maxlength="100000" data-i18n-placeholder="board.detailsPlaceholder"></textarea>
-        <p class="hint" data-i18n="board.detailsHint"></p>
-
-        <div id="c-extras">
-        <label class="check"><input id="c-repeat" type="checkbox" /> <span data-i18n="board.repeat"></span></label>
-        <div id="c-schedule" hidden>
-          <div class="repeat-row">
-            <div>
-              <label for="c-every" data-i18n="board.repeatEvery"></label>
-              <input id="c-every" type="number" min="1" max="999" step="1" required />
-            </div>
-            <div>
-              <label for="c-unit" data-i18n="board.repeatUnit"></label>
-              <select id="c-unit">
-                <option value="minutes" data-i18n="board.unit.minutes"></option>
-                <option value="hours" data-i18n="board.unit.hours"></option>
-                <option value="days" data-i18n="board.unit.days"></option>
-                <option value="weeks" data-i18n="board.unit.weeks"></option>
-              </select>
-            </div>
-            <div>
-              <label for="c-next" data-i18n="board.repeatNext"></label>
-              <input id="c-next" type="datetime-local" />
-            </div>
-          </div>
-          <p class="hint" data-i18n="board.repeatHint"></p>
-        </div>
-
-        <label for="c-trigger" data-i18n="board.trigger"></label>
-        <select id="c-trigger">
-          <option value="" data-i18n="board.trigger.none"></option>
-          <option value="ciFailed" data-i18n="board.trigger.ciFailed"></option>
-          <option value="reviewRequested" data-i18n="board.trigger.reviewRequested"></option>
-          <option value="issueAssigned" data-i18n="board.trigger.issueAssigned"></option>
-        </select>
-        <p class="hint" data-i18n="board.triggerHint"></p>
-
-        <label data-i18n="board.handoff"></label>
-        <div id="c-handoff" class="handoff-steps"></div>
-        <p class="hint" data-i18n="board.handoffHint"></p>
-        </div>
-
-        <div class="form-actions">
-          <span class="spacer"></span>
-          <button type="button" id="c-cancel" data-i18n="form.cancel"></button>
-          <button type="submit" id="c-save" class="primary" data-i18n="form.save"></button>
-        </div>
-      </form>
-    </div>
-
     <div id="office-modal" class="modal page hidden">
       <form id="office-form" class="dialog page-dialog" autocomplete="off">
         <header class="page-head">
@@ -545,21 +447,6 @@
         <label for="o-run" data-i18n="officeForm.run"></label>
         <input id="o-run" type="text" spellcheck="false" class="mono" data-i18n-placeholder="officeForm.runPlaceholder" />
         <p class="hint" data-i18n="officeForm.runHint"></p>
-
-        <label class="check"><input id="o-autoqueue" type="checkbox" /> <span data-i18n="officeForm.autoQueue"></span></label>
-        <p class="hint" data-i18n="officeForm.autoQueueHint"></p>
-
-        <label for="o-jira-project" data-i18n="jira.office"></label>
-        <div id="o-jira-off" class="hint" data-i18n="jira.officeNotConnected"></div>
-        <div id="o-jira">
-          <input id="o-jira-project" type="text" spellcheck="false" class="mono" maxlength="20" data-i18n-placeholder="jira.projectPlaceholder" />
-          <label for="o-jira-jql" data-i18n="jira.jql"></label>
-          <textarea id="o-jira-jql" rows="2" spellcheck="false" class="mono"></textarea>
-          <label for="o-jira-done" data-i18n="jira.doneStatus"></label>
-          <input id="o-jira-done" type="text" spellcheck="false" maxlength="60" />
-          <p id="o-jira-status" class="hint"></p>
-        </div>
-        <p class="hint" data-i18n="jira.officeHint"></p>
 
         <label class="check"><input id="o-hours-on" type="checkbox" /> <span data-i18n="officeForm.hours"></span></label>
         <div id="o-hours" hidden>
@@ -633,7 +520,6 @@
           <button type="button" role="tab" data-tab="terminal" data-i18n="settings.tab.terminal"></button>
           <button type="button" role="tab" data-tab="alerts" data-i18n="settings.tab.alerts"></button>
           <button type="button" role="tab" data-tab="git" data-i18n="settings.tab.git"></button>
-          <button type="button" role="tab" data-tab="jira" data-i18n="settings.tab.jira"></button>
           <button type="button" role="tab" data-tab="remote" data-i18n="settings.tab.remote"></button>
           <button type="button" role="tab" data-tab="about" data-i18n="settings.tab.about"></button>
         </nav>
@@ -767,22 +653,6 @@
           <p class="hint" data-i18n="settings.checkpointsHint"></p>
         </section>
 
-        <section class="settings-pane hidden" data-pane="jira">
-          <p class="hint settings-intro" data-i18n="jira.intro"></p>
-          <label for="s-jira-site" data-i18n="jira.site"></label>
-          <input id="s-jira-site" type="text" spellcheck="false" class="mono" data-i18n-placeholder="jira.sitePlaceholder" />
-          <label for="s-jira-email" data-i18n="jira.email"></label>
-          <input id="s-jira-email" type="email" spellcheck="false" />
-          <label for="s-jira-token" data-i18n="jira.token"></label>
-          <input id="s-jira-token" type="password" spellcheck="false" autocomplete="off" />
-          <p class="hint"><span data-i18n="jira.tokenHint"></span> <a href="https://id.atlassian.com/manage-profile/security/api-tokens" class="external">id.atlassian.com</a></p>
-          <div class="folder-row">
-            <button type="button" id="s-jira-connect" data-i18n="jira.connect"></button>
-            <button type="button" id="s-jira-disconnect" class="link" data-i18n="jira.disconnect"></button>
-          </div>
-          <p id="s-jira-status" class="hint"></p>
-        </section>
-
         <section class="settings-pane hidden" data-pane="remote">
           <p class="hint settings-intro" data-i18n="remote.intro"></p>
           <label class="check"><input id="s-remote" type="checkbox" /> <span data-i18n="remote.enable"></span></label>
@@ -830,8 +700,10 @@
     <script src="../../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
     <script src="vendor/habblaud-avatar.js"></script>
     <script src="vendor/notes-editor.js"></script>
-    <script src="office-map.js"></script>
+    <script src="office-room.js"></script>
     <script src="renderer.js"></script>
     <script src="office-hub.js"></script>
+    <script src="extensions.js"></script>
+    <script src="extension-store.js"></script>
   </body>
 </html>

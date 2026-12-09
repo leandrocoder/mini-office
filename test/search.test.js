@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { searchSessions, searchCards, snippet } = require('../src/search');
+const { searchSessions, snippet } = require('../src/search');
 
 const line = (x) => JSON.stringify(x) + '\n';
 
@@ -37,18 +37,6 @@ test('acha pedidos e respostas, sem acento e sem diferença de maiúsculas', () 
     ],
   );
   assert.deepEqual(searchSessions([{ file, agentId: 'a1' }], 'x'), []); // termo curto demais
-});
-
-test('cards por título ou detalhes', () => {
-  const cards = [
-    { cwd: '/p', card: { id: '1', title: 'Deploy app' }, details: '' },
-    { cwd: '/p', card: { id: '2', title: 'Other' }, details: 'remember to deploy on friday' },
-    { cwd: '/p', card: { id: '3', title: 'Nope' }, details: '' },
-  ];
-  const hits = searchCards(cards, 'DEPLOY');
-  assert.deepEqual(hits.map((h) => h.cardId), ['1', '2']);
-  assert.equal(hits[0].snippet, '');
-  assert.match(hits[1].snippet, /deploy on friday/);
 });
 
 test('trecho em volta do termo', () => {

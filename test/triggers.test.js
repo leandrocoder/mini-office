@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { events, diff, cleanTrigger, describe } = require('../src/triggers');
+const { events, diff, cleanTrigger, describe } = require('../extensions/tasks/triggers');
 
 test('CI falhou: só PRs com check falhando, de novo a cada commit', () => {
   const prs = [

@@ -9,7 +9,7 @@
 // - Funcionário do mês: ranking por tarefas concluídas e horas trabalhadas.
 // - Relógio de ponto: quanto tempo cada um trabalhou hoje.
 // - Som quando alguém termina ou chama você.
-// - Confete quando um card vai para Concluído.
+// - Confete (extensions call it, e.g. when a card goes to Done).
 // - Modo foco: silencia o Dock e as notificações por um tempo.
 // - Paleta de comandos (⌘P).
 
@@ -181,27 +181,8 @@ const OfficeHub = (() => {
     requestAnimationFrame(frame);
   }
 
-  // ---------- Quadros (cópia para o painel, ranking e confete) ----------
-
-  const cardsByOffice = new Map(); // cwd -> cards
-
-  async function loadCards(cwd) {
-    const cards = await window.api.listCards(cwd).catch(() => []);
-    cardsByOffice.set(cwd, cards);
-    return cards;
-  }
-
-  window.api.onBoardChanged((cwd, cards) => {
-    const before = cardsByOffice.get(cwd) || null;
-    cardsByOffice.set(cwd, cards);
-    if (before) {
-      const wasDone = new Set(before.filter((c) => c.column === 'done').map((c) => c.id));
-      const finished = cards.filter((c) => c.column === 'done' && !wasDone.has(c.id));
-      if (finished.length) confetti();
-    }
-    paintCrowns();
-    if (hubCwd === cwd) render();
-  });
+  // Parts extensions add to the panel: tiles, boxes on the overview and points in the ranking.
+  const ext = () => (typeof ExtensionHost !== 'undefined' ? ExtensionHost : null);
 
   // ---------- Modo foco ----------
 
@@ -240,11 +221,10 @@ const OfficeHub = (() => {
 
   function ranking(cwd) {
     const month = monthKey();
-    const cards = cardsByOffice.get(cwd) || [];
     return officeAgents(cwd)
       .map((agent) => {
         const id = agent.def.id;
-        const done = cards.filter((c) => c.column === 'done' && c.doneBy === id && (c.doneAt || '').startsWith(month)).length;
+        const done = ext()?.hubScore(cwd, id, month) || 0; // tasks done this month (Tasks extension)
         const ms = workedInMonth(id, month);
         const points = done * 10 + Math.floor(ms / 900000); // 10 por tarefa, 1 a cada 15 min
         return { agent, done, ms, points };
@@ -294,13 +274,15 @@ const OfficeHub = (() => {
   document.getElementById('main').prepend(hubEl);
 
   const heroActions = hubEl.querySelector('.hub-hero-actions');
-  // Clicar na sala abre o mapa com o escritório em foco.
+  // Clicking the room opens the office map on this office, when the Office map extension is on.
   const roomEl = hubEl.querySelector('.hub-room');
+  const roomAction = () => (typeof ExtensionHost !== 'undefined' ? ExtensionHost.roomAction() : null);
   const openMapHere = () => {
     const cwd = hubCwd;
-    if (!cwd) return;
+    const action = roomAction();
+    if (!cwd || !action) return;
     close({ focus: false });
-    OfficeMap.open(cwd);
+    action(cwd);
   };
   roomEl.addEventListener('click', openMapHere);
   // Same action from the small map button next to the office name.
@@ -318,11 +300,13 @@ const OfficeHub = (() => {
   hubEl.querySelector('.hub-close').addEventListener('click', () => close());
 
   let hubCwd = null;
-  const TABS = ['overview', 'tasks', 'notes', 'artifacts', 'ranking'];
-  // Abas que mostram uma parte do renderer (o quadro, as notas, os artefatos).
-  const PARTS = { tasks: mountBoard, notes: mountNotes, artifacts: mountArtifacts };
+  const TABS = ['overview', 'notes', 'artifacts', 'ranking'];
+  const extCommands = new Set(); // functions from extensions that return palette items
+  // Abas que mostram uma parte do renderer (as notas, os artefatos).
+  const PARTS = { notes: mountNotes, artifacts: mountArtifacts };
   let hubTab = store.get(HUB_TAB_KEY, 'overview');
-  if (!TABS.includes(hubTab)) hubTab = 'overview'; // o resumo do dia e a linha do tempo saíram
+  // The day summary and the timeline left; the board is the Tasks extension's screen now.
+  if (!TABS.includes(hubTab)) hubTab = 'overview';
   let prsFor = null;
   let prs = null; // null = carregando
   let usageToday = new Map(); // id -> tokens hoje
@@ -340,10 +324,11 @@ const OfficeHub = (() => {
   async function open(cwd, tab) {
     if (!cwd) return;
     closeMenu();
-    OfficeMap.close();
     if (memoryCwd) closeMemory();
     const changed = hubCwd !== cwd;
     hubCwd = cwd;
+    // One screen in the center at a time; the panel belongs to the employees side bar.
+    if (typeof ExtensionHost !== 'undefined') ExtensionHost.showEmployees();
     if (tab) {
       hubTab = tab;
       store.set(HUB_TAB_KEY, tab);
@@ -356,9 +341,6 @@ const OfficeHub = (() => {
     hubEl.classList.remove('hidden');
     paintLayout();
     paintSidebarMark();
-    render();
-    await loadCards(cwd);
-    if (hubCwd !== cwd) return;
     render();
     loadExtras(cwd);
   }
@@ -415,9 +397,22 @@ const OfficeHub = (() => {
     roomEl.setAttribute('aria-label', roomEl.title);
     mapButton.title = roomEl.title;
     mapButton.setAttribute('aria-label', roomEl.title);
+    // Without the map the room is only a picture.
+    const canMap = !!roomAction();
+    mapButton.hidden = !canMap;
+    roomEl.classList.toggle('no-action', !canMap);
+    if (canMap) {
+      roomEl.setAttribute('role', 'button');
+      roomEl.tabIndex = 0;
+    } else {
+      roomEl.removeAttribute('role');
+      roomEl.removeAttribute('tabindex');
+      roomEl.removeAttribute('title');
+      roomEl.removeAttribute('aria-label');
+    }
     hubEl.querySelector('.hub-close').setAttribute('aria-label', t('hub.close'));
     try {
-      OfficeMap.preview(hubEl.querySelector('.hub-room'), cwd, OfficeMap.autoIndex(cwd), office.look || {});
+      OfficeRoom.preview(hubEl.querySelector('.hub-room'), cwd, roomIndex(cwd), office.look || {});
     } catch (err) {
       console.warn('falha ao desenhar a sala', err);
     }
@@ -432,6 +427,7 @@ const OfficeHub = (() => {
     );
 
     paintTiles(cwd, list);
+    if (!TABS.includes(hubTab)) hubTab = 'overview'; // e.g. the old Workflows tab, now an extension view
     tabsEl.replaceChildren(
       ...TABS.map((tab) => {
         const b = button('hub-tab', t(`hub.tab.${tab}`), () => {
@@ -463,15 +459,11 @@ const OfficeHub = (() => {
     const working = list.filter((a) => mapStatus(a) === 'working').length;
     const inOffice = list.filter((a) => a.running).length;
     const calling = list.filter((a) => mapStatus(a) === 'calling').length;
-    const cards = cardsByOffice.get(cwd) || [];
-    const today = dayKey();
-    const todo = cards.filter((c) => c.column !== 'done').length;
-    const doneToday = cards.filter((c) => c.column === 'done' && c.doneAt && dayKey(new Date(c.doneAt)) === today).length;
     const worked = list.reduce((n, a) => n + workedToday(a.def.id), 0);
     const tokens = [...usageToday.values()].reduce((n, v) => n + v, 0);
     tilesEl.replaceChildren(
       tile('👥', `${working}/${list.length}`, t('hub.tile.working'), calling ? t('hub.tile.calling', { n: calling }) : t('hub.tile.inOffice', { n: inOffice })),
-      tile('📋', String(todo), t('hub.tile.open'), t('hub.tile.doneToday', { n: doneToday }), () => open(cwd, 'tasks')),
+      ...(ext()?.hubTiles(cwd) || []).map((x) => tile(x.icon || '', String(x.value ?? ''), x.label || '', x.sub || '', x.open)),
       tile('🔀', prs === null ? '…' : String(prs.length), t('hub.tile.prs'), prs?.some((p) => p.checks === 'failing') ? t('hub.tile.prsFailing') : ''),
       tile('⏱', duration(worked), t('hub.tile.worked'), tokens ? t('hub.tile.tokens', { n: shortTokens(tokens) }) : ''),
     );
@@ -491,13 +483,12 @@ const OfficeHub = (() => {
     hubEl.dataset.tab = hubTab;
     if (PARTS[hubTab]) {
       // Só a parte da aba fica no corpo; as outras voltam para a gaveta.
-      if (hubTab !== 'tasks') closeBoard();
       if (hubTab !== 'notes') closeNotes();
       if (hubTab !== 'artifacts') closeArtifacts();
       PARTS[hubTab](bodyEl, hubCwd);
       return;
     }
-    if (boardCwd || notesCwdOpen || artifactsCwd) unmountHubParts();
+    if (notesCwdOpen || artifactsCwd) unmountHubParts();
     const scroll = bodyEl.scrollTop;
     const keep = document.activeElement && bodyEl.contains(document.activeElement) && document.activeElement.matches('input, textarea');
     if (keep) return; // não apaga um recado no meio da digitação
@@ -663,36 +654,9 @@ const OfficeHub = (() => {
     }
     left.append(team);
 
-    right.append(boardBox(cwd), notesBox(cwd), prsBox());
+    right.append(...(ext()?.hubSections(cwd) || []), notesBox(cwd), prsBox());
     grid.append(left, right);
     bodyEl.append(grid);
-  }
-
-  function boardBox(cwd) {
-    const cards = cardsByOffice.get(cwd) || [];
-    const box = section(`📋 ${t('hub.board.title')}`, button('link', t('hub.board.open'), () => open(cwd, 'tasks')));
-    const names = new Map(officeAgents(cwd).map((a) => [a.def.id, a.def.name]));
-    const columnName = (c) => (c === 'todo' ? t('board.todo') : c === 'me' ? meName() : names.get(c) || t('board.todo'));
-    const open = cards.filter((c) => c.column !== 'done');
-    const doneCount = cards.length - open.length;
-    const counts = el('div', 'hub-counts');
-    const byColumn = new Map();
-    for (const card of open) byColumn.set(columnName(card.column), (byColumn.get(columnName(card.column)) || 0) + 1);
-    for (const [name, n] of byColumn) counts.append(el('span', 'hub-chip', `${name} · ${n}`));
-    counts.append(el('span', 'hub-chip done', `${t('board.done')} · ${doneCount}`));
-    box.append(counts);
-    if (!open.length) box.append(el('p', 'hint', t('hub.board.empty')));
-    const ul = el('ul', 'hub-cards');
-    for (const card of open.slice(0, 6)) {
-      const li = el('li');
-      li.append(el('span', 'hub-card-title', card.title), el('span', 'hub-card-col', columnName(card.column)));
-      li.title = card.title;
-      li.addEventListener('click', () => open(cwd, 'tasks'));
-      ul.append(li);
-    }
-    if (open.length > 6) ul.append(el('li', 'hint', t('hub.board.more', { n: open.length - 6 })));
-    box.append(ul);
-    return box;
   }
 
   function notesBox(cwd) {
@@ -748,7 +712,8 @@ const OfficeHub = (() => {
     const rows = ranking(hubCwd);
     const month = new Date().toLocaleDateString(i18n.locale, { month: 'long', year: 'numeric' });
     const box = section(`🏆 ${t('hub.rank.title', { month })}`);
-    box.append(el('p', 'hint', t('hub.rank.how')));
+    const scored = !!ext()?.hasScores(); // tasks count only with an extension that scores them (Tasks)
+    box.append(el('p', 'hint', t(scored ? 'hub.rank.how' : 'hub.rank.howTime')));
     if (!rows.length) {
       box.append(el('p', 'hint', t('hub.noTeam')));
       bodyEl.append(box);
@@ -779,7 +744,7 @@ const OfficeHub = (() => {
       const li = el('li');
       li.append(
         el('span', 'hub-rank-name', r.agent.def.name),
-        el('span', 'hub-rank-stat', t('hub.rank.done', { n: r.done })),
+        ...(scored ? [el('span', 'hub-rank-stat', t('hub.rank.done', { n: r.done }))] : []),
         el('span', 'hub-rank-stat', `⏱ ${duration(r.ms)}`),
         el('span', 'hub-rank-points', t('hub.rank.points', { n: r.points })),
       );
@@ -831,7 +796,6 @@ const OfficeHub = (() => {
     for (const cwd of officeEls.keys()) {
       const name = officeOf(cwd).name;
       add('🏢', t('palette.hub', { office: name }), () => open(cwd, 'overview'));
-      add('📋', t('palette.board', { office: name }), () => open(cwd, 'tasks'));
       add('📝', t('palette.notes', { office: name }), () => open(cwd, 'notes'));
       add('🖼', t('palette.artifacts', { office: name }), () => open(cwd, 'artifacts'));
       add('🏆', t('palette.ranking', { office: name }), () => open(cwd, 'ranking'));
@@ -850,10 +814,6 @@ const OfficeHub = (() => {
       }
     }
     add('➕', t('palette.newAgent'), () => openForm());
-    add('🗺', t('palette.map'), () => {
-      close({ focus: false });
-      OfficeMap.isOpen() ? OfficeMap.close() : OfficeMap.open();
-    });
     add('◧', t('palette.sidebar'), () => setSidebarHidden(!sidebarEl.classList.contains('collapsed')));
     add('🌙', t('palette.quiet', { n: 30 }), () => setQuiet(30));
     add('🌙', t('palette.quiet', { n: 60 }), () => setQuiet(60));
@@ -865,6 +825,13 @@ const OfficeHub = (() => {
     });
     add('🎉', t('palette.party'), confetti);
     add('⚙︎', t('palette.settings'), () => openSettings());
+    for (const provider of extCommands) {
+      try {
+        for (const c of provider() || []) if (c && typeof c.run === 'function') add(c.icon || '🧩', String(c.label || ''), c.run, String(c.hint || ''));
+      } catch (err) {
+        console.warn('[ext] palette', err);
+      }
+    }
     return list;
   }
 
@@ -1003,12 +970,7 @@ const OfficeHub = (() => {
     current: () => hubCwd,
     refresh: () => {
       paintSidebarMark();
-      // Escritório novo na lista: copia o quadro dele (confete e coroa dependem disso).
-      for (const cwd of officeEls.keys()) {
-        if (cardsByOffice.has(cwd)) continue;
-        cardsByOffice.set(cwd, null);
-        loadCards(cwd).then(paintCrowns);
-      }
+      paintCrowns();
       render();
     },
     relabel: () => {
@@ -1018,6 +980,13 @@ const OfficeHub = (() => {
     },
     openPalette,
     refreshPrs,
+    // For extensions (see extensions.js in the renderer).
+    addCommands(provider) {
+      extCommands.add(provider);
+      return () => extCommands.delete(provider);
+    },
+    ui: { el, button, section },
+    confetti: () => confetti(),
     chimeOn,
     setChime: (on) => store.set(CHIME_KEY, !!on),
     chime,

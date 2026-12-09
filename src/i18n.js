@@ -63,4 +63,4 @@ function languages() {
 
 load();
 
-module.exports = { load, setLanguage, t, bundle, languages, has, FALLBACK };
+module.exports = { load, setLanguage, t, bundle, languages, has, FALLBACK, current: () => current };

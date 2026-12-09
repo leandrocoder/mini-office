@@ -1,0 +1,340 @@
+/* Workflows extension: the tab in the office panel. Uses the app's CSS variables. */
+.wf-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.wf-card {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  padding: 10px 12px;
+}
+
+.wf-card[data-state='running'] {
+  border-left-color: var(--accent);
+}
+
+.wf-card[data-state='done'] {
+  border-left-color: var(--ok);
+}
+
+.wf-card[data-state='failed'],
+.wf-card[data-state='cancelled'] {
+  border-left-color: #e06c75;
+}
+
+.wf-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.wf-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wf-name {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.wf-badge {
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+.wf-badge.running {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.wf-badge.done {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.wf-badge.failed,
+.wf-badge.cancelled {
+  color: #e06c75;
+  border-color: #e06c75;
+}
+
+.wf-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.hub-action.wf-run {
+  border-color: var(--accent);
+  color: #fff;
+  background: rgba(217, 119, 87, 0.18);
+}
+
+.wf-steps {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wf-step-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.wf-step-icon {
+  width: 16px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.wf-step-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.wf-step.running .wf-step-row {
+  color: var(--accent);
+}
+
+.wf-step.done .wf-step-row {
+  color: var(--text);
+}
+
+.wf-step.done .wf-step-state {
+  color: var(--ok);
+}
+
+.wf-step.failed .wf-step-row,
+.wf-step.cancelled .wf-step-row {
+  color: #e06c75;
+}
+
+.wf-step.skipped .wf-step-row {
+  opacity: 0.5;
+}
+
+.wf-step.running .wf-step-state {
+  animation: wf-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes wf-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.wf-output {
+  margin: 4px 0 2px 24px;
+  font-size: 11px;
+}
+
+.wf-output summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.wf-output pre {
+  margin: 4px 0 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--sidebar-bg);
+  border: 1px solid var(--border);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  user-select: text;
+}
+
+.wf-label {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  margin: 10px 0 4px;
+}
+
+.wf-input,
+.wf-select {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.wf-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.wf-input:focus,
+.wf-select:focus {
+  border-color: var(--accent);
+}
+
+.wf-code {
+  resize: vertical;
+  margin-top: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.wf-edit-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wf-edit-step {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  background: var(--bg);
+}
+
+.wf-edit-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wf-edit-num {
+  font-size: 11px;
+  color: var(--muted);
+  width: 16px;
+  text-align: center;
+}
+
+.wf-grow {
+  flex: 1;
+}
+
+.wf-icon {
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.wf-icon:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.wf-icon:disabled {
+  opacity: 0.35;
+}
+
+.wf-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.wf-foot {
+  justify-content: flex-end;
+}
+
+/* Agents of a workflow: avatar of who runs it (◎ = the current agent). */
+.wf-avatars {
+  display: inline-flex;
+  align-items: center;
+}
+
+.wf-avatar {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: 5px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  background: #23252b;
+}
+
+.wf-avatars .wf-avatar + .wf-avatar {
+  margin-left: -10px;
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+.wf-avatar-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed var(--muted);
+  color: var(--muted);
+  font-size: 12px;
+  box-sizing: border-box;
+}
+
+.wf-who {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.wf-avatar.wf-step-avatar {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  font-size: 9px;
+}
+
+.wf-runas {
+  align-items: center;
+  margin-top: 0;
+}
+
+/* Offices on the side bar. */
+.wf-side-icon {
+  flex-shrink: 0;
+  width: 16px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.side-item.on .wf-side-icon {
+  color: var(--accent);
+}
+
+.side-item.busy .wf-side-icon {
+  color: var(--accent);
+  animation: wf-pulse 1.2s ease-in-out infinite;
+}
+
+.wf-side-none {
+  padding: 4px 14px;
+}

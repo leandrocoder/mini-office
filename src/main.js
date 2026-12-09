@@ -14,7 +14,7 @@ if (!app.requestSingleInstanceLock()) process.exit(0);
 const crypto = require('crypto');
 const http = require('http');
 const pty = require('node-pty');
-const { execFile, execFileSync } = require('child_process');
+const { execFile, execFileSync, spawn } = require('child_process');
 const { describeHook, describePrompt, recentTasks, recentChat } = require('./activity');
 const background = require('./background');
 const mcp = require('./mcp');
@@ -22,7 +22,6 @@ const { openStore } = require('./store');
 const { prepareDataDir } = require('./data-dir');
 const providers = require('./providers');
 const { MODELS, EFFORTS, PROVIDERS, providerOf } = providers;
-const recurrence = require('./recurrence');
 const workdir = require('./workdir');
 const memory = require('./memory');
 const usage = require('./usage');
@@ -33,13 +32,12 @@ const screens = require('./screens');
 const worktrees = require('./worktrees');
 const tokens = require('./tokens');
 const checkpoints = require('./checkpoints');
-const triggers = require('./triggers');
-const jira = require('./jira');
 const prs = require('./prs');
 const search = require('./search');
 const mcpAccess = require('./mcp-access');
 const toolRules = require('./tool-rules');
 const { createRuns, lastAssistantText, clip } = require('./runs');
+const { createExtensionHost } = require('./extensions');
 const { keysTo } = require('./menu');
 const remote = require('./remote');
 const { createUploads } = require('./uploads');
@@ -52,6 +50,9 @@ const { htmlFiles, createArtifactIndex } = require('./artifacts');
 
 // O protocolo das páginas locais precisa ser registrado antes do app ficar pronto.
 pages.registerScheme(protocol);
+// Files of the extensions (renderer.js, style.css...) reach the window by mo-ext://<id>/<file>.
+const EXT_SCHEME = 'mo-ext';
+protocol.registerSchemesAsPrivileged([{ scheme: EXT_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 const { t } = i18n;
 
 let settings = null; // carregado no app.whenReady (precisa do userData)
@@ -62,7 +63,9 @@ let offices = {}; // cwd -> { name, description, collapsed }: cada pasta é um e
 let officeOrder = []; // ordem dos escritórios na lista (cwds)
 let me = {}; // a pessoa que usa o app: { name, appearance }; vale para todos os escritórios
 let projectNotes = {}; // cwd -> [{ id, author ('me' ou id do agente), authorName, text, createdAt, updatedAt }]
-let boards = {}; // cwd -> [{ id, title, column, createdAt, hasDetails, recurrence }]; column = 'todo', 'done', 'me' ou id de um agente da pasta
+// Boards from before the Tasks extension: kept as they are on disk until the extension copies
+// them to its own folder (ctx.legacy), then emptied. The app doesnt use them otherwise.
+let boards = {};
 let store = null;
 let win = null;
 const activity = new Map(); // agentId -> { emoji, text } enquanto trabalha
@@ -1271,15 +1274,14 @@ async function sendTask(sender, targetId, rawTask, wantsReply = true) {
   const target = visibleTo(sender).find((a) => a.id === targetId);
   if (!target) throw new Error('No agent with this id is visible to you. Use list_agents to get the ids.');
 
-  // A tarefa vira um card na coluna do colega, que muda de estado sozinho enquanto ele trabalha.
+  // An extension can follow the task (the Tasks extension shows it as a card in the colleague's column).
   const message = t('delegate.message', { mark: DELEGATION_MARK, name: sender.name, task });
-  const card = addDelegatedCard(sender, target, task);
-  const run = runs.add(target.id, { message, cardId: card.id, cwd: target.cwd, replyTo: wantsReply ? sender.id : null, task });
+  const followed = delegateHook({ sender, target, task });
+  const run = runs.add(target.id, { message, cwd: target.cwd, replyTo: wantsReply ? sender.id : null, task, ...followed });
   const { error, wasRunning } = await deliverToAgent(target, message);
   if (error) {
     runs.remove(target.id, run);
-    deleteCard(target.cwd, card.id);
-    pushBoard(target.cwd);
+    emitRun(target.id, run, 'failed');
   }
   if (error === 'folderMissing') {
     throw new Error(`The folder of ${target.name} no longer exists (${target.cwd}), so it cannot work. The task was NOT delivered. Tell the user.`);
@@ -1295,28 +1297,8 @@ async function sendTask(sender, targetId, rawTask, wantsReply = true) {
   const reply = wantsReply
     ? ` When ${target.name} finishes, you will get a message starting with ${REPLY_MARK} with their answer. Until then, go on with other work or end your turn.`
     : ' You will not get a reply.';
-  return `Delivered to ${target.name}${started}. It starts right away and shows as a card on the board.${reply} Tell the user you passed this on to ${target.name}.`;
-}
-
-// Card da tarefa passada, na coluna do colega, já iniciado.
-function addDelegatedCard(sender, target, task) {
-  const firstLine = task.split('\n').find((l) => l.trim()) || task;
-  const card = {
-    id: crypto.randomUUID(),
-    title: cleanCardTitle(firstLine.length > 120 ? `${firstLine.slice(0, 117).trimEnd()}…` : firstLine),
-    column: target.id,
-    createdAt: new Date().toISOString(),
-    startedAt: new Date().toISOString(),
-    from: sender.name,
-    run: { state: 'queued', at: new Date().toISOString() },
-  };
-  if (task.length > card.title.length) {
-    store.writeDetails(card.id, task);
-    card.hasDetails = true;
-  }
-  saveBoard(target.cwd, [...(boards[target.cwd] || []), card]);
-  pushBoard(target.cwd);
-  return card;
+  const onBoard = followed.owner ? ' and shows as a card on the board' : '';
+  return `Delivered to ${target.name}${started}. It starts right away${onBoard}.${reply} Tell the user you passed this on to ${target.name}.`;
 }
 
 // ---------- Execuções acompanhadas (card e resposta do send_task) ----------
@@ -1327,12 +1309,11 @@ const replies = []; // { to, from, task, text, at }: respostas esperando quem pe
 const REPLY_DROP_MS = 60 * 60 * 1000; // quem pediu não voltou ao escritório em 1 h: desiste
 const REPLY_READ_DELAY_MS = 1500; // o Stop chega antes de o histórico ter a última resposta
 
-function setCardRun(cwd, cardId, state, extra = {}) {
-  const card = (boards[cwd] || []).find((c) => c.id === cardId);
-  if (!card) return;
-  card.run = { ...extra, state, at: new Date().toISOString() };
-  saveAgents();
-  pushBoard(cwd);
+// A run an extension follows (owner): it hears each state of it ('run' event).
+// state: 'running', 'waiting', 'review' (done), 'stopped' (the session ended) or 'failed' (not delivered).
+function emitRun(agentId, run, state, extra = {}) {
+  if (!run?.owner) return;
+  extensionHost?.emit('run', { owner: run.owner, agentId, meta: run.meta, state, ...extra });
 }
 
 function trackRuns(agent, event) {
@@ -1341,18 +1322,18 @@ function trackRuns(agent, event) {
   switch (event.hook_event_name) {
     case 'UserPromptSubmit': {
       const run = runs.prompt(id, event.prompt);
-      if (run?.cardId) setCardRun(run.cwd, run.cardId, 'running');
+      if (run) emitRun(id, run, 'running');
       break;
     }
     case 'Notification':
       if (!/waiting for your input/i.test(event.message || '')) {
         const run = runs.waiting(id, true);
-        if (run?.cardId) setCardRun(run.cwd, run.cardId, 'waiting');
+        if (run) emitRun(id, run, 'waiting');
       }
       break;
     case 'PreToolUse': {
       const run = ASKS_USER.has(event.tool_name) ? runs.waiting(id, true) : runs.waiting(id, false);
-      if (run?.cardId) setCardRun(run.cwd, run.cardId, run.state);
+      if (run) emitRun(id, run, run.state);
       break;
     }
     case 'Stop': {
@@ -1365,12 +1346,12 @@ function trackRuns(agent, event) {
 
 // A execução acabou: 'review' (terminou) ou 'stopped' (a sessão acabou antes).
 function runEnded(agentId, run, state, lastMessage) {
+  if (run.onEnd) run.onEnd(state, lastMessage);
   const ender = findAgent(agentId);
   // Tokens gastos entre o pedido entrar e acabar, na sessão atual do agente.
   const file = ender && sessionFileOf(ender);
   const spent = run.startedAt && file ? tokens.sum(tokens.readUsage(file), run.startedAt - 1000).tokens : null;
-  if (run.cardId) setCardRun(run.cwd, run.cardId, state, spent ? { tokens: spent } : {});
-  if (run.cardId && state === 'review') passCardOn(agentId, run, lastMessage);
+  emitRun(agentId, run, state, { tokens: spent || null, lastMessage: typeof lastMessage === 'string' ? lastMessage : '' });
   if (!run.replyTo) return;
   const agent = findAgent(agentId);
   const name = agent?.name || '?';
@@ -1386,44 +1367,6 @@ function runEnded(agentId, run, state, lastMessage) {
       at: Date.now(),
     });
   }, REPLY_READ_DELAY_MS);
-}
-
-// Passagem de bastão: o card vai para a próxima etapa com a última resposta de quem terminou.
-// A entrega em si fica para o tique dos cards (handoffNote), que espera o próximo ficar livre.
-function passCardOn(agentId, run, lastMessage) {
-  const find = () => (boards[run.cwd] || []).find((c) => c.id === run.cardId);
-  const card = find();
-  if (!card?.handoff?.length || card.column !== agentId || card.recurrence || card.trigger) return;
-  setTimeout(() => {
-    const c = find();
-    if (!c?.handoff?.length || c.column !== agentId) return;
-    const ender = findAgent(agentId);
-    const [next, ...rest] = cleanHandoff(run.cwd, c.handoff);
-    if (!next) {
-      delete c.handoff;
-      return saveAgents();
-    }
-    const said = typeof lastMessage === 'string' && lastMessage.trim() ? lastMessage : ender ? lastAssistantText(sessionFileOf(ender)) : '';
-    if (rest.length) c.handoff = rest;
-    else delete c.handoff;
-    moveCard(run.cwd, c.id, next);
-    if (next !== 'me') c.handoffNote = t('handoff.note', { name: ender?.name || '?', reply: clip(said) || t('delegate.replyEmpty') });
-    c.from = ender?.name || c.from;
-    saveAgents();
-    pushBoard(run.cwd);
-  }, REPLY_READ_DELAY_MS);
-}
-
-async function runHandoffCard(cwd, card, target) {
-  const delivery = deliverCard(card, target, card.handoffNote);
-  pushBoard(cwd);
-  const error = await delivery.catch(() => 'failed');
-  if (error === 'waiting') return pushBoard(cwd); // tenta de novo quando ele liberar
-  if (!error) card.startedAt = new Date().toISOString();
-  else if (settings.notifications) notify(target.id, target.name, t(`board.startError.${error}`, { name: target.name }));
-  delete card.handoffNote; // com erro, o card fica na coluna dele para você iniciar
-  saveAgents();
-  pushBoard(cwd);
 }
 
 // Entrega as respostas quando quem pediu está livre (sem pedido em andamento, sem
@@ -1494,6 +1437,312 @@ ipcMain.handle('agents:say', async (_e, id, rawText) => {
   }
 });
 
+// ---------- Services for extensions ----------
+// Running a command in a folder and asking an agent for something, as extensions see them
+// (ctx.shell.run and ctx.agents.ask). The host itself is in extensions.js.
+
+const COMMAND_TIMEOUT_MS = 30 * 60 * 1000;
+const ASK_BUSY_WAIT_MS = 2 * 60 * 1000;
+
+// Runs the command in the office folder with the login shell's PATH and keeps the output.
+// On cancel or timeout the whole process group goes (the command may have started others).
+async function runCommand(cwd, command, { env = {}, signal, timeoutMs = COMMAND_TIMEOUT_MS } = {}) {
+  if (folderMissing(cwd)) return { code: -1, output: t('command.folderMissing') };
+  const base = await toolEnv();
+  const win32 = process.platform === 'win32';
+  const file = win32 ? process.env.ComSpec || 'cmd.exe' : platform.defaultShell(base);
+  const args = win32 ? ['/d', '/s', '/c', command] : ['-lc', command];
+  return new Promise((resolve) => {
+    let output = '';
+    let child;
+    try {
+      child = spawn(file, args, { cwd, env: { ...base, ...env }, detached: !win32, windowsHide: true });
+    } catch (err) {
+      return resolve({ code: -1, output: String(err.message || err) });
+    }
+    const keep = (chunk) => {
+      output += chunk.toString('utf8');
+      if (output.length > 200000) output = output.slice(-100000);
+    };
+    child.stdout.on('data', keep);
+    child.stderr.on('data', keep);
+    const kill = () => {
+      try {
+        if (win32) execFile('taskkill', ['/pid', String(child.pid), '/t', '/f'], () => {});
+        else process.kill(-child.pid, 'SIGTERM');
+      } catch {}
+    };
+    const timer = setTimeout(() => {
+      output += `\n${t('command.timeout', { min: Math.round(timeoutMs / 60000) })}`;
+      kill();
+    }, timeoutMs);
+    signal?.addEventListener('abort', kill, { once: true });
+    child.once('error', (err) => {
+      clearTimeout(timer);
+      resolve({ code: -1, output: `${output}${err.message}` });
+    });
+    child.once('close', (code, sig) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', kill);
+      resolve({ code: code ?? (sig ? 128 : -1), output });
+    });
+  });
+}
+
+// Hands the prompt to the agent (starting it if it is out) and waits for it to finish.
+// The answer is the agent's last message.
+async function askAgent(agentId, rawPrompt, { signal } = {}) {
+  const target = findAgent(agentId);
+  const message = cleanTask(rawPrompt);
+  if (!target) return { error: 'noAgent', output: t('ask.noAgent') };
+  const since = Date.now();
+  while (deliveringTo.has(target.id)) {
+    if (signal?.aborted) return { error: 'cancelled' };
+    if (Date.now() - since > ASK_BUSY_WAIT_MS) return { error: 'busy', output: t('ask.busy', { name: target.name }) };
+    await sleep(1000);
+  }
+  if (waitingForUser.has(target.id)) return { error: 'waiting', output: t('ask.waiting', { name: target.name }) };
+  let finish;
+  const done = new Promise((resolve) => (finish = resolve));
+  const run = runs.add(target.id, {
+    message,
+    cwd: target.cwd,
+    task: message,
+    onEnd: (state, lastMessage) => {
+      if (state !== 'review') return finish({ error: 'stopped', output: t('ask.stopped', { name: target.name }) });
+      setTimeout(() => {
+        const said = typeof lastMessage === 'string' && lastMessage.trim() ? lastMessage : lastAssistantText(sessionFileOf(target));
+        finish({ output: said || '' });
+      }, REPLY_READ_DELAY_MS);
+    },
+  });
+  deliveringTo.add(target.id);
+  let error;
+  try {
+    ({ error } = await deliverToAgent(target, message));
+  } finally {
+    deliveringTo.delete(target.id);
+  }
+  if (error) {
+    runs.remove(target.id, run);
+    return { error, output: t(`board.startError.${error}`, { name: target.name }) };
+  }
+  openTurns.set(target.id, Date.now());
+  const onAbort = () => {
+    runs.remove(target.id, run);
+    finish({ error: 'cancelled' });
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const result = await done;
+  signal?.removeEventListener('abort', onAbort);
+  return result;
+}
+
+const publicAgentInfo = (a) => ({ id: a.id, name: a.name, cwd: a.cwd, running: running.has(a.id), provider: providerOf(a) });
+const officeInfo = (cwd) => ({ cwd, name: offices[cwd]?.name || path.basename(cwd), description: offices[cwd]?.description || '' });
+
+// ---------- What extensions register in the app ----------
+// MCP tools for the agents, search providers, a hook on tasks passed between agents, and
+// handlers for the phone. Each one goes away when its extension stops (ext.disposers).
+const mcpExtTools = []; // { ext, name, description, inputSchema, run(caller, args) }
+const searchProviders = []; // { ext, fn(query, limit) -> hits }
+const delegateHooks = []; // { ext, fn({ sender, target, task }) -> meta | null }
+const remoteExtHandlers = new Map(); // name -> { ext, fn }
+
+function register(ext, list, item) {
+  list.push(item);
+  ext.disposers.push(() => {
+    const i = list.indexOf(item);
+    if (i >= 0) list.splice(i, 1);
+  });
+}
+
+// A task passed between agents: the first extension that follows it owns the run.
+function delegateHook(info) {
+  for (const hook of delegateHooks) {
+    try {
+      const meta = hook.fn({ sender: publicAgentInfo(info.sender), target: publicAgentInfo(info.target), task: info.task });
+      if (meta) return { owner: hook.ext, meta };
+    } catch (err) {
+      console.warn(`[ext:${hook.ext}] delegate`, err.message);
+    }
+  }
+  return {};
+}
+
+async function callRemoteExt(name, ...args) {
+  const handler = remoteExtHandlers.get(name);
+  if (!handler) return null;
+  try {
+    return await handler.fn(...args);
+  } catch (err) {
+    console.warn(`[ext:${handler.ext}] phone ${name}`, err.message);
+    return { error: 'failed' };
+  }
+}
+
+// A request from an extension to an agent (a card started on the board). The run is followed:
+// the extension hears its states through the 'run' event, with the meta it passed.
+async function deliverForExtension(extId, agentId, rawMessage, { meta } = {}) {
+  const target = findAgent(agentId);
+  if (!target) return { error: 'left' };
+  const message = cleanTask(rawMessage);
+  if (!message) return { error: 'failed' };
+  deliveringTo.add(target.id);
+  try {
+    const run = runs.add(target.id, { message, cwd: target.cwd, owner: extId, meta });
+    const { error } = await deliverToAgent(target, message);
+    if (error) {
+      runs.remove(target.id, run);
+      return { error };
+    }
+    // The request hook is still on the way; until then nothing else goes in.
+    openTurns.set(target.id, Date.now());
+    return { error: null };
+  } finally {
+    deliveringTo.delete(target.id);
+  }
+}
+
+// Boards the app kept before the Tasks extension: it copies them, then the app lets go.
+const legacyTasks = {
+  boards: () => boards,
+  readDetails: (id) => store.readDetails(id),
+  officeSettings: () => {
+    const out = {};
+    for (const [cwd, office] of Object.entries(offices)) {
+      if (office.autoQueue || office.jira) out[cwd] = { ...(office.autoQueue ? { autoQueue: true } : {}), ...(office.jira ? { jira: office.jira } : {}) };
+    }
+    return out;
+  },
+  jiraFile: null, // set once dataDir is known
+  finish: () => {
+    for (const cards of Object.values(boards)) for (const card of cards) if (card.hasDetails) store.writeDetails(card.id, '');
+    boards = {};
+    for (const office of Object.values(offices)) {
+      delete office.autoQueue;
+      delete office.jira;
+    }
+    if (legacyTasks.jiraFile) fs.rmSync(legacyTasks.jiraFile, { force: true });
+    saveAgents();
+  },
+};
+
+// What every extension gets in ctx besides the basics from extensions.js.
+function extensionServices(ext) {
+  return {
+    appVersion: app.getVersion(),
+    send: (channel, payload) => {
+      if (win && !win.isDestroyed()) win.webContents.send('ext:event', ext.id, String(channel), payload);
+    },
+    agents: {
+      list: (cwd) => agents.filter((a) => !cwd || a.cwd === cwd).map(publicAgentInfo),
+      get: (id) => {
+        const a = findAgent(id);
+        return a ? publicAgentInfo(a) : null;
+      },
+      ask: askAgent,
+      // Hands a request to the agent and follows it (see deliverForExtension).
+      deliver: (agentId, message, opts) => deliverForExtension(ext.id, agentId, message, opts),
+      // { running, ready, leaving, free }: free = not busy with you (no request going, no
+      // question open, nothing being typed), so the app can hand it something.
+      state: (id) => {
+        const a = findAgent(id);
+        if (!a) return null;
+        return { running: running.has(id), ready: readyAgents.has(id), leaving: leaving.has(id), free: freeForRecurring(id) };
+      },
+      // The agent's last answer in its conversation.
+      lastReply: (id) => {
+        const a = findAgent(id);
+        return a ? lastAssistantText(sessionFileOf(a)) : '';
+      },
+      // A task passed between agents (send_task): return meta to follow its run, or null.
+      onDelegate: (fn) => register(ext, delegateHooks, { ext: ext.id, fn }),
+    },
+    me: () => ({ name: me.name || '' }),
+    // Tools the agents get in the Mini Office MCP server. run(caller, args): caller is
+    // { id, name, cwd } of the agent; return text, or throw an Error with the message for it.
+    mcp: { tool: (def) => register(ext, mcpExtTools, { ...def, ext: ext.id }) },
+    // The history search: fn(query, limit) -> [{ kind, cwd, title, snippet, at, ... }].
+    search: { provide: (fn) => register(ext, searchProviders, { ext: ext.id, fn }), fold: search.fold, snippet: search.snippet },
+    // Phone handlers (remote.js asks them) and a nudge for the phone to read again.
+    remote: {
+      handle: (name, fn) => {
+        remoteExtHandlers.set(String(name), { ext: ext.id, fn });
+        ext.disposers.push(() => remoteExtHandlers.get(String(name))?.ext === ext.id && remoteExtHandlers.delete(String(name)));
+      },
+      broadcast: (topic, payload) => remoteHub?.broadcast(String(topic), payload),
+    },
+    // Keep the computer awake while it is true (only with "Keep the computer awake" on).
+    power: {
+      keepAwake: (on) => {
+        if (on) awakeRequests.add(ext.id);
+        else awakeRequests.delete(ext.id);
+        updateKeepAwake();
+      },
+    },
+    // Secrets encrypted by the system (Keychain on Mac), as base64 text.
+    secrets: {
+      available: () => safeStorage.isEncryptionAvailable(),
+      encrypt: (text) => safeStorage.encryptString(String(text)).toString('base64'),
+      decrypt: (b64) => safeStorage.decryptString(Buffer.from(String(b64), 'base64')),
+    },
+    // Environment for command line tools (PATH with gh, git...), like the agents get.
+    toolEnv: () => toolEnv(),
+    ...(ext.id === 'tasks' ? { legacy: legacyTasks } : {}),
+    offices: {
+      list: () => [...new Set([...officeOrder, ...agents.map((a) => a.cwd)])].map(officeInfo),
+      get: officeInfo,
+    },
+    shell: { run: runCommand },
+    // System notification, only when the window is not in front (the window shows it already).
+    notify: (title, body) => {
+      if (win && !win.isDestroyed() && win.isFocused()) return;
+      if (settings.notifications && Notification.isSupported()) new Notification({ title: String(title), body: String(body || '') }).show();
+    },
+  };
+}
+
+let extensionHost = null;
+const extensionsChanged = () => {
+  send('ext:changed');
+  remoteHub?.broadcast('boards', { toggled: true }); // the phone shows the board only with Tasks on
+};
+
+function startExtensions() {
+  legacyTasks.jiraFile = path.join(dataDir, 'jira.json');
+  extensionHost = createExtensionHost({
+    bundledDir: path.join(__dirname, '..', 'extensions'),
+    userDir: path.join(dataDir, 'extensions'),
+    stateFile: path.join(dataDir, 'extensions.json'),
+    storageDir: path.join(dataDir, 'extension-data'),
+    services: extensionServices,
+    lang: () => i18n.current(),
+    onChange: extensionsChanged,
+  });
+  return extensionHost.start();
+}
+
+ipcMain.handle('ext:list', () => extensionHost?.list() || []);
+ipcMain.handle('ext:strings', (_e, id) => extensionHost?.strings(id) || {});
+ipcMain.handle('ext:readme', (_e, id) => extensionHost?.readme(id) || '');
+ipcMain.handle('ext:invoke', (_e, id, channel, args) => extensionHost.invoke(id, channel, args));
+ipcMain.handle('ext:setEnabled', (_e, id, on) => extensionHost.setEnabled(id, !!on));
+ipcMain.handle('ext:setOption', (_e, id, place, on) => extensionHost.setOption(id, place, !!on));
+ipcMain.handle('ext:reload', (_e, id) => extensionHost.reload(id));
+ipcMain.handle('ext:uninstall', (_e, id) => extensionHost.uninstall(id));
+ipcMain.handle('ext:install', async () => {
+  const result = await dialog.showOpenDialog(win, { title: t('extensions.pickFolder'), properties: ['openDirectory'] });
+  if (result.canceled || !result.filePaths[0]) return { canceled: true };
+  return extensionHost.install(result.filePaths[0]);
+});
+ipcMain.on('ext:reveal', (_e, id) => {
+  const dir = id ? extensionHost?.get(id)?.dir : path.join(dataDir, 'extensions');
+  if (!dir) return;
+  fs.mkdirSync(dir, { recursive: true });
+  shell.openPath(dir);
+});
+
 // ---------- Outra CLI: estado deduzido pela saída do terminal ----------
 // Sem hooks, o app imita os eventos: pronto quando a saída para depois de abrir, um
 // pedido a cada Enter e terminou quando a saída fica quieta por um tempo.
@@ -1555,71 +1804,6 @@ function teamTools(me) {
       run: ({ agent_id, task, reply }) => sendTask(me, agent_id, task, reply !== false),
     },
     {
-      name: 'add_task',
-      description:
-        "Add a task card to your office's task board (To do column) without starting it. Use it to plan work the user will start later. Keep the title short and put all the context in details, since whoever starts the card does not see this conversation. Returns the new card id.",
-      inputSchema: {
-        type: 'object',
-        properties: {
-          title: { type: 'string', description: 'Short card title.' },
-          details: { type: 'string', description: 'Optional. Everything needed to do the task, in Markdown.' },
-        },
-        required: ['title'],
-        additionalProperties: false,
-      },
-      run: ({ title, details }) => addTaskCard(me, title, details),
-    },
-    {
-      name: 'list_tasks',
-      description:
-        "List the cards on your office's task board, in board order. Each card has id, title, column (id and name), details (Markdown, empty if none), createdAt, startedAt (when it was delivered to an agent, if ever) and recurrence (if it repeats). Also returns the board's columns: \"todo\" (To do), \"me\" (the user), one per agent of the office (column id = agent id), and \"done\" (Done). Use the ids from here with update_task, move_task and delete_task.",
-      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-      run: () => JSON.stringify(listTaskCards(me), null, 1),
-    },
-    {
-      name: 'update_task',
-      description:
-        "Edit a card on your office's task board. Pass the card id and at least one of title or details. A field you leave out stays as it is; details set to an empty string removes them. Does not move or start the card. Cards that come from Jira (they have a jira field in list_tasks) are read-only and can't be edited.",
-      inputSchema: {
-        type: 'object',
-        properties: {
-          card_id: { type: 'string', description: 'The card id, from list_tasks or add_task.' },
-          title: { type: 'string', description: 'Optional. New short title.' },
-          details: { type: 'string', description: 'Optional. New details in Markdown, replacing the old ones. Empty string removes them.' },
-        },
-        required: ['card_id'],
-        additionalProperties: false,
-      },
-      run: ({ card_id, title, details }) => updateTaskCard(me, card_id, { title, details }),
-    },
-    {
-      name: 'move_task',
-      description:
-        "Move a card to another column of your office's task board, at the end of that column. Columns: \"todo\" (To do), \"done\" (Done), \"me\" (assigned to the user), or an agent id from list_tasks to assign it to that agent. Moving to an agent column does not start the task, the user starts it from the board. Use \"done\" when the work is finished. A card that comes from Jira also moves its Jira issue: To do -> To Do, an agent or the user -> In Progress, Done -> the office's review status (In Review).",
-      inputSchema: {
-        type: 'object',
-        properties: {
-          card_id: { type: 'string', description: 'The card id, from list_tasks or add_task.' },
-          column: { type: 'string', description: 'Target column id: "todo", "done", "me" or an agent id of this office.' },
-        },
-        required: ['card_id', 'column'],
-        additionalProperties: false,
-      },
-      run: ({ card_id, column }) => moveTaskCard(me, card_id, column),
-    },
-    {
-      name: 'delete_task',
-      description:
-        "Delete a card from your office's task board for good, details included. Use it for cards that are wrong or replaced by another one. For finished work, prefer move_task to \"done\". Cards that come from Jira can't be deleted.",
-      inputSchema: {
-        type: 'object',
-        properties: { card_id: { type: 'string', description: 'The card id, from list_tasks or add_task.' } },
-        required: ['card_id'],
-        additionalProperties: false,
-      },
-      run: ({ card_id }) => deleteTaskCard(me, card_id),
-    },
-    {
       name: 'read_notes',
       description:
         "Read the notes of your office in Mini Office. Each office has a list of notes, each one written by someone (you, another agent or the user). With no arguments it returns all notes of your office with their ids and authors. Pass note_id to read only one, or folder to read another office (if the user allows it in the settings).",
@@ -1662,6 +1846,13 @@ function teamTools(me) {
       },
       run: ({ path: file }) => openPage(me, file),
     },
+    // Tools from extensions (the Tasks extension adds the board tools).
+    ...mcpExtTools.map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      inputSchema: tool.inputSchema,
+      run: (args) => tool.run({ id: me.id, name: me.name, cwd: me.cwd }, args || {}),
+    })),
   ];
 }
 
@@ -1888,107 +2079,6 @@ function editNotes(caller, { text, mode = 'replace', note_id, folder }) {
   note.updatedAt = new Date().toISOString();
   notesChanged(cwd);
   return `Saved note ${note.id} (${next.length} characters).`;
-}
-
-// Colunas do quadro de uma pasta, na ordem da tela.
-function boardColumns(cwd) {
-  return [
-    { id: 'todo', name: 'To do' },
-    { id: 'me', name: me.name || 'User' },
-    ...agents.filter((a) => a.cwd === cwd).map((a) => ({ id: a.id, name: a.name })),
-    { id: 'done', name: 'Done' },
-  ];
-}
-
-function boardCard(cwd, id) {
-  const card = (boards[cwd] || []).find((c) => c.id === String(id || ''));
-  if (!card) throw new Error(`No card with id "${id}" on the ${officeName(cwd)} board. Use list_tasks to see the cards.`);
-  return card;
-}
-
-function listTaskCards(caller) {
-  const cwd = caller.cwd;
-  const columns = boardColumns(cwd);
-  const known = new Set(columns.map((c) => c.id));
-  return {
-    office: officeName(cwd),
-    columns,
-    cards: (boards[cwd] || []).map((card) => {
-      const column = known.has(card.column) ? card.column : 'todo'; // agente saiu: o quadro mostra em To do
-      return {
-        id: card.id,
-        title: card.title,
-        column: { id: column, name: columns.find((c) => c.id === column).name },
-        details: card.hasDetails ? store.readDetails(card.id) : '',
-        createdAt: card.createdAt || null,
-        startedAt: card.startedAt || null,
-        ...(card.run ? { status: card.run.state } : {}),
-        ...(card.from ? { from: card.from } : {}),
-        ...(card.trigger ? { trigger: card.trigger.type } : {}),
-        ...(card.recurrence ? { recurrence: card.recurrence } : {}),
-        ...(card.jira ? { jira: { key: card.jira.key, url: card.jira.url, status: card.jira.status?.name || '', readOnly: true } } : {}),
-      };
-    }),
-  };
-}
-
-function updateTaskCard(caller, id, { title: rawTitle, details: rawDetails }) {
-  const cwd = caller.cwd;
-  const card = boardCard(cwd, id);
-  if (card.jira) throw new Error(`"${card.title}" comes from Jira (${card.jira.key}) and is read-only here: edit it in Jira (${card.jira.url}). You can only move it, with move_task.`);
-  if (rawTitle === undefined && rawDetails === undefined) throw new Error('Pass a title, details or both.');
-  const title = rawTitle === undefined ? card.title : cleanCardTitle(rawTitle);
-  if (!title) throw new Error('The title is empty.');
-  if (rawDetails !== undefined) {
-    const details = cleanCardDetails(rawDetails);
-    store.writeDetails(card.id, details); // antes do quadro, como no boards:save
-    if (details) card.hasDetails = true;
-    else delete card.hasDetails;
-  }
-  card.title = title;
-  saveBoard(cwd, boards[cwd]);
-  pushBoard(cwd);
-  return `Updated card ${card.id} ("${title}").`;
-}
-
-function moveTaskCard(caller, id, column) {
-  const cwd = caller.cwd;
-  const card = boardCard(cwd, id);
-  const target = boardColumns(cwd).find((c) => c.id === column);
-  if (!target) throw new Error(`Unknown column "${column}". Use "todo", "done", "me" or an agent id from list_tasks.`);
-  if (startingCards.has(card.id)) throw new Error('This card is being delivered to an agent right now. Try again in a moment.');
-  moveCard(cwd, card.id, column);
-  pushBoard(cwd);
-  const synced = card.jira && !card.jira.gone ? ` The Jira issue ${card.jira.key} follows; if Jira refuses the move, the card goes back.` : '';
-  return `Moved "${card.title}" to ${target.name}.${synced}`;
-}
-
-function deleteTaskCard(caller, id) {
-  const cwd = caller.cwd;
-  const card = boardCard(cwd, id);
-  if (startingCards.has(card.id)) throw new Error('This card is being delivered to an agent right now. Try again in a moment.');
-  if (!jiraDeletable(card)) throw new Error(`"${card.title}" comes from Jira (${card.jira.key}) and can't be deleted here. It leaves the board on its own when the issue leaves the office's Jira filter. You can move it with move_task.`);
-  deleteCard(cwd, card.id);
-  pushBoard(cwd);
-  return `Deleted "${card.title}".`;
-}
-
-// Card novo no To-do do quadro da pasta de quem chamou. O texto vai antes do quadro,
-// como no boards:save: se cair no meio, sobra um arquivo sem uso, nunca um card sem texto.
-function addTaskCard(me, rawTitle, rawDetails) {
-  const title = cleanCardTitle(rawTitle);
-  if (!title) throw new Error('The title is empty.');
-  const cwd = me.cwd;
-  const id = crypto.randomUUID();
-  const details = cleanCardDetails(rawDetails);
-  const card = { id, title, column: 'todo', createdAt: new Date().toISOString() };
-  if (details) {
-    store.writeDetails(id, details);
-    card.hasDetails = true;
-  }
-  saveBoard(cwd, [...(boards[cwd] || []), card]);
-  pushBoard(cwd); // o quadro pode estar aberto
-  return `Added "${title}" to the To do column of the ${officeName(cwd)} board. Card id: ${id}`;
 }
 
 function handleMcpRequest(req, res, agentId) {
@@ -2358,7 +2448,7 @@ ipcMain.handle('dialog:pickFolder', async (_e, defaultPath, title) => {
 
 ipcMain.handle('agents:list', () => agents.map(publicAgent));
 
-ipcMain.handle('offices:list', () => ({ offices, order: officeOrder, notes: projectNotes, pending: pendingOffices() }));
+ipcMain.handle('offices:list', () => ({ offices, order: officeOrder, notes: projectNotes, }));
 
 // Atualiza só os campos enviados (nome, descrição, recolhido).
 ipcMain.handle('offices:update', (_e, cwd, patch) => {
@@ -2383,16 +2473,6 @@ ipcMain.handle('offices:update', (_e, cwd, patch) => {
     .map((a) => a.id);
   if (patch.setupScript !== undefined) office.setupScript = String(patch.setupScript).trim().slice(0, 4000);
   if (patch.runScript !== undefined) office.runScript = String(patch.runScript).trim().slice(0, 1000);
-  if (patch.autoQueue !== undefined) {
-    if (patch.autoQueue) office.autoQueue = true;
-    else delete office.autoQueue;
-  }
-  if (patch.jira !== undefined) {
-    const cfg = jira.cleanOfficeJira(patch.jira);
-    if (JSON.stringify(cfg) !== JSON.stringify(office.jira || null)) setTimeout(pollJira, 500);
-    if (cfg) office.jira = cfg;
-    else delete office.jira;
-  }
   if (patch.hours !== undefined) {
     const hours = cleanHours(patch.hours, office.hours);
     if (hours) office.hours = hours;
@@ -2460,18 +2540,15 @@ ipcMain.handle('offices:relink', (_e, from, to) => {
   officeOrder = officeOrder.includes(to)
     ? officeOrder.filter((c) => c !== from)
     : officeOrder.map((c) => (c === from ? to : c));
-  if (boards[from]) {
-    boards[to] = [...(boards[to] || []), ...boards[from]];
-    delete boards[from];
-  }
   if (projectNotes[from]) {
     projectNotes[to] = [...(projectNotes[to] || []), ...projectNotes[from]];
     delete projectNotes[from];
   }
 
   saveAgents();
+  extensionHost?.emit('officeRelinked', from, to);
   checkFolders();
-  return { agents: moved.map(publicAgent), offices, order: officeOrder, notes: projectNotes, pending: pendingOffices() };
+  return { agents: moved.map(publicAgent), offices, order: officeOrder, notes: projectNotes };
 });
 
 ipcMain.handle('offices:reorder', (_e, cwds) => {
@@ -2914,187 +2991,11 @@ ipcMain.handle('notes:delete', (_e, cwd, id) => {
   remoteNotify('notes:changed', [{ cwd }]);
 });
 
-// ---------- Quadro de tarefas (um por pasta) ----------
+const deliveringTo = new Set(); // agents getting a request from an extension right now (a card)
 
-const CARD_TITLE_MAX = 300;
-const cleanCardTitle = (title) => String(title || '').trim().slice(0, CARD_TITLE_MAX);
-const CARD_DETAILS_MAX = 100000;
-const cleanCardDetails = (text) => String(text || '').replace(/\r\n/g, '\n').slice(0, CARD_DETAILS_MAX).trimEnd();
+// ---------- Is the agent free for a request from the app? ----------
+// Cards (Tasks extension) and replies only go in when the agent is not busy with you.
 
-// Pastas com tarefa ainda não concluída. Elas continuam na lista mesmo sem agentes.
-function pendingOffices() {
-  return Object.keys(boards).filter((cwd) => boards[cwd].some((card) => card.column !== 'done'));
-}
-
-function saveBoard(cwd, cards) {
-  // Quando o card foi concluído: o painel do escritório usa no resumo do dia e no ranking.
-  for (const card of cards) {
-    if (card.column === 'done') card.doneAt ||= new Date().toISOString();
-    else delete card.doneAt;
-  }
-  if (cards.length) boards[cwd] = cards;
-  else delete boards[cwd];
-  saveAgents();
-  send('boards:pending', pendingOffices());
-  send('boards:changed', cwd, cards);
-  return cards;
-}
-
-ipcMain.handle('boards:list', (_e, cwd) => boards[cwd] || []);
-
-ipcMain.handle('boards:add', (_e, cwd, rawTitle) => {
-  const cards = boards[cwd] || [];
-  const title = cleanCardTitle(rawTitle);
-  if (!title) return cards;
-  return saveBoard(cwd, [...cards, { id: crypto.randomUUID(), title, column: 'todo', createdAt: new Date().toISOString() }]);
-});
-
-ipcMain.handle('boards:rename', (_e, cwd, id, rawTitle) => {
-  const cards = boards[cwd] || [];
-  const card = cards.find((c) => c.id === id);
-  const title = cleanCardTitle(rawTitle);
-  if (!card || !title || card.jira) return cards; // card do Jira: o título vem de lá
-  card.title = title;
-  return saveBoard(cwd, cards);
-});
-
-ipcMain.handle('boards:details', (_e, cwd, id) => {
-  const card = (boards[cwd] || []).find((c) => c.id === id);
-  return card?.hasDetails ? store.readDetails(id) : '';
-});
-
-// O texto vai antes do quadro: se cair no meio, sobra um arquivo sem uso, nunca um card sem texto.
-ipcMain.handle('boards:save', (_e, cwd, id, { title: rawTitle, details: rawDetails, recurrence: rawRecurrence, trigger: rawTrigger, handoff: rawHandoff }) => {
-  const cards = boards[cwd] || [];
-  const card = cards.find((c) => c.id === id);
-  const title = cleanCardTitle(rawTitle);
-  if (!card || !title || card.jira) return cards; // card do Jira: só dá para mover
-  const details = cleanCardDetails(rawDetails);
-  store.writeDetails(id, details);
-  card.title = title;
-  if (details) card.hasDetails = true;
-  else delete card.hasDetails;
-  const schedule = recurrence.cleanRecurrence(rawRecurrence, card.recurrence, Date.now());
-  if (schedule) {
-    card.recurrence = schedule;
-    delete card.startedAt; // recorrente pode rodar de novo; o que vale é a última execução
-  } else {
-    delete card.recurrence;
-  }
-  const trigger = triggers.cleanTrigger(rawTrigger, card.trigger);
-  if (trigger) {
-    card.trigger = trigger;
-    delete card.startedAt; // pode rodar de novo a cada evento
-    setTimeout(pollTriggers, 1000); // a primeira consulta registra o que já existe
-  } else {
-    delete card.trigger;
-  }
-  const handoff = cleanHandoff(cwd, rawHandoff);
-  if (handoff.length) card.handoff = handoff;
-  else delete card.handoff;
-  updateKeepAwake();
-  return saveBoard(cwd, cards);
-});
-
-// Passagem de bastão: para quem o card vai quando quem está com ele terminar.
-// Agentes do mesmo escritório ou 'me' (você), no máximo 4 etapas, 'me' encerra a lista.
-const HANDOFF_STEPS = 4;
-function cleanHandoff(cwd, raw) {
-  if (!Array.isArray(raw)) return [];
-  const steps = [];
-  for (const step of raw.slice(0, HANDOFF_STEPS)) {
-    const ok = step === 'me' || agents.some((a) => a.id === step && a.cwd === cwd);
-    if (!ok || steps[steps.length - 1] === step) continue;
-    steps.push(step);
-    if (step === 'me') break;
-  }
-  return steps;
-}
-
-// Põe o card na coluna, antes de beforeId (sem beforeId, no fim da coluna).
-ipcMain.handle('boards:move', (_e, cwd, id, column, beforeId) => moveCard(cwd, id, column, beforeId));
-
-function moveCard(cwd, id, column, beforeId) {
-  const cards = boards[cwd] || [];
-  const card = cards.find((c) => c.id === id);
-  const validColumn = column === 'todo' || column === 'done' || column === 'me' || agents.some((a) => a.id === column && a.cwd === cwd);
-  if (!card || !validColumn) return cards;
-  const from = card.column;
-  if (card.column !== column) {
-    // Quem terminou fica guardado, para as tarefas do funcionário mostrarem as concluídas dele.
-    if (column === 'done' && card.column !== 'todo') card.doneBy = card.column;
-    else if (column !== 'done') delete card.doneBy;
-    delete card.startedAt; // na coluna nova, ainda não foi iniciada
-    delete card.handoffNote; // a entrega pendente era para quem estava antes
-    if (card.column !== 'done') delete card.run;
-    if (card.recurrence) card.recurrence = recurrence.resumed(card.recurrence, Date.now());
-  }
-  card.column = column;
-  const rest = cards.filter((c) => c !== card);
-  const at = rest.findIndex((c) => c.id === beforeId);
-  rest.splice(at < 0 ? rest.length : at, 0, card);
-  const saved = saveBoard(cwd, rest);
-  updateKeepAwake();
-  if (card.jira && from !== column) pushJiraMove(cwd, card, from);
-  return saved;
-}
-
-// O título e os detalhes do card chegam ao agente como um pedido seu.
-const startingCards = new Set();
-const deliveringTo = new Set(); // agentes recebendo um card agora
-
-const columnAgent = (cwd, card) => agents.find((a) => a.id === card.column && a.cwd === cwd);
-
-async function deliverCard(card, target, extra = '') {
-  startingCards.add(card.id);
-  deliveringTo.add(target.id);
-  try {
-    const details = card.hasDetails ? store.readDetails(card.id) : '';
-    const message = cleanTask([card.title, details, extra].filter(Boolean).join('\n\n'));
-    const cwd = target.cwd;
-    const run = runs.add(target.id, { message, cardId: card.id, cwd });
-    const { error } = await deliverToAgent(target, message);
-    if (error) {
-      runs.remove(target.id, run);
-      return error;
-    }
-    // O hook do pedido ainda vai chegar; até lá outro card não pode entrar.
-    openTurns.set(target.id, Date.now());
-    setCardRun(cwd, card.id, 'queued');
-    return null;
-  } finally {
-    startingCards.delete(card.id);
-    deliveringTo.delete(target.id);
-  }
-}
-
-ipcMain.handle('boards:start', (_e, cwd, id) => startBoardCard(cwd, id));
-
-// Entrega o card ao agente da coluna dele (Iniciar tarefa, na janela ou no celular).
-async function startBoardCard(cwd, id) {
-  const card = (boards[cwd] || []).find((c) => c.id === id);
-  const target = card && columnAgent(cwd, card);
-  if (!target || (card.startedAt && !card.recurrence) || startingCards.has(id)) return { cards: boards[cwd] || [] };
-  const error = await deliverCard(card, target);
-  if (!error) {
-    // "Executar agora" numa recorrente não mexe na agenda.
-    if (card.recurrence) {
-      card.recurrence = { ...card.recurrence, lastRunAt: new Date().toISOString() };
-      delete card.recurrence.lastError;
-      delete card.recurrence.retryAt;
-    } else {
-      card.startedAt = new Date().toISOString();
-    }
-    saveAgents();
-  }
-  return { cards: boards[cwd] || [], error };
-}
-
-// ---------- Tarefas recorrentes: o app entrega o card ao agente da coluna a cada x tempo ----------
-// Só roda com o app aberto e com o card na coluna de um agente. O que venceu com o app fechado
-// ou com o Mac dormindo roda uma vez, não uma para cada horário perdido.
-
-const RECURRING_TICK_MS = 15000;
 // O Stop não chega quando você interrompe o agente (Esc). Sem nenhum hook por este tempo,
 // o pedido é dado como encerrado para a tarefa não ficar presa para sempre.
 const TURN_STALE_MS = 10 * 60 * 1000;
@@ -3113,83 +3014,6 @@ function freeForRecurring(id) {
   if (deliveringTo.has(id) || waitingForUser.has(id)) return false;
   if (Date.now() - (openTurns.get(id) ?? 0) < TURN_STALE_MS) return false;
   return (draftUntil.get(id) ?? 0) <= Date.now();
-}
-
-function pushBoard(cwd) {
-  send('boards:updated', cwd, boards[cwd] || [], [...startingCards]);
-}
-
-async function runRecurringCard(cwd, card, target) {
-  const delivery = deliverCard(card, target);
-  pushBoard(cwd);
-  let error;
-  try {
-    error = await delivery;
-  } catch (err) {
-    console.error('mini-office: recurring task failed', err);
-    error = 'failed';
-  }
-  const rec = card.recurrence;
-  // 'waiting': você precisa responder o agente; continua vencida e tenta de novo quando ele liberar.
-  if (rec && error !== 'waiting') {
-    const now = Date.now();
-    card.recurrence = error ? recurrence.afterFailure(rec, now, error) : recurrence.afterSuccess(rec, now);
-    // Avisa só quando o problema aparece, não a cada nova tentativa.
-    if (error && rec.lastError !== error && settings.notifications) {
-      notify(target.id, target.name, t(`board.startError.${error}`, { name: target.name }));
-    }
-    saveAgents();
-  }
-  pushBoard(cwd);
-}
-
-function runDueCards() {
-  const now = Date.now();
-  for (const [cwd, cards] of Object.entries(boards)) {
-    for (const card of cards) {
-      if (card.handoffNote && !startingCards.has(card.id)) {
-        const target = columnAgent(cwd, card);
-        if (target && !leaving.has(target.id) && freeForRecurring(target.id)) runHandoffCard(cwd, card, target);
-        continue;
-      }
-      if (card.trigger?.pending?.length && !startingCards.has(card.id)) {
-        const target = columnAgent(cwd, card);
-        if (target && freeForRecurring(target.id)) runTriggeredCard(cwd, card, target);
-        continue;
-      }
-      if (!card.recurrence || startingCards.has(card.id) || !recurrence.isDue(card.recurrence, now)) continue;
-      const target = columnAgent(cwd, card);
-      if (target && freeForRecurring(target.id)) runRecurringCard(cwd, card, target);
-    }
-  }
-  runQueues();
-}
-
-// ---------- Fila automática ----------
-// No escritório com a fila ligada, quem está no escritório e livre pega sozinho o próximo
-// card da coluna dele (de cima para baixo). Recorrentes e com gatilho têm agenda própria.
-const BUSY_RUN = new Set(['queued', 'running', 'waiting']);
-
-function nextQueued(cwd, agent) {
-  const cards = boards[cwd] || [];
-  const mine = cards.filter((c) => c.column === agent.id);
-  if (mine.some((c) => startingCards.has(c.id) || c.handoffNote || BUSY_RUN.has(c.run?.state))) return null;
-  return mine.find((c) => !c.startedAt && !c.recurrence && !c.trigger) || null;
-}
-
-function runQueues() {
-  for (const [cwd, office] of Object.entries(offices)) {
-    if (!office.autoQueue) continue;
-    for (const agent of agents) {
-      if (agent.cwd !== cwd || !running.has(agent.id) || !readyAgents.has(agent.id)) continue;
-      if (leaving.has(agent.id) || !freeForRecurring(agent.id)) continue;
-      const card = nextQueued(cwd, agent);
-      if (!card) continue;
-      const started = startBoardCard(cwd, card.id);
-      pushBoard(cwd);
-      started.then(() => pushBoard(cwd)).catch((err) => console.warn('[fila] falhou', err.message));
-    }
-  }
 }
 
 // ---------- Expediente ----------
@@ -3258,308 +3082,18 @@ function checkHours() {
   }
 }
 
-// ---------- Gatilhos do GitHub ----------
-
-const TRIGGER_POLL_MS = 5 * 60 * 1000;
-let pollingTriggers = false;
-
-// Uma consulta por pasta e tipo, para todos os cards com gatilho na coluna de um agente.
-async function pollTriggers() {
-  if (pollingTriggers) return;
-  pollingTriggers = true;
-  try {
-    const env = await toolEnv();
-    const results = new Map(); // "cwd\0type" -> resposta do gh
-    for (const [cwd, cards] of Object.entries(boards)) {
-      for (const card of cards) {
-        if (!card.trigger || !columnAgent(cwd, card)) continue;
-        const key = `${cwd}\0${card.trigger.type}`;
-        if (!results.has(key)) results.set(key, await triggers.query(card.trigger.type, cwd, env));
-        const result = results.get(key);
-        if (result.error) {
-          card.trigger.lastError = result.error;
-          continue;
-        }
-        delete card.trigger.lastError;
-        const { fresh, seen } = triggers.diff(card.trigger, triggers.events(card.trigger.type, result.items));
-        card.trigger.seen = seen;
-        card.trigger.checkedAt = new Date().toISOString();
-        if (fresh.length) card.trigger.pending = [...(card.trigger.pending || []), ...fresh].slice(-20);
-      }
-      pushBoard(cwd);
-    }
-    saveAgents();
-    runDueCards();
-  } catch (err) {
-    console.warn('[gatilhos] falhou', err.message);
-  } finally {
-    pollingTriggers = false;
-  }
-}
-
-async function runTriggeredCard(cwd, card, target) {
-  const event = card.trigger.pending[0];
-  const delivery = deliverCard(card, target, triggers.describe(card.trigger.type, event));
-  pushBoard(cwd);
-  const error = await delivery.catch(() => 'failed');
-  if (!error) {
-    card.trigger.pending = card.trigger.pending.slice(1);
-    card.trigger.lastRunAt = new Date().toISOString();
-  } else if (error !== 'waiting') {
-    card.trigger.lastError = error;
-  }
-  saveAgents();
-  pushBoard(cwd);
-}
-
-// Mac acordado enquanto houver tarefa recorrente ou com gatilho na coluna de um agente.
+// ---------- Keep the computer awake ----------
+// Extensions ask for it (the Tasks extension, while a recurring or triggered card waits for an
+// agent); the app does it only with "Keep the computer awake" on in Settings.
+const awakeRequests = new Set(); // extension ids
 let awakeBlocker = null;
 function updateKeepAwake() {
-  const active =
-    settings.keepAwake &&
-    Object.entries(boards).some(([cwd, cards]) => cards.some((c) => (c.recurrence || c.trigger) && columnAgent(cwd, c)));
+  const active = settings.keepAwake && awakeRequests.size > 0;
   if (active && awakeBlocker === null) awakeBlocker = powerSaveBlocker.start('prevent-app-suspension');
   if (!active && awakeBlocker !== null) {
     powerSaveBlocker.stop(awakeBlocker);
     awakeBlocker = null;
   }
-}
-
-ipcMain.handle('boards:delete', (_e, cwd, id) => {
-  const card = (boards[cwd] || []).find((c) => c.id === id);
-  if (card && !jiraDeletable(card)) return boards[cwd];
-  return deleteCard(cwd, id);
-});
-
-function deleteCard(cwd, id) {
-  const cards = saveBoard(cwd, (boards[cwd] || []).filter((c) => c.id !== id));
-  store.writeDetails(id, '');
-  return cards;
-}
-
-// ---------- Jira: as issues do filtro do escritório viram cards (ver jira.js) ----------
-// O título e a descrição vêm do Jira e não mudam aqui; mover o card faz a transition lá.
-// card.jira = { id, key, url, status: { name, category }, updated, gone?, error? }
-// gone: a issue saiu do filtro. O card fica parado, com o link, e aí dá para apagar.
-
-const JIRA_POLL_MS = 60 * 1000;
-let jiraConnFile = null;
-let jiraConnData = null; // { site, email, token } com o token já aberto
-const jiraOffices = new Map(); // cwd -> { error, checkedAt, count }
-const jiraPushing = new Set(); // ids dos cards com transition a caminho
-let pollingJira = false;
-
-// O token fica cifrado pelo sistema (Keychain no Mac). Sem isso, não guarda.
-function loadJiraConn() {
-  jiraConnFile = path.join(dataDir, 'jira.json');
-  try {
-    const saved = JSON.parse(fs.readFileSync(jiraConnFile, 'utf8'));
-    const token = saved.token && safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(saved.token, 'base64')) : '';
-    jiraConnData = { site: jira.cleanSite(saved.site), email: String(saved.email || ''), token };
-  } catch (err) {
-    if (err.code !== 'ENOENT') console.error('mini-office: jira connection', err);
-    jiraConnData = null;
-  }
-}
-
-function saveJiraConn(conn) {
-  if (!conn) {
-    fs.rmSync(jiraConnFile, { force: true });
-    jiraConnData = null;
-    return;
-  }
-  const token = safeStorage.encryptString(conn.token).toString('base64');
-  const tmp = `${jiraConnFile}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ site: conn.site, email: conn.email, token }, null, 2), { mode: 0o600 });
-  fs.renameSync(tmp, jiraConnFile);
-  jiraConnData = conn;
-}
-
-const jiraConn = () => (jiraConnData?.site && jiraConnData.email && jiraConnData.token ? jiraConnData : null);
-const jiraDeletable = (card) => !card.jira || !!card.jira.gone;
-
-ipcMain.handle('jira:get', () => ({
-  site: jiraConnData?.site || '',
-  email: jiraConnData?.email || '',
-  hasToken: !!jiraConnData?.token,
-  canEncrypt: safeStorage.isEncryptionAvailable(),
-}));
-
-// Testa antes de guardar: token errado não fica salvo. Sem token novo, usa o que já tem.
-ipcMain.handle('jira:connect', async (_e, raw) => {
-  const site = jira.cleanSite(raw?.site);
-  const email = String(raw?.email || '').trim();
-  const token = String(raw?.token || '').trim() || (jiraConnData?.site === site && jiraConnData?.email === email ? jiraConnData.token : '');
-  if (!site || !email || !token) return { error: 'missing' };
-  if (!safeStorage.isEncryptionAvailable()) return { error: 'noEncryption' };
-  try {
-    const me = await jira.myself({ site, email, token });
-    saveJiraConn({ site, email, token });
-    setTimeout(pollJira, 500);
-    return { ok: true, name: me?.displayName || email };
-  } catch (err) {
-    return { error: err.code || 'http', detail: err.message };
-  }
-});
-
-ipcMain.handle('jira:disconnect', () => {
-  saveJiraConn(null);
-  jiraOffices.clear();
-});
-
-ipcMain.handle('jira:office', (_e, cwd) => ({
-  connected: !!jiraConn(),
-  defaultDone: jira.DEFAULT_DONE_STATUS,
-  ...(jiraOffices.get(cwd) || {}),
-}));
-
-ipcMain.handle('jira:defaultJql', (_e, project) => {
-  const key = jira.cleanProject(project);
-  return key ? jira.defaultJql(key) : '';
-});
-
-async function pollJira() {
-  const conn = jiraConn();
-  if (pollingJira || !conn) return;
-  pollingJira = true;
-  try {
-    for (const cwd of new Set([...Object.keys(offices), ...Object.keys(boards)])) {
-      const cfg = offices[cwd]?.jira;
-      if (!cfg) {
-        if (unlinkJiraCards(cwd)) pushBoard(cwd); // o escritório deixou de usar o Jira
-        continue;
-      }
-      const before = JSON.stringify(boards[cwd] || []);
-      try {
-        const count = await syncJiraOffice(conn, cwd, cfg);
-        jiraOffices.set(cwd, { checkedAt: new Date().toISOString(), count });
-      } catch (err) {
-        console.error('mini-office: jira sync', cwd, err.message);
-        jiraOffices.set(cwd, { error: err.code || 'http', detail: err.message, checkedAt: new Date().toISOString() });
-      }
-      if (JSON.stringify(boards[cwd] || []) !== before) pushBoard(cwd);
-    }
-  } finally {
-    pollingJira = false;
-  }
-}
-
-function unlinkJiraCards(cwd) {
-  let changed = false;
-  for (const card of boards[cwd] || []) {
-    if (card.jira && !card.jira.gone) {
-      card.jira.gone = true;
-      changed = true;
-    }
-  }
-  if (changed) saveAgents();
-  return changed;
-}
-
-function writeJiraDetails(card, text) {
-  const details = cleanCardDetails(text);
-  store.writeDetails(card.id, details);
-  if (details) card.hasDetails = true;
-  else delete card.hasDetails;
-}
-
-// Traz a issue para o card. Uma transition a caminho manda mais que o status lido agora.
-function applyJiraIssue(cwd, card, issue, doneStatus) {
-  delete card.jira.gone;
-  card.jira.url = issue.url;
-  card.jira.key = issue.key;
-  if (issue.updated !== card.jira.updated) {
-    card.title = cleanCardTitle(issue.title) || issue.key;
-    writeJiraDetails(card, issue.details);
-    card.jira.updated = issue.updated;
-  }
-  if (jiraPushing.has(card.id)) return;
-  const statusChanged = issue.status.name !== card.jira.status?.name;
-  card.jira.status = issue.status;
-  if (!statusChanged) return;
-  delete card.jira.error;
-  const column = jira.columnFor(issue.status, card.column, doneStatus);
-  // Card sendo entregue a um agente agora: move no próximo sync.
-  if (column !== card.column && !startingCards.has(card.id)) moveCard(cwd, card.id, column);
-}
-
-async function syncJiraOffice(conn, cwd, cfg) {
-  const doneStatus = jira.doneStatusOf(cfg);
-  const issues = await jira.search(conn, jira.officeJql(cfg));
-  const before = JSON.stringify(boards[cwd] || []);
-  const linked = new Map((boards[cwd] || []).filter((c) => c.jira).map((c) => [c.jira.id, c]));
-  const added = [];
-  for (const issue of issues) {
-    const card = linked.get(issue.id);
-    if (card) {
-      linked.delete(issue.id);
-      applyJiraIssue(cwd, card, issue, doneStatus);
-      continue;
-    }
-    if (issue.status.category === 'done') continue; // já fechada: não entra
-    const fresh = {
-      id: crypto.randomUUID(),
-      title: cleanCardTitle(issue.title) || issue.key,
-      column: jira.columnFor(issue.status, null, doneStatus),
-      createdAt: new Date().toISOString(),
-      jira: { id: issue.id, key: issue.key, url: issue.url, status: issue.status, updated: issue.updated },
-    };
-    writeJiraDetails(fresh, issue.details); // o texto antes do quadro, como no boards:save
-    added.push(fresh);
-  }
-  // Saíram do filtro (fechadas, reatribuídas, apagadas): lê o status uma última vez.
-  for (const card of linked.values()) {
-    if (card.jira.gone || jiraPushing.has(card.id)) continue;
-    try {
-      applyJiraIssue(cwd, card, await jira.getIssue(conn, card.jira.key), doneStatus);
-    } catch (err) {
-      if (err.code !== 'notFound' && err.code !== 'forbidden') throw err;
-    }
-    card.jira.gone = true;
-  }
-  const cards = [...(boards[cwd] || []), ...added];
-  if (added.length || JSON.stringify(cards) !== before) saveBoard(cwd, cards);
-  return issues.length;
-}
-
-// O card mudou de coluna aqui: faz a transition no Jira. Se o Jira recusar, o card volta.
-async function pushJiraMove(cwd, card, from) {
-  const conn = jiraConn();
-  const cfg = offices[cwd]?.jira;
-  if (!conn || !cfg || card.jira.gone) return;
-  const doneStatus = jira.doneStatusOf(cfg);
-  const column = card.column;
-  if (jira.statusMatches(card.jira.status, column, doneStatus)) return;
-  jiraPushing.add(card.id);
-  try {
-    let list = await jira.transitions(conn, card.jira.key);
-    let tr = jira.pickTransition(list, column, doneStatus);
-    // Workflow que não deixa pular etapa (To Do -> In Review): passa pelo In Progress antes.
-    if (!tr && column !== 'me' && !jira.statusMatches(card.jira.status, 'me', doneStatus)) {
-      const step = jira.pickTransition(list, 'me', doneStatus);
-      if (step) {
-        await jira.transition(conn, card.jira.key, step.id);
-        card.jira.status = { name: step.name, category: step.category };
-        list = await jira.transitions(conn, card.jira.key);
-        tr = jira.pickTransition(list, column, doneStatus);
-      }
-    }
-    if (!tr) throw new jira.JiraError('noTransition');
-    await jira.transition(conn, card.jira.key, tr.id);
-    card.jira.status = { name: tr.name, category: tr.category };
-    delete card.jira.error;
-    jiraPushing.delete(card.id);
-    saveAgents();
-  } catch (err) {
-    console.error('mini-office: jira transition', card.jira.key, err.message);
-    jiraPushing.delete(card.id);
-    card.jira.error = err.code || 'http';
-    // Volta para a coluna que combina com o status de lá (sem nova transition).
-    const back = jira.statusMatches(card.jira.status, from, doneStatus) ? from : jira.columnFor(card.jira.status, from, doneStatus);
-    if (card.column === column && (boards[cwd] || []).includes(card)) moveCard(cwd, card.id, back);
-    else saveAgents();
-  }
-  pushBoard(cwd);
 }
 
 // Tag da tarefa em que o agente está (texto + link opcional). Não reinicia a sessão.
@@ -3592,13 +3126,9 @@ ipcMain.handle('agents:delete', async (_e, id) => {
   if (leaving?.worktree) await worktrees.remove(leaving.worktree); // com trabalho sem commit, fica
   if (leaving && offices[leaving.cwd]?.mcpAccess) offices[leaving.cwd].mcpAccess = mcpAccess.withoutAgent(offices[leaving.cwd].mcpAccess, id);
   clearAttention(id);
-  // As tarefas de quem saiu voltam para o To-do.
-  for (const card of boards[findAgent(id)?.cwd] || []) {
-    if (card.column !== id) continue;
-    card.column = 'todo';
-    delete card.startedAt;
-  }
+  const removedCwd = findAgent(id)?.cwd;
   agents = agents.filter((a) => a.id !== id);
+  extensionHost?.emit('agentRemoved', { id, cwd: removedCwd }); // e.g. their cards go back to To do
   screens.close(id);
   saveAgents();
   remoteAgentsChanged();
@@ -3620,10 +3150,16 @@ ipcMain.handle('search:history', (_e, rawQuery) => {
   const query = String(rawQuery || '').trim().slice(0, 200);
   if (query.length < 3) return [];
   const sources = agents.flatMap((a) => agentSessionFiles(a).map((file) => ({ file, agentId: a.id })));
-  const cards = Object.entries(boards).flatMap(([cwd, list]) =>
-    list.map((card) => ({ cwd, card, details: card.hasDetails ? store.readDetails(card.id) : '' })),
-  );
-  return [...search.searchCards(cards, query, 10), ...search.searchSessions(sources, query, 40)];
+  // Extensions search their own things too (the Tasks extension: the cards).
+  const fromExtensions = searchProviders.flatMap((p) => {
+    try {
+      return (p.fn(query, 10) || []).map((hit) => ({ ...hit, ext: p.ext }));
+    } catch (err) {
+      console.warn(`[ext:${p.ext}] search`, err.message);
+      return [];
+    }
+  });
+  return [...fromExtensions, ...search.searchSessions(sources, query, 40)];
 });
 
 ipcMain.handle('agents:usage', (_e, id) => {
@@ -3865,9 +3401,6 @@ function remoteNotify(channel, args) {
     case 'agent:background':
     case 'pty:exit':
       return remoteAgentsChanged();
-    case 'boards:updated':
-    case 'boards:pending':
-      return remoteHub.broadcast('boards');
     case 'notes:changed':
       if (args[0]?.cwd) remoteHub.broadcast('notes', { cwd: args[0].cwd });
       return;
@@ -4106,33 +3639,8 @@ function remoteApi() {
       return { ok: true, restarted: result.needsRestart };
     },
 
-    boards: () => ({
-      // Every office the phone shows, with or without cards: you can add the first card there.
-      offices: [...new Set([...phoneOffices(), ...Object.keys(boards)])].map((cwd) => {
-        const columns = boardColumns(cwd);
-        const known = new Set(columns.map((c) => c.id));
-        const cards = (boards[cwd] || []).map((c) => ({
-          id: c.id,
-          title: c.title,
-          column: known.has(c.column) ? c.column : 'todo',
-          startedAt: c.startedAt || null,
-          recurring: !!c.recurrence,
-          hasDetails: !!c.hasDetails,
-          starting: startingCards.has(c.id),
-          run: c.run?.state || null,
-          tokens: c.run?.tokens || null,
-          from: c.from || null,
-          jiraKey: c.jira?.key || null,
-          jiraUrl: c.jira?.url || null,
-          runAt: c.run?.at || null,
-          createdAt: c.createdAt || null,
-          doneAt: c.doneAt || null,
-          readOnly: !!c.jira,
-          deletable: jiraDeletable(c),
-        }));
-        return { cwd, name: officeName(cwd), columns, cards };
-      }),
-    }),
+    // The board on the phone comes from the Tasks extension; with it off there is none.
+    boards: async () => (await callRemoteExt('boards', phoneOffices())) || { offices: [], off: true },
 
     // Notas do escritório (as mesmas do painel de notas do app).
     notes(cwd) {
@@ -4161,27 +3669,20 @@ function remoteApi() {
       return { ok: true, id: note.id };
     },
 
-    async startCard(cwd, id) {
-      if (!boards[cwd]?.some((c) => c.id === id)) return null;
-      const promise = startBoardCard(cwd, id);
-      pushBoard(cwd);
-      const { error } = await promise;
-      pushBoard(cwd);
-      return error ? { error } : { ok: true };
-    },
+    // Cards: the Tasks extension answers (null when it is off or the card is gone).
+    startCard: (cwd, id) => callRemoteExt('startCard', cwd, id),
 
     // One card with its details and progress: the run state, the agent's activity now and
     // its last reply (what it said about the task so far).
-    card(cwd, id) {
-      const card = (boards[cwd] || []).find((c) => c.id === id);
+    async card(cwd, id) {
+      const card = await callRemoteExt('card', cwd, id);
       if (!card) return null;
-      const agent = columnAgent(cwd, card);
-      const started = !!(card.startedAt || card.run || card.recurrence?.lastRunAt);
-      const chat = agent && started ? agentChat(agent) : [];
+      const agent = card.agentId ? findAgent(card.agentId) : null;
+      const chat = agent && card.started ? agentChat(agent) : [];
       const reply = [...chat].reverse().find((m) => m.role === 'assistant') || null;
       return {
-        details: card.hasDetails ? store.readDetails(card.id) : '',
-        handoff: (card.handoff || []).map((step) => (step === 'me' ? me.name || 'Me' : findAgent(step)?.name || step)),
+        details: card.details,
+        handoff: card.handoff,
         agent: agent ? remoteAgent(agent) : null,
         reply: reply ? { text: clip(reply.text, 1500), at: reply.at } : null,
       };
@@ -4189,60 +3690,11 @@ function remoteApi() {
 
     // New card from the phone. column: 'todo', 'me' or an agent of the office; start: hand it
     // to that agent right away.
-    async addCard(cwd, { title: rawTitle, details: rawDetails, column = 'todo', start = false }) {
-      if (!phoneOffices().includes(cwd) && !boards[cwd]) return { error: 'noOffice' };
-      const title = cleanCardTitle(rawTitle);
-      if (!title) return { error: 'empty' };
-      const id = crypto.randomUUID();
-      const details = cleanCardDetails(rawDetails);
-      if (details) store.writeDetails(id, details); // before the board, like boards:save
-      const card = { id, title, column: 'todo', createdAt: new Date().toISOString(), ...(details ? { hasDetails: true } : {}) };
-      saveBoard(cwd, [...(boards[cwd] || []), card]);
-      if (column !== 'todo') moveCard(cwd, id, String(column));
-      pushBoard(cwd);
-      if (start && columnAgent(cwd, card)) {
-        const result = await this.startCard(cwd, id);
-        if (result?.error) return { ok: true, id, error: result.error };
-      }
-      return { ok: true, id };
-    },
-
-    editCard(cwd, id, { title: rawTitle, details: rawDetails }) {
-      const card = (boards[cwd] || []).find((c) => c.id === id);
-      if (!card) return null;
-      if (card.jira) return { error: 'readOnly' };
-      const title = cleanCardTitle(rawTitle);
-      if (!title) return { error: 'empty' };
-      const details = cleanCardDetails(rawDetails);
-      store.writeDetails(card.id, details);
-      if (details) card.hasDetails = true;
-      else delete card.hasDetails;
-      card.title = title;
-      saveBoard(cwd, boards[cwd]);
-      pushBoard(cwd);
-      return { ok: true };
-    },
-
+    addCard: (cwd, body) => callRemoteExt('addCard', cwd, body || {}, phoneOffices().includes(cwd)),
+    editCard: (cwd, id, body) => callRemoteExt('editCard', cwd, id, body || {}),
     // Assigns the card: moves it to that column (the end of it), like dragging it in the app.
-    moveCard(cwd, id, column) {
-      const card = (boards[cwd] || []).find((c) => c.id === id);
-      if (!card) return null;
-      if (startingCards.has(id)) return { error: 'busy' };
-      if (!boardColumns(cwd).some((c) => c.id === column)) return { error: 'failed' };
-      moveCard(cwd, id, column);
-      pushBoard(cwd);
-      return { ok: true };
-    },
-
-    deleteCard(cwd, id) {
-      const card = (boards[cwd] || []).find((c) => c.id === id);
-      if (!card) return null;
-      if (startingCards.has(id)) return { error: 'busy' };
-      if (!jiraDeletable(card)) return { error: 'readOnly' };
-      deleteCard(cwd, id);
-      pushBoard(cwd);
-      return { ok: true };
-    },
+    moveCard: (cwd, id, column) => callRemoteExt('moveCard', cwd, id, column),
+    deleteCard: (cwd, id) => callRemoteExt('deleteCard', cwd, id),
 
     // Artifacts of the office, like the Artifacts panel: local HTML pages and the ones
     // published on claude.ai.
@@ -4317,6 +3769,95 @@ function runSmoke() {
       try {
         const ok = await win.webContents.executeJavaScript(`!!window.api && document.querySelectorAll('[data-i18n]').length > 0 && document.body.innerText.trim().length > 0`);
         if (!ok) return finish('FAIL renderer did not render');
+        // Bundled extensions: the window loaded them over mo-ext:// and a workflow runs end to end.
+        const ext = await win.webContents.executeJavaScript(`(async () => {
+          const list = await window.api.extensions.list();
+          const wf = list.find((e) => e.id === 'workflows');
+          if (!wf?.active || wf.error) return 'workflows not active ' + (wf?.error || '');
+          if (!document.querySelector('script[src^="mo-ext://workflows/renderer.js"]')) return 'renderer.js not loaded';
+          const cwd = ${JSON.stringify(SMOKE)};
+          const done = new Promise((resolve) => window.api.extensions.onEvent((id, ch, st) => id === 'workflows' && st.state !== 'running' && resolve(st)));
+          const [saved] = await window.api.extensions.invoke('workflows', 'save', [cwd, [{ name: 'smoke', steps: [{ type: 'shell', command: 'echo smoke-ok' }] }]]);
+          await window.api.extensions.invoke('workflows', 'run', [cwd, saved.id]);
+          const st = await done;
+          if (st.state !== 'done' || !st.steps[0].output.includes('smoke-ok')) return 'run ' + JSON.stringify(st);
+          if (!document.getElementById('convo-ext')) return 'no agent bar';
+          const icon = [...document.querySelectorAll('#activity-bar .activity-top .activity-btn')].find((b) => b.title === 'Workflows');
+          if (!icon) return 'no activity bar icon';
+          if (!document.getElementById('activity-settings')) return 'no settings on the activity bar';
+          icon.click();
+          const view = document.getElementById('ext-view');
+          if (view.classList.contains('hidden') || !view.querySelector('.ext-view-body').children.length) return 'view did not open';
+          const sidebar = document.getElementById('sidebar');
+          if (sidebar.dataset.pane !== 'ext' || !document.querySelector('#side-view .side-view-body').children.length) return 'extension side bar not shown';
+          icon.click(); // the selected icon again: nothing changes
+          if (view.classList.contains('hidden') || sidebar.dataset.pane !== 'ext') return 'selected icon acted as a toggle';
+          view.querySelector('.ext-view-close').click();
+          if (!view.classList.contains('hidden')) return 'view did not close';
+          if (sidebar.dataset.pane !== 'agents') return 'side bar did not go back to the employees';
+          await window.api.extensions.setOption('workflows', 'agentBar', false);
+          const off = (await window.api.extensions.list()).find((e) => e.id === 'workflows').options.agentBar === false;
+          await window.api.extensions.setOption('workflows', 'agentBar', true);
+          if (!off) return 'option not saved';
+          // The side bar: Extensions shows the list there; a click opens the details in the center.
+          await new Promise((r) => setTimeout(r, 500));
+          const paneBtn = (title) => [...document.querySelectorAll('#activity-bar .activity-top .activity-btn')].find((b) => b.title === title);
+          if (!paneBtn('Employees')) return 'no Employees icon';
+          paneBtn('Extensions').click();
+          if (document.getElementById('sidebar').dataset.pane !== 'extensions') return 'side bar did not switch';
+          if (!document.getElementById('convo').hidden) return 'conversation still shown with Extensions';
+          if (document.getElementById('ext-view').classList.contains('hidden')) return 'no details with Extensions';
+          const item = [...document.querySelectorAll('#side-extensions .store-item')].find((b) => b.textContent.includes('Workflows'));
+          if (!item) return 'side bar does not list Workflows';
+          item.click();
+          await new Promise((r) => setTimeout(r, 500));
+          const places = document.querySelectorAll('.store-places input').length;
+          if (places < 3) return 'places in the store: ' + places;
+          if (!document.querySelector('#ext-view .store-readme .store-md h2')) return 'README not shown';
+          ExtensionHost.closeView();
+          paneBtn('Employees').click();
+          if (document.getElementById('sidebar').dataset.pane !== 'agents') return 'side bar did not switch back';
+          if (!document.getElementById('ext-view').classList.contains('hidden')) return 'extension screen still open with Employees';
+          // The office map is an extension too: its icon opens the map on its own screen.
+          const mapExt = (await window.api.extensions.list()).find((e) => e.id === 'office-map');
+          if (!mapExt?.active || mapExt.error) return 'office map not active ' + (mapExt?.error || '');
+          const mapBtn = paneBtn('Office map');
+          if (!mapBtn) return 'no office map icon';
+          mapBtn.click();
+          await new Promise((r) => setTimeout(r, 300));
+          if (!document.querySelector('#ext-view .om-root canvas')) return 'map did not open';
+          if (!document.getElementById('convo').hidden) return 'conversation shown with the map';
+          // No side bar of its own: the side bar hides instead of showing another item's list.
+          if (sidebar.dataset.pane !== 'none' || getComputedStyle(sidebar).display !== 'none') return 'side bar shown with the map';
+          paneBtn('Employees').click();
+          if (document.querySelector('.om-root')) return 'map did not close';
+          if (sidebar.dataset.pane !== 'agents' || getComputedStyle(sidebar).display === 'none') return 'employees not back';
+          if (typeof ExtensionHost.roomAction() !== 'function') return 'no room action for the office panel';
+          // Tasks is an extension: a card added keeps its office on the side list, the board shows it.
+          const tasksExt = (await window.api.extensions.list()).find((e) => e.id === 'tasks');
+          if (!tasksExt?.active || tasksExt.error) return 'tasks not active ' + (tasksExt?.error || '');
+          const cards = await window.api.extensions.invoke('tasks', 'add', [cwd, 'smoke card']);
+          const card = cards.find((c) => c.title === 'smoke card');
+          if (!card) return 'card not added';
+          await new Promise((r) => setTimeout(r, 300));
+          if (!ExtensionHost.keptOffices().includes(cwd)) return 'office with a pending card not kept';
+          const tasksBtn = paneBtn('Tasks');
+          if (!tasksBtn) return 'no tasks icon';
+          tasksBtn.click();
+          await new Promise((r) => setTimeout(r, 300));
+          if (sidebar.dataset.pane !== 'ext') return 'tasks side bar not shown';
+          if (!document.querySelector('#ext-view #board-columns [data-column="todo"] .card')) return 'board did not show the card';
+          if (!document.getElementById('convo').hidden) return 'conversation shown with the board';
+          const hits = await window.api.searchHistory('smoke card');
+          if (!hits.some((h) => h.ext === 'tasks' && h.cardId === card.id)) return 'card not found by the search';
+          await window.api.extensions.invoke('tasks', 'delete', [cwd, card.id]);
+          paneBtn('Employees').click();
+          return 'OK';
+        })()`);
+        if (ext !== 'OK') return finish(`FAIL extensions: ${ext}`);
+        if (!['add_task', 'list_tasks', 'update_task', 'move_task', 'delete_task'].every((name) => mcpExtTools.some((tool) => tool.name === name))) {
+          return finish('FAIL extensions: task tools not in the MCP server');
+        }
         openRemoteWindow();
         watch(remoteWin.webContents, 'remote');
         await new Promise((r) => setTimeout(r, 2000));
@@ -4333,6 +3874,27 @@ function runSmoke() {
 const APP_ICON = path.join(__dirname, '..', 'build', 'icon.png');
 const USAGE_REFRESH_MS = 15 * 60 * 1000;
 
+const EXT_TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.html': 'text/html' };
+
+function handleExtensionProtocol() {
+  protocol.handle(EXT_SCHEME, async (req) => {
+    let file = null;
+    try {
+      const u = new URL(req.url);
+      file = extensionHost?.fileFor(u.host, decodeURIComponent(u.pathname.replace(/^\/+/, '')));
+    } catch {}
+    if (!file) return new Response('Not found', { status: 404 });
+    try {
+      // fs and not net.fetch: bundled extensions live inside the app's asar.
+      const body = await fs.promises.readFile(file);
+      const type = EXT_TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+      return new Response(body, { headers: { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-store' } });
+    } catch {
+      return new Response('Not found', { status: 404 });
+    }
+  });
+}
+
 app.whenReady().then(async () => {
   // No `npm start` o app roda dentro do Electron, que tem o ícone dele; troca pelo nosso.
   if (process.platform === 'darwin' && fs.existsSync(APP_ICON)) app.dock?.setIcon(APP_ICON);
@@ -4341,9 +3903,11 @@ app.whenReady().then(async () => {
   loadSettings();
   loadUsage();
   pages.handleProtocol(protocol, net);
+  handleExtensionProtocol();
   await startHookServer();
   loadAgents();
   loadRemoteToken();
+  await startExtensions();
   createWindow();
   applyRemote();
   reportStoreProblems();
@@ -4351,16 +3915,9 @@ app.whenReady().then(async () => {
   // Sem agente respondendo (o Codex nunca responde aqui), os números ficariam parados.
   setInterval(refreshUsage, USAGE_REFRESH_MS);
   // Começa depois da janela carregar: a interface é quem inicia um agente que está fora.
-  setInterval(runDueCards, RECURRING_TICK_MS);
   setTimeout(checkHours, 15000); // a interface precisa estar pronta para iniciar quem está fora
   setInterval(checkHours, HOURS_TICK_MS);
   setInterval(deliverReplies, 3000);
-  setTimeout(pollTriggers, 20000);
-  setInterval(pollTriggers, TRIGGER_POLL_MS);
-  loadJiraConn();
-  setTimeout(pollJira, 8000);
-  setInterval(pollJira, JIRA_POLL_MS);
-  updateKeepAwake();
   startUpdateCheck();
   if (SMOKE) runSmoke();
   app.on('activate', () => {

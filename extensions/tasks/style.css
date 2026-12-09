@@ -1,0 +1,601 @@
+/* Tasks extension: the board screen, the card dialog and the office's task settings.
+   Uses the app's variables (--bg, --accent, --muted, --hover...) so it follows the theme. */
+
+#board {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.board-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 14px 16px 10px;
+}
+
+#board-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#board-path {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.board-head .spacer {
+  flex: 1;
+}
+
+#board-filter {
+  position: relative;
+  display: flex;
+  padding: 0 16px 10px;
+}
+
+.filter-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.filter-button:hover,
+.filter-button[aria-expanded='true'] {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.filter-button.active {
+  border-color: var(--accent);
+  background: var(--active);
+  color: var(--text);
+}
+
+.filter-count {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+}
+
+.filter-caret {
+  font-size: 10px;
+}
+
+.filter-panel {
+  position: absolute;
+  top: 32px;
+  left: 16px;
+  z-index: 20;
+  width: 260px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--sidebar-bg);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+.filter-panel[hidden] {
+  display: none;
+}
+
+.filter-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.filter-option:hover {
+  background: var(--hover);
+}
+
+.filter-option input {
+  flex-shrink: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.filter-option img {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #23252b;
+  image-rendering: pixelated;
+}
+
+.filter-option-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.filter-option-name,
+.filter-option-role {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.filter-option-role {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+#board-columns {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  padding: 0 16px 16px;
+  overflow-x: auto;
+}
+
+.board-column {
+  width: 230px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--sidebar-bg);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+
+.board-column.drop-target {
+  border-color: var(--accent);
+}
+
+.board-column header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 7px 10px;
+  font-weight: 600;
+  user-select: none;
+}
+
+.board-column header img {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 5px;
+  background: #23252b;
+  image-rendering: pixelated;
+}
+
+.column-label {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.column-name,
+.column-role {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.column-role {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.column-count {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.cards {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 8px 8px;
+  overflow-y: auto;
+}
+
+.card {
+  position: relative;
+  flex-shrink: 0;
+  padding: 8px 24px 8px 9px;
+  background: var(--active);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  line-height: 1.35;
+  cursor: grab;
+  user-select: none;
+}
+
+.card:hover {
+  border-color: #3d414b;
+}
+
+.card:has(.card-edit) {
+  padding: 4px;
+  cursor: default;
+}
+
+.card-text {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.card-details-mark {
+  display: block;
+  width: 14px;
+  height: 14px;
+  margin-top: 4px;
+  color: var(--muted);
+}
+
+.card-details-mark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+#card-form {
+  width: min(720px, calc(100vw - 48px));
+}
+
+#card-form #c-name {
+  flex: none;
+  min-height: 0;
+}
+
+#card-form #c-details {
+  flex: none;
+  min-height: 320px;
+  resize: vertical;
+}
+
+.card-delete {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  visibility: hidden;
+}
+
+.card:hover .card-delete {
+  visibility: visible;
+}
+
+.card-delete:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.card-edit {
+  display: block;
+  width: 100%;
+  padding: 4px 5px;
+  font: inherit;
+  line-height: 1.35;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  outline: none;
+  resize: none;
+}
+
+.card-slot {
+  flex-shrink: 0;
+  height: 34px;
+  border: 1px dashed var(--accent);
+  border-radius: 7px;
+  background: rgba(217, 119, 87, 0.1);
+}
+
+#board-add {
+  flex-shrink: 0;
+  margin: 0 8px 8px;
+  padding: 7px 9px;
+  font: inherit;
+  color: var(--text);
+  background: var(--hover);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  outline: none;
+}
+
+#board-add::placeholder {
+  color: var(--muted);
+}
+
+#board-add:focus {
+  border-color: var(--accent);
+  background: var(--bg);
+}
+
+.card-start,
+.card-started {
+  display: block;
+  margin-top: 7px;
+  font-size: 11px;
+}
+
+.card-start {
+  padding: 3px 8px;
+  color: var(--text);
+  background: var(--hover);
+  border: 1px solid #3d414b;
+  border-radius: 5px;
+}
+
+.card-start:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.card-start:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.card-started {
+  color: var(--ok);
+}
+
+.card-delete[hidden] {
+  display: none;
+}
+
+.card-repeat {
+  margin-top: 7px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.card-repeat-every {
+  display: block;
+  color: var(--text);
+}
+
+.card-repeat-status {
+  display: block;
+  margin-top: 2px;
+}
+
+.card-repeat-status.failed {
+  color: var(--accent);
+}
+
+#c-every {
+  width: 76px;
+}
+
+/* ---------- Estado da execução no card ---------- */
+
+.card-from {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.card-run {
+  display: inline-block;
+  margin-top: 7px;
+  padding: 2px 7px;
+  font-size: 11px;
+  border-radius: 10px;
+  background: var(--hover);
+  color: var(--muted);
+}
+
+.card-run.running {
+  color: #79a8d9;
+}
+
+.card-run.waiting {
+  color: var(--accent);
+  background: rgba(217, 119, 87, 0.12);
+}
+
+.card-run.review {
+  color: var(--ok);
+  background: rgba(79, 191, 122, 0.12);
+}
+
+/* ---------- Hand-off ---------- */
+
+.card-handoff {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.handoff-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.handoff-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.handoff-arrow {
+  min-width: 110px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.handoff-step select {
+  flex: 1;
+}
+
+/* A card from Jira: the key opens the issue in the browser. */
+
+.card-jira-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.card-jira {
+  display: inline-block;
+  padding: 1px 6px;
+  font-family: Menlo, 'SF Mono', Monaco, monospace;
+  font-size: 11px;
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.card-jira:hover {
+  color: var(--text, inherit);
+  text-decoration: underline;
+}
+
+.card-jira-warn {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.card-jira-warn.failed {
+  color: var(--accent);
+}
+
+.card-jira-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ---------- Board head: office settings button ---------- */
+
+.board-head .board-settings-btn {
+  align-self: center;
+}
+
+/* ---------- Office task settings (automatic queue, Jira) and the Jira connection ---------- */
+
+.tk-settings {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 16px 24px;
+  max-width: 640px;
+}
+
+.tk-settings h3 {
+  margin: 18px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tk-settings label {
+  display: block;
+  margin: 10px 0 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tk-settings label.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: inherit;
+}
+
+.tk-settings input[type='text'],
+.tk-settings input[type='email'],
+.tk-settings input[type='password'],
+.tk-settings textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.tk-settings .tk-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+/* ---------- Office panel box ---------- */
+
+.tk-hub-box .hub-cards li {
+  cursor: pointer;
+}
+
+/* The board fills the screen body edge to edge; its columns scroll by themselves. */
+#ext-view .ext-view-body:has(> #board) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+#ext-view .ext-view-body:has(> .tk-settings) {
+  padding: 0;
+}
+
+.tk-side-icon {
+  width: 16px;
+  text-align: center;
+  color: var(--muted);
+}
