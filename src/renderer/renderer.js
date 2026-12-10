@@ -335,6 +335,7 @@ function renderOfficeLeftovers(cwd) {
 function layoutSidebar() {
   renderStatusProject(); // o nome do projeto ou a pasta do agente podem ter mudado
   const groups = groupedAgents();
+  const current = currentOfficeCwd(groups);
   for (const [cwd, el] of officeEls) {
     if (!groups.has(cwd)) {
       el.remove();
@@ -398,9 +399,11 @@ function layoutSidebar() {
       .filter(Boolean)
       .join('\n\n');
     section.querySelector('ul').replaceChildren(...(list.length ? list.map((a) => a.item) : renderOfficeLeftovers(cwd)));
+    section.hidden = cwd !== current; // the list shows the office picked on the top bar
     listEl.appendChild(section); // mantém a ordem dos escritórios
   }
   paintOfficeLights();
+  paintOfficeSwitch();
   if (typeof OfficeHub !== 'undefined') OfficeHub.refresh();
 }
 
@@ -411,6 +414,240 @@ function setMissingFolders(folders) {
 }
 
 window.api.onMissingFolders(setMissingFolders);
+
+// ---------- Current office (the switcher on the top bar) ----------
+// One office picked for the whole window: the employees list shows its team, and the office
+// panel and the extensions' screens follow it (ctx.offices.current / onChange). Opening an agent
+// of another office (search, a notification, the palette) switches to that office.
+
+const CURRENT_OFFICE_KEY = 'current-office';
+const IS_MAC = navigator.userAgent.includes('Macintosh');
+let currentOffice = null;
+const officeListeners = new Set();
+const switchEl = document.getElementById('office-switch');
+const switchBtn = document.getElementById('office-switch-btn');
+const switchPanel = document.getElementById('office-switch-panel');
+const switchSearch = document.getElementById('office-switch-search');
+const switchList = document.getElementById('office-switch-list');
+const elsewhereEl = document.getElementById('office-elsewhere');
+let switchIndex = 0;
+let switchShown = [];
+
+const officeCwds = (groups = groupedAgents()) => [...groups.keys()];
+const teamOf = (cwd) => [...agents.values()].filter((a) => a.def.cwd === cwd);
+const waitingIn = (cwd) => teamOf(cwd).filter((a) => a.attention).length;
+
+function currentOfficeCwd(groups) {
+  const list = officeCwds(groups);
+  if (currentOffice && list.includes(currentOffice)) return currentOffice;
+  const cwd = activeCwd();
+  return cwd && list.includes(cwd) ? cwd : list[0] || null;
+}
+
+// ⌘O (Ctrl+Shift+O elsewhere: Ctrl+O belongs to the terminal) opens the switcher; ⌘1 to ⌘9
+// (Ctrl+1 to Ctrl+9) go straight to an office. Returns 'toggle', the number or null.
+function officeShortcut(ev) {
+  const mod = IS_MAC ? ev.metaKey && !ev.ctrlKey : ev.ctrlKey && !ev.metaKey;
+  if (!mod || ev.altKey) return null;
+  if (ev.code === 'KeyO' && ev.shiftKey === !IS_MAC) return 'toggle';
+  const digit = /^Digit([1-9])$/.exec(ev.code);
+  return digit && !ev.shiftKey ? Number(digit[1]) : null;
+}
+
+const shortcutLabel = (key) => (IS_MAC ? `⌘${key}` : key === 'O' ? 'Ctrl+Shift+O' : `Ctrl+${key}`);
+
+function officeMark(name) {
+  const parts = String(name).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return (parts.length > 1 ? parts[0][0] + parts[1][0] : (parts[0] || '?').slice(0, 2)).toLowerCase();
+}
+
+// Picks the office and tells whoever follows it; what is on the screen stays (the agent or the
+// panel that caused it is already there).
+function followOffice(cwd) {
+  if (!cwd || cwd === currentOfficeCwd()) {
+    if (cwd) currentOffice = cwd;
+    return;
+  }
+  currentOffice = cwd;
+  try {
+    window.api.ui.set(CURRENT_OFFICE_KEY, cwd);
+  } catch {}
+  layoutSidebar();
+  for (const fn of officeListeners) {
+    try {
+      fn(cwd);
+    } catch (err) {
+      console.error(err);
+    }
+  }
+}
+
+// The user picked an office: the center goes there too. An extension's screen stays open and
+// shows the new office; otherwise the panel or the conversation moves to it.
+function switchOffice(cwd) {
+  closeOfficeSwitch();
+  if (!cwd) return;
+  followOffice(cwd);
+  if (OfficeHubOpenCwd()) return OfficeHub.open(cwd);
+  if (extensionViewOpen()) return;
+  if (activeCwd() === cwd) return focusTerminal();
+  const team = teamOf(cwd);
+  const next = team.find((a) => a.attention) || team.find((a) => a.running) || team[0];
+  if (next) activate(next.def.id);
+  else OfficeHub.open(cwd);
+}
+
+function focusTerminal() {
+  const agent = agents.get(activeId);
+  if (agent?.running && !convoEl.hidden) agent.term?.focus();
+}
+
+function paintOfficeSwitch() {
+  const cwd = currentOfficeCwd();
+  switchEl.hidden = !cwd;
+  elsewhereEl.hidden = true;
+  if (!cwd) return closeOfficeSwitch();
+  const office = officeOf(cwd);
+  switchBtn.querySelector('.os-mark').textContent = officeMark(office.name);
+  switchBtn.querySelector('.os-name').textContent = office.name;
+  const waiting = waitingIn(cwd);
+  const badge = switchBtn.querySelector('.os-badge');
+  badge.hidden = !waiting;
+  badge.textContent = String(waiting);
+  switchBtn.title = `${t('officeSwitch.title')} (${shortcutLabel('O')})`;
+  switchBtn.setAttribute('aria-label', t('officeSwitch.label', { name: office.name }));
+  // Who is waiting in the other offices, at the foot of the list.
+  const others = officeCwds()
+    .filter((c) => c !== cwd)
+    .map((c) => ({ cwd: c, n: waitingIn(c) }))
+    .filter((o) => o.n);
+  const total = others.reduce((sum, o) => sum + o.n, 0);
+  if (total) {
+    elsewhereEl.hidden = false;
+    elsewhereEl.textContent = t('officeSwitch.elsewhere', { n: total, offices: others.map((o) => officeOf(o.cwd).name).join(', ') });
+    elsewhereEl.dataset.cwd = others.length === 1 ? others[0].cwd : '';
+  }
+  if (!switchPanel.hidden) renderOfficeSwitchList();
+}
+
+// Repaints after a burst of status changes, once per frame.
+let switchPaintQueued = false;
+function queueOfficeSwitchPaint() {
+  if (switchPaintQueued) return;
+  switchPaintQueued = true;
+  requestAnimationFrame(() => {
+    switchPaintQueued = false;
+    paintOfficeSwitch();
+  });
+}
+
+function renderOfficeSwitchList() {
+  const q = switchSearch.value.trim().toLowerCase();
+  const all = officeCwds();
+  const current = currentOfficeCwd();
+  switchShown = all.filter((cwd) => !q || officeOf(cwd).name.toLowerCase().includes(q) || cwd.toLowerCase().includes(q));
+  switchIndex = Math.min(switchIndex, Math.max(0, switchShown.length - 1));
+  const rows = switchShown.map((cwd, i) => {
+    const team = teamOf(cwd);
+    const working = team.filter((a) => mapStatus(a) === 'working').length;
+    const waiting = team.filter((a) => a.attention).length;
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'os-row';
+    row.id = `os-row-${i}`;
+    row.setAttribute('role', 'option');
+    row.setAttribute('aria-selected', String(cwd === current));
+    row.classList.toggle('current', cwd === current);
+    row.classList.toggle('focus', i === switchIndex);
+    row.title = cwd;
+    const mark = Object.assign(document.createElement('span'), { className: 'os-mark', textContent: officeMark(officeOf(cwd).name) });
+    const info = Object.assign(document.createElement('span'), { className: 'os-info' });
+    const name = Object.assign(document.createElement('span'), { className: 'os-row-name', textContent: officeOf(cwd).name });
+    const people = team.length ? t(team.length === 1 ? 'officeSwitch.people.one' : 'officeSwitch.people', { n: team.length }) : t('officeSwitch.noTeam');
+    const meta = Object.assign(document.createElement('span'), {
+      className: 'os-row-meta',
+      textContent: working ? `${people} · ${t('officeSwitch.working', { n: working })}` : people,
+    });
+    info.append(name, meta);
+    row.append(mark, info);
+    if (waiting) row.append(Object.assign(document.createElement('span'), { className: 'os-waiting', textContent: t('officeSwitch.waiting', { n: waiting }) }));
+    const n = all.indexOf(cwd) + 1;
+    row.append(Object.assign(document.createElement('kbd'), { className: 'os-key', textContent: n <= 9 ? shortcutLabel(n) : '' }));
+    row.addEventListener('click', () => switchOffice(cwd));
+    return row;
+  });
+  if (!rows.length) rows.push(Object.assign(document.createElement('p'), { className: 'os-none', textContent: t('officeSwitch.none') }));
+  switchList.replaceChildren(...rows);
+  if (switchShown.length) switchSearch.setAttribute('aria-activedescendant', `os-row-${switchIndex}`);
+  else switchSearch.removeAttribute('aria-activedescendant');
+}
+
+function openOfficeSwitch() {
+  if (!currentOfficeCwd()) return;
+  closeMenu();
+  switchPanel.hidden = false;
+  switchBtn.setAttribute('aria-expanded', 'true');
+  switchSearch.value = '';
+  switchIndex = Math.max(0, officeCwds().indexOf(currentOfficeCwd()));
+  renderOfficeSwitchList();
+  switchSearch.focus();
+}
+
+function closeOfficeSwitch({ refocus = false } = {}) {
+  if (switchPanel.hidden) return;
+  switchPanel.hidden = true;
+  switchBtn.setAttribute('aria-expanded', 'false');
+  if (refocus) focusTerminal();
+}
+
+switchBtn.addEventListener('click', () => (switchPanel.hidden ? openOfficeSwitch() : closeOfficeSwitch({ refocus: true })));
+switchSearch.addEventListener('input', () => {
+  switchIndex = 0;
+  renderOfficeSwitchList();
+});
+switchSearch.addEventListener('keydown', (ev) => {
+  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+    ev.preventDefault();
+    if (!switchShown.length) return;
+    switchIndex = (switchIndex + (ev.key === 'ArrowDown' ? 1 : -1) + switchShown.length) % switchShown.length;
+    renderOfficeSwitchList();
+    document.getElementById(`os-row-${switchIndex}`)?.scrollIntoView({ block: 'nearest' });
+  } else if (ev.key === 'Enter') {
+    ev.preventDefault();
+    if (switchShown[switchIndex]) switchOffice(switchShown[switchIndex]);
+  } else if (ev.key === 'Escape') {
+    ev.preventDefault();
+    ev.stopPropagation();
+    closeOfficeSwitch({ refocus: true });
+  }
+});
+document.addEventListener('mousedown', (ev) => {
+  if (!switchPanel.hidden && !switchEl.contains(ev.target)) closeOfficeSwitch();
+});
+// A new office is a folder: pick it, then hire its first employee.
+document.getElementById('office-switch-add').addEventListener('click', async () => {
+  closeOfficeSwitch();
+  const dir = await window.api.pickFolder(currentOfficeCwd() || defaultCwd, t('officeSwitch.pickFolder'));
+  if (!dir) return;
+  if (officeCwds().includes(dir)) return switchOffice(dir);
+  openForm(null, dir);
+});
+elsewhereEl.addEventListener('click', () => (elsewhereEl.dataset.cwd ? switchOffice(elsewhereEl.dataset.cwd) : openOfficeSwitch()));
+
+// Capture: the shortcuts work with the focus in the search or an extension's field too.
+document.addEventListener(
+  'keydown',
+  (ev) => {
+    const key = officeShortcut(ev);
+    if (!key || document.querySelector('.modal:not(.hidden)')) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (key === 'toggle') return switchPanel.hidden ? openOfficeSwitch() : closeOfficeSwitch({ refocus: true });
+    const cwd = officeCwds()[key - 1];
+    if (cwd) switchOffice(cwd);
+  },
+  true,
+);
 
 // O processo principal recusou o início: a pasta sumiu depois da última conferência.
 async function startRefused(agent, wasRunning = false) {
@@ -602,6 +839,7 @@ function ensureTerminal(agent) {
     // Atalhos do app não vão para o terminal.
     if (ev.metaKey && ['t', ',', '[', ']', 'k', 'p'].includes(ev.key)) return false;
     if (ev.ctrlKey && ev.key === 'k') return false; // abre a busca de agentes
+    if (officeShortcut(ev)) return false; // troca de escritório
     // Shift+Enter = nova linha no Claude Code (envia ESC + CR).
     if (ev.key === 'Enter' && ev.shiftKey && !ev.metaKey && !ev.ctrlKey) {
       if (ev.type === 'keydown' && agent.running) window.api.write(id, '\x1b\r');
@@ -851,6 +1089,7 @@ async function activate(id, { reveal = true } = {}) {
   }
   activeId = id;
   convoOpen = true;
+  followOffice(agent.def.cwd);
   pushNav(id);
   try {
     window.api.ui.set(LAST_ACTIVE_KEY, id);
@@ -1091,6 +1330,7 @@ window.api.onAttention((id, kind) => {
   if (!agent) return;
   agent.attention = kind || null;
   renderItem(agent);
+  queueOfficeSwitchPaint();
 });
 
 // Alerta de travado: repetindo a mesma ferramenta ou muito tempo sem dar sinal.
@@ -3665,13 +3905,20 @@ updatesChangesBtn.addEventListener('click', () => updatesState?.url && window.ap
     const agent = agents.get(id);
     if (agent) agent.stuck = kind;
   }
+  try {
+    currentOffice = window.api.ui.get(CURRENT_OFFICE_KEY) || null;
+  } catch {}
   layoutSidebar();
 
   let last = null;
   try {
     last = window.api.ui.get(LAST_ACTIVE_KEY);
   } catch {}
-  const first = agents.has(last) ? last : orderedIds()[0];
+  // The last conversation, if it is in the office picked last time; else someone from there.
+  const office = currentOfficeCwd();
+  const team = office ? teamOf(office) : [];
+  const lastHere = agents.has(last) && (!office || agents.get(last).def.cwd === office);
+  const first = lastHere ? last : team.find((a) => a.attention)?.def.id || team[0]?.def.id || (agents.has(last) ? last : orderedIds()[0]);
   if (first) activate(first, { reveal: false });
   restoreOpenSessions();
 })();

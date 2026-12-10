@@ -758,5 +758,17 @@
   "remote.repoWarning": "Extensões rodam código no seu computador. Instale só as que você confia.",
   "remote.repoInstall": "Instalar",
   "remote.repoInstalled": "Instaladas: {count}",
-  "remote.err.extOff": "Esta extensão está desligada no computador."
+  "remote.err.extOff": "Esta extensão está desligada no computador.",
+  "officeSwitch.title": "Trocar de escritório",
+  "officeSwitch.label": "Escritório: {name}. Trocar de escritório",
+  "officeSwitch.search": "Buscar escritório",
+  "officeSwitch.add": "Abrir outra pasta como escritório",
+  "officeSwitch.pickFolder": "Pasta do novo escritório",
+  "officeSwitch.people": "{n} funcionários",
+  "officeSwitch.people.one": "1 funcionário",
+  "officeSwitch.noTeam": "Sem funcionários",
+  "officeSwitch.working": "{n} trabalhando",
+  "officeSwitch.waiting": "{n} esperando",
+  "officeSwitch.none": "Nenhum escritório com esse nome.",
+  "officeSwitch.elsewhere": "{n} esperando em {offices}"
 }

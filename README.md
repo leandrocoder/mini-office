@@ -32,6 +32,19 @@ edited in the form and shown in the side list. The art comes from
 [Habblaud](https://github.com/marmottajr/habblaud) (MIT), copied into `vendor/habblaud/` and
 built by `npm run build:avatar` (runs on its own before `npm start`).
 
+## Current office
+
+The button on the left of the top bar shows the office you are in, with how many employees wait
+for you there. Click it or press ⌘O (Ctrl+Shift+O on Linux and Windows) to switch: the list has a
+search, who is waiting in each office and "Open another folder as office", which picks a folder
+and opens the hire form for it. ⌘1 to ⌘9 (Ctrl+1 to Ctrl+9) go straight to an office.
+
+The pick is for the whole window: the side list shows that office's team, and the office panel and
+the extensions' screens (Tasks, Notes, Workflows, Artifacts, Employee of the month) show that
+office, so they have no list of offices of their own. Opening an agent of another office (search,
+a notification, the palette) switches to it. The foot of the side list says who waits for you in
+the other offices; clicking it goes there. The app remembers the last office.
+
 ## Office panel
 
 Clicking the office name in the side list opens its panel in the center (the ▾ arrow still

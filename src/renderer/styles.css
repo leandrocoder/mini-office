@@ -5219,3 +5219,256 @@ canvas.confetti {
   margin: 4px 0;
   background: var(--border);
 }
+
+/* ---------- Office switcher on the top bar ---------- */
+
+.office-switch {
+  position: relative;
+  margin-left: 8px;
+  -webkit-app-region: no-drag;
+}
+
+.office-switch[hidden] {
+  display: none;
+}
+
+.office-switch-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 260px;
+  height: 28px;
+  padding: 0 8px 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.office-switch-btn:hover,
+.office-switch-btn[aria-expanded='true'] {
+  border-color: var(--accent);
+}
+
+.os-mark {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  background: var(--active);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.os-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+.os-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+.os-badge[hidden] {
+  display: none;
+}
+
+.os-chevron {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.office-switch-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 60;
+  width: 380px;
+  max-height: min(520px, calc(100vh - 80px));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border: 1px solid #33363d;
+  border-radius: 10px;
+  background: #1e2024;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+}
+
+.office-switch-panel[hidden] {
+  display: none;
+}
+
+#office-switch-search {
+  height: 30px;
+  margin-bottom: 4px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+
+#office-switch-search:focus {
+  border-color: var(--accent);
+}
+
+#office-switch-list {
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.os-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.os-row:hover,
+.os-row.focus {
+  background: var(--hover);
+}
+
+.os-row.current {
+  background: var(--active);
+}
+
+.os-row .os-mark {
+  width: 24px;
+  height: 24px;
+}
+
+.os-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.os-row-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+.os-row-meta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.os-waiting {
+  flex: none;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.os-key {
+  flex: none;
+  min-width: 26px;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11px;
+  text-align: right;
+}
+
+.os-none {
+  margin: 8px;
+  color: var(--muted);
+}
+
+.os-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  margin-top: 4px;
+  padding: 0 8px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 7px 7px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.os-add:hover {
+  color: var(--text);
+}
+
+.os-add svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+}
+
+/* Who waits for you in the other offices, at the foot of the employees list. */
+#office-elsewhere {
+  flex: none;
+  margin: 0;
+  padding: 9px 14px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+#office-elsewhere:hover {
+  text-decoration: underline;
+}
+
+#office-elsewhere[hidden],
+#sidebar:not([data-pane='agents']) > #office-elsewhere {
+  display: none;
+}

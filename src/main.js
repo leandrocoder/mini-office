@@ -3641,9 +3641,10 @@ function runSmoke() {
           const view = document.getElementById('ext-view');
           if (view.classList.contains('hidden') || !view.querySelector('.ext-view-body').children.length) return 'view did not open';
           const sidebar = document.getElementById('sidebar');
-          if (sidebar.dataset.pane !== 'ext' || !document.querySelector('#side-view .side-view-body').children.length) return 'extension side bar not shown';
+          // The office switcher on the top bar picks the office, so the screen has no side bar of offices.
+          if (sidebar.dataset.pane !== 'none') return 'workflows screen kept a side bar of offices';
           icon.click(); // the selected icon again: nothing changes
-          if (view.classList.contains('hidden') || sidebar.dataset.pane !== 'ext') return 'selected icon acted as a toggle';
+          if (view.classList.contains('hidden') || sidebar.dataset.pane !== 'none') return 'selected icon acted as a toggle';
           view.querySelector('.ext-view-close').click();
           if (!view.classList.contains('hidden')) return 'view did not close';
           if (sidebar.dataset.pane !== 'agents') return 'side bar did not go back to the employees';
@@ -3697,7 +3698,9 @@ function runSmoke() {
           if (!tasksBtn) return 'no tasks icon';
           tasksBtn.click();
           await new Promise((r) => setTimeout(r, 300));
-          if (sidebar.dataset.pane !== 'ext') return 'tasks side bar not shown';
+          if (sidebar.dataset.pane !== 'none') return 'tasks kept a side bar of offices';
+          if (currentOfficeCwd() !== cwd) return 'office switcher not on the office: ' + currentOfficeCwd();
+          if (document.getElementById('office-switch').hidden || !document.querySelector('#office-switch .os-name').textContent) return 'office switcher not shown';
           if (!document.querySelector('#ext-view #board-columns [data-column="todo"] .card')) return 'board did not show the card';
           if (!document.getElementById('convo').hidden) return 'conversation shown with the board';
           const hits = await window.api.searchHistory('smoke card');
@@ -3711,7 +3714,7 @@ function runSmoke() {
           if (ExtensionHost.keepers(cwd).length < 1) return 'office with a note not kept';
           paneBtn('Notes').click();
           await new Promise((r) => setTimeout(r, 300));
-          if (sidebar.dataset.pane !== 'ext') return 'notes side bar not shown';
+          if (sidebar.dataset.pane !== 'none') return 'notes kept a side bar of offices';
           if (!document.querySelector('#ext-view #notes-list .note-row')) return 'note not listed';
           if (!document.querySelector('#ext-view #notes-text .cm-editor')) return 'no editor';
           if (!ExtensionHost.agentMenuItems || !document.querySelector('#agent-menu .menu-ext')) return 'no extension items in the agent menu';

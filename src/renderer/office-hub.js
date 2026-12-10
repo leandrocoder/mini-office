@@ -294,6 +294,7 @@ const OfficeHub = (() => {
     if (memoryCwd) closeMemory();
     const changed = hubCwd !== cwd;
     hubCwd = cwd;
+    followOffice(cwd); // the panel of an office makes it the picked one
     // One screen in the center at a time; the panel belongs to the employees side bar.
     if (typeof ExtensionHost !== 'undefined') ExtensionHost.showEmployees();
     if (tab) {

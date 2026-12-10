@@ -29,7 +29,17 @@ cp -a "$SRC" "$DEST.new"
 rm -rf "$DEST"
 mv "$DEST.new" "$DEST"
 ln -sf "$BIN" "$HOME/.local/bin/mini-office"
-cp "$ROOT/build/icon.png" "$DATA/icons/hicolor/512x512/apps/mini-office.png"
+# The menu icon. A copy of the repo made without the build/ folder (some copy tools skip
+# folders named "build") uses the phone page icon, the same picture at 512x512.
+ICON="$DATA/icons/hicolor/512x512/apps/mini-office.png"
+if [ -f "$ROOT/build/icon.png" ]; then
+  cp "$ROOT/build/icon.png" "$ICON"
+elif [ -f "$ROOT/src/remote/icon-512.png" ]; then
+  cp "$ROOT/src/remote/icon-512.png" "$ICON"
+  echo "Aviso: build/icon.png não existe nesta cópia; usei src/remote/icon-512.png no menu."
+else
+  echo "Aviso: build/icon.png não existe; o app foi instalado sem ícone no menu."
+fi
 
 cat > "$DATA/applications/mini-office.desktop" <<DESKTOP
 [Desktop Entry]

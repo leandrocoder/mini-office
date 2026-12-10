@@ -758,5 +758,17 @@
   "remote.repoWarning": "Extensions run code on your computer. Install only the ones you trust.",
   "remote.repoInstall": "Install",
   "remote.repoInstalled": "Installed: {count}",
-  "remote.err.extOff": "This extension is off on the computer."
+  "remote.err.extOff": "This extension is off on the computer.",
+  "officeSwitch.title": "Switch office",
+  "officeSwitch.label": "Office: {name}. Switch office",
+  "officeSwitch.search": "Search office",
+  "officeSwitch.add": "Open another folder as office",
+  "officeSwitch.pickFolder": "Folder of the new office",
+  "officeSwitch.people": "{n} employees",
+  "officeSwitch.people.one": "1 employee",
+  "officeSwitch.noTeam": "No employees",
+  "officeSwitch.working": "{n} working",
+  "officeSwitch.waiting": "{n} waiting",
+  "officeSwitch.none": "No office with that name.",
+  "officeSwitch.elsewhere": "{n} waiting in {offices}"
 }

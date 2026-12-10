@@ -16,6 +16,23 @@
         <button id="sidebar-toggle" class="tb-button" type="button" data-i18n-title="sidebar.toggle" data-i18n-aria-label="sidebar.toggle" aria-pressed="true">
           <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M6 3v10" /></svg>
         </button>
+        <!-- The office picked for the whole window (renderer.js, "Current office"). -->
+        <div id="office-switch" class="office-switch" hidden>
+          <button id="office-switch-btn" class="office-switch-btn" type="button" aria-haspopup="listbox" aria-expanded="false">
+            <span class="os-mark"></span>
+            <span class="os-name"></span>
+            <span class="os-badge" hidden></span>
+            <svg class="os-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+          </button>
+          <div id="office-switch-panel" class="office-switch-panel" hidden>
+            <input id="office-switch-search" type="text" autocomplete="off" spellcheck="false" role="combobox" aria-controls="office-switch-list" aria-expanded="true" data-i18n-placeholder="officeSwitch.search" data-i18n-aria-label="officeSwitch.search" />
+            <div id="office-switch-list" role="listbox" data-i18n-aria-label="officeSwitch.title"></div>
+            <button id="office-switch-add" class="os-add" type="button">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+              <span data-i18n="officeSwitch.add"></span>
+            </button>
+          </div>
+        </div>
       </div>
       <div class="tb-center">
         <button id="nav-back" class="tb-button" type="button" data-i18n-title="nav.back" disabled>
@@ -64,6 +81,8 @@
           </div>
         </div>
         <div id="agent-list"></div>
+        <!-- Who waits for you in the other offices (renderer.js, paintOfficeSwitch). -->
+        <button id="office-elsewhere" type="button" hidden></button>
         <!-- Side bar showing the extensions (activity bar > Extensions); see extension-store.js. -->
         <div id="side-extensions" class="side-pane"></div>
         <!-- An extension's own side bar (ext.side.set), shown with its screen. -->

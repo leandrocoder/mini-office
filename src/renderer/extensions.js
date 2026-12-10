@@ -688,6 +688,14 @@ const ExtensionHost = (() => {
       offices: {
         list: () => [...officeEls.keys()].map((cwd) => ({ cwd, name: officeOf(cwd).name, look: officeOf(cwd).look || {} })),
         open: (cwd) => OfficeHub.open(cwd), // the office panel
+        // The office picked on the top bar, for the whole window. A screen shows this one and
+        // follows onChange; set(cwd) picks another (e.g. a search hit of another office).
+        current: () => currentOfficeCwd(),
+        set: (cwd) => followOffice(cwd),
+        onChange: (fn) => {
+          officeListeners.add(fn);
+          return own(() => officeListeners.delete(fn));
+        },
         get: (cwd) => ({ cwd, name: officeOf(cwd).name, description: officeOf(cwd).description || '', look: officeOf(cwd).look || {} }),
         // Offices the side list keeps even without agents (e.g. with open tasks). In an empty
         // office the list shows label, a link that calls open(cwd).

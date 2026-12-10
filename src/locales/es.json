@@ -758,5 +758,17 @@
   "remote.repoWarning": "Las extensiones ejecutan código en tu computadora. Instala solo las que confíes.",
   "remote.repoInstall": "Instalar",
   "remote.repoInstalled": "Instaladas: {count}",
-  "remote.err.extOff": "Esta extensión está apagada en la computadora."
+  "remote.err.extOff": "Esta extensión está apagada en la computadora.",
+  "officeSwitch.title": "Cambiar de oficina",
+  "officeSwitch.label": "Oficina: {name}. Cambiar de oficina",
+  "officeSwitch.search": "Buscar oficina",
+  "officeSwitch.add": "Abrir otra carpeta como oficina",
+  "officeSwitch.pickFolder": "Carpeta de la nueva oficina",
+  "officeSwitch.people": "{n} empleados",
+  "officeSwitch.people.one": "1 empleado",
+  "officeSwitch.noTeam": "Sin empleados",
+  "officeSwitch.working": "{n} trabajando",
+  "officeSwitch.waiting": "{n} esperando",
+  "officeSwitch.none": "Ninguna oficina con ese nombre.",
+  "officeSwitch.elsewhere": "{n} esperando en {offices}"
 }
