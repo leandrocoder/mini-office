@@ -726,7 +726,7 @@
   "store.repo.title": "Instalar desde un repositorio git",
   "store.repo.placeholder": "dueño/repo o URL de git",
   "store.repo.find": "Buscar",
-  "store.repo.hint": "Un repositorio con una extensión o varias. Usa #nombre para una rama o tag.",
+  "store.repo.hint": "Un repo con una extensión o varias. Deja la rama vacía para usar la predeterminada.",
   "store.repo.official": "Ver las extensiones oficiales",
   "store.repo.working": "Trabajando en el repositorio…",
   "store.repo.installed": "Instalada",
@@ -770,5 +770,17 @@
   "officeSwitch.working": "{n} trabajando",
   "officeSwitch.waiting": "{n} esperando",
   "officeSwitch.none": "Ninguna oficina con ese nombre.",
-  "officeSwitch.elsewhere": "{n} esperando en {offices}"
+  "officeSwitch.elsewhere": "{n} esperando en {offices}",
+  "store.branch.title": "Rama",
+  "store.branch.placeholder": "Rama o tag (opcional)",
+  "store.branch.default": "Predeterminada: {name}",
+  "store.branch.defaultName": "la rama predeterminada",
+  "store.branch.switch": "Cambiar",
+  "store.branch.switching": "Cambiando…",
+  "store.branch.hint": "La rama o tag de donde se descarga esta extensión. Las actualizaciones vienen de ella también.",
+  "store.branch.hintOfficial": "La rama o tag de donde se descarga esta extensión. En una rama que no es la predeterminada deja de actualizarse sola y muestra el botón Actualizar.",
+  "store.branch.confirm": "¿Instalar \"{name}\" desde {branch}? Su código corre con el mismo acceso que la app.",
+  "store.branch.done": "\"{name}\" ahora viene de {branch}.",
+  "extensions.error.badBranch": "Ese no es un nombre válido de rama o tag.",
+  "extensions.error.notInBranch": "Esta extensión no está en {detail}."
 }

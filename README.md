@@ -315,11 +315,15 @@ install it again (**Install from a git repo** > **See the official extensions**)
 installed from a folder or another repo with the same id is never replaced.
 
 **Install from a git repo** takes `owner/repo` (GitHub), a git URL (https, ssh, GitLab...) or a
-local folder, with `#branch` for a branch or tag. A repo can hold one extension (`extension.json` at
-the root) or several (one per folder, or under `extensions/`): the app lists what it found and you
-pick which to install. Private repos work with your own git login. Extensions from other repos are
-never updated by themselves: when their folder changes in the repo they get an **Update** tag and
-button. How to write and publish one, and the full API, is in
+local folder, and a **Branch** field for a branch or tag (empty = the repo's default branch;
+`#branch` after the repo works too). After a search the field suggests the repo's branches, and
+picking another one looks again. A repo can hold one extension (`extension.json` at the root) or
+several (one per folder, or under `extensions/`): the app lists what it found and you pick which to
+install. Private repos work with your own git login. Extensions from other repos are never updated by
+themselves: when their folder changes in the repo they get an **Update** tag and button. Updates come
+from the branch it was installed from. The details page of an extension that came from a repo has a
+**Branch** picker to move it to another branch or tag of the same repo (an official one moved off the
+default branch stops updating by itself and gets the **Update** button instead). How to write and publish one, and the full API, is in
 [WRITING-EXTENSIONS.md](https://github.com/leandrocoder/mini-office-extensions/blob/main/WRITING-EXTENSIONS.md).
 
 `MINI_OFFICE_EXTENSIONS_REPO` points the app at another official repo, such as a local clone while

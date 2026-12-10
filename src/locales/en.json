@@ -726,7 +726,7 @@
   "store.repo.title": "Install from a git repo",
   "store.repo.placeholder": "owner/repo or git URL",
   "store.repo.find": "Find",
-  "store.repo.hint": "A repo with one extension or several. Add #branch for a branch or tag.",
+  "store.repo.hint": "A repo with one extension or several. Leave Branch empty for the default branch.",
   "store.repo.official": "See the official extensions",
   "store.repo.working": "Working on the repo…",
   "store.repo.installed": "Installed",
@@ -770,5 +770,17 @@
   "officeSwitch.working": "{n} working",
   "officeSwitch.waiting": "{n} waiting",
   "officeSwitch.none": "No office with that name.",
-  "officeSwitch.elsewhere": "{n} waiting in {offices}"
+  "officeSwitch.elsewhere": "{n} waiting in {offices}",
+  "store.branch.title": "Branch",
+  "store.branch.placeholder": "Branch or tag (optional)",
+  "store.branch.default": "Default: {name}",
+  "store.branch.defaultName": "the default branch",
+  "store.branch.switch": "Switch",
+  "store.branch.switching": "Switching…",
+  "store.branch.hint": "The branch or tag this extension downloads from. Updates come from it too.",
+  "store.branch.hintOfficial": "The branch or tag this extension downloads from. On a branch other than the default it stops updating by itself and shows an Update button instead.",
+  "store.branch.confirm": "Install \"{name}\" from {branch}? Its code runs with the same access as the app.",
+  "store.branch.done": "\"{name}\" now comes from {branch}.",
+  "extensions.error.badBranch": "That is not a valid branch or tag name.",
+  "extensions.error.notInBranch": "This extension is not in {detail}."
 }

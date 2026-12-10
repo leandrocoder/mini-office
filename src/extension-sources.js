@@ -38,8 +38,9 @@ function runGit(args, { cwd, env } = {}) {
 }
 
 // What the user typed -> { url, ref } or null. Accepts "owner/repo" (GitHub), "github.com/owner/repo",
-// an https/ssh/git URL, "user@host:path" or a local folder. "#name" at the end picks a branch or tag.
-function parseRepo(input) {
+// an https/ssh/git URL, "user@host:path" or a local folder. "#name" at the end picks a branch or tag;
+// a non-empty `branch` (the Branch field) wins over it.
+function parseRepo(input, branch = '') {
   let text = String(input || '').trim();
   if (!text || text.startsWith('-')) return null;
   let ref = '';
@@ -47,8 +48,10 @@ function parseRepo(input) {
   if (hash > 0) {
     ref = text.slice(hash + 1).trim();
     text = text.slice(0, hash).trim();
-    if (!REF_RE.test(ref)) return null;
   }
+  const picked = String(branch || '').trim();
+  if (picked) ref = picked;
+  if (ref && !REF_RE.test(ref)) return null;
   let url;
   if (/^[\w-][\w.-]*\/[\w.-]+$/.test(text)) url = `https://github.com/${text.replace(/\.git$/, '')}.git`;
   else if (/^(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)\//i.test(text)) url = `https://${text}`;
@@ -148,6 +151,22 @@ function createExtensionSources({ host, cacheDir, stateFile, officialRepo = OFFI
     return git(['rev-parse', subdir ? `HEAD:${subdir}` : 'HEAD^{tree}'], { cwd: dir, env: await gitEnv() });
   }
 
+  // The repo's branches (from the clone's origin) and which one is the default.
+  async function branchesOf(dir) {
+    const e = await gitEnv();
+    const out = await git(['ls-remote', '--symref', 'origin', 'HEAD', 'refs/heads/*'], { cwd: dir, env: e }).catch(() => '');
+    const branches = [];
+    let defaultBranch = '';
+    for (const line of out.split('\n')) {
+      const sym = line.match(/^ref: refs\/heads\/(\S+)\s+HEAD$/);
+      if (sym) defaultBranch = sym[1];
+      const head = line.match(/^[0-9a-f]+\s+refs\/heads\/(\S+)$/);
+      if (head && REF_RE.test(head[1])) branches.push(head[1]);
+    }
+    branches.sort((a, b) => (a === defaultBranch ? -1 : b === defaultBranch ? 1 : a.localeCompare(b)));
+    return { branches: branches.slice(0, 200), defaultBranch };
+  }
+
   const failure = (err) => ({ error: err.code === 'noGit' ? 'noGit' : 'gitFailed', detail: err.message });
 
   // Installs one folder of a fetched repo and remembers where it came from.
@@ -163,9 +182,10 @@ function createExtensionSources({ host, cacheDir, stateFile, officialRepo = OFFI
 
   // ---------- What the user does ----------
 
-  // Fetches a repo and lists its extensions, for the user to pick.
-  function preview(input) {
-    const spec = parseRepo(input);
+  // Fetches a repo and lists its extensions, for the user to pick. branch: the Branch field (a
+  // branch or tag; empty = "#ref" in the input or the repo's default branch).
+  function preview(input, branch = '') {
+    const spec = parseRepo(input, branch);
     if (!spec) return Promise.resolve({ error: 'badRepo' });
     return serial(async () => {
       setBusy('fetch');
@@ -185,8 +205,9 @@ function createExtensionSources({ host, cacheDir, stateFile, officialRepo = OFFI
             sameSource: !!id && sameRepo(state.origins[id], spec) && state.origins[id].subdir === x.subdir,
           };
         });
-        if (!items.length) return { error: 'noExtensions', url: spec.url };
-        return { url: spec.url, ref: spec.ref, official: sameRepo(spec, official), items };
+        const { branches, defaultBranch } = await branchesOf(dir);
+        if (!items.length) return { error: 'noExtensions', url: spec.url, ref: spec.ref, branches, defaultBranch };
+        return { url: spec.url, ref: spec.ref, official: sameRepo(spec, official), items, branches, defaultBranch };
       } catch (err) {
         return failure(err);
       } finally {
@@ -195,9 +216,9 @@ function createExtensionSources({ host, cacheDir, stateFile, officialRepo = OFFI
     });
   }
 
-  // Installs the chosen folders of a repo (subdirs from preview()).
-  function install(input, subdirs) {
-    const spec = parseRepo(input);
+  // Installs the chosen folders of a repo (subdirs from preview()), from the same branch.
+  function install(input, subdirs, branch = '') {
+    const spec = parseRepo(input, branch);
     if (!spec) return Promise.resolve({ error: 'badRepo' });
     return serial(async () => {
       setBusy('install');
@@ -239,6 +260,45 @@ function createExtensionSources({ host, cacheDir, stateFile, officialRepo = OFFI
         return failure(err);
       } finally {
         setBusy(null);
+      }
+    });
+  }
+
+  // Moves an extension that came from a repo to another branch or tag of the same repo (empty =
+  // the repo's default branch) and installs it from there. It keeps the same folder of the repo when
+  // the extension is there, or looks for its id elsewhere in the repo.
+  function switchRef(id, branch) {
+    const origin = state.origins[id];
+    if (!origin) return Promise.resolve({ error: 'notFromRepo' });
+    const ref = String(branch || '').trim();
+    if (ref && !REF_RE.test(ref)) return Promise.resolve({ error: 'badBranch' });
+    const spec = { url: origin.url, ref };
+    return serial(async () => {
+      setBusy('install');
+      try {
+        const dir = await fetchRepo(spec);
+        const found = findExtensions(dir).filter((x) => x.manifest?.id === id);
+        const pick = found.find((x) => x.subdir === origin.subdir) || found[0];
+        if (!pick) return { error: 'notInBranch', detail: ref };
+        const enable = host.list().find((e) => e.id === id)?.enabled !== false;
+        return await installOne(spec, dir, pick.subdir, { isOfficial: sameRepo(spec, official), enable });
+      } catch (err) {
+        return failure(err);
+      } finally {
+        setBusy(null);
+      }
+    });
+  }
+
+  // The branches of the repo an installed extension came from, for the branch picker.
+  function branches(id) {
+    const origin = state.origins[id];
+    if (!origin) return Promise.resolve({ error: 'notFromRepo' });
+    return serial(async () => {
+      try {
+        return await branchesOf(await fetchRepo(origin));
+      } catch (err) {
+        return failure(err);
       }
     });
   }
@@ -329,7 +389,7 @@ function createExtensionSources({ host, cacheDir, stateFile, officialRepo = OFFI
 
   const status = () => ({ busy, error: lastError, checkedAt, official: official.url });
 
-  return { preview, install, update, forget, refresh, info, status, official: official.url };
+  return { preview, install, update, switchRef, branches, forget, refresh, info, status, official: official.url };
 }
 
 module.exports = { createExtensionSources, parseRepo, findExtensions, runGit, OFFICIAL_REPO };

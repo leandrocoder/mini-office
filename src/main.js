@@ -1737,6 +1737,12 @@ function extensionServices(ext) {
           attention: attention.get(a.id) || null,
         };
       },
+      // Live state of the agents, as the phone sees it: { id, name, profession, cwd, office, provider,
+      // model, effort, appearance, running, activity, attention, waiting, menu, task, background }.
+      live: (cwd) => agents.filter((a) => !cwd || a.cwd === cwd).map(remoteAgent),
+      // One agent as the phone's agent screen sees it: { agent (as live), screen, menu, tool, tasks,
+      // chat, usage, canResume }.
+      detail: (id) => remoteApi().agent(String(id)),
       // The agent's profile: { name, cwd, office, profession, instructions, appearance, provider,
       // model, effort, command, parked }.
       profile: (id) => remoteApi().profile(String(id)),
@@ -1900,9 +1906,11 @@ function extIconData(e) {
 
 ipcMain.handle('ext:list', () => (extensionHost?.list() || []).map(withSource));
 ipcMain.handle('ext:status', () => extensionSources?.status() || {});
-ipcMain.handle('ext:repoPreview', (_e, input) => extensionSources.preview(input));
-ipcMain.handle('ext:repoInstall', (_e, input, subdirs) => extensionSources.install(input, subdirs));
+ipcMain.handle('ext:repoPreview', (_e, input, branch) => extensionSources.preview(input, branch || ''));
+ipcMain.handle('ext:repoInstall', (_e, input, subdirs, branch) => extensionSources.install(input, subdirs, branch || ''));
 ipcMain.handle('ext:update', (_e, id) => extensionSources.update(id));
+ipcMain.handle('ext:branches', (_e, id) => extensionSources.branches(String(id)));
+ipcMain.handle('ext:switchBranch', (_e, id, branch) => extensionSources.switchRef(String(id), String(branch || '')));
 ipcMain.handle('ext:checkUpdates', () => extensionSources.refresh());
 ipcMain.handle('ext:strings', (_e, id) => extensionHost?.strings(id) || {});
 ipcMain.handle('ext:readme', (_e, id) => extensionHost?.readme(id) || '');
@@ -3579,8 +3587,8 @@ function remoteApi() {
     },
     extCall: (id, name, args) => callPhoneExt(id, name, args),
     // Adding extensions from a git repo, like the store on the computer.
-    extPreview: (input) => extensionSources.preview(input),
-    extInstall: (input, subdirs) => extensionSources.install(input, subdirs),
+    extPreview: (input, branch) => extensionSources.preview(input, branch),
+    extInstall: (input, subdirs, branch) => extensionSources.install(input, subdirs, branch),
   };
 }
 

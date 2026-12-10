@@ -68,8 +68,8 @@ function createRemote({ api, send, drop }) {
     ['GET', /^\/api\/extensions$/, () => api.extensions()],
     ['POST', /^\/api\/extensions\/ui$/, (_m, b) => api.extUi(String(b.id || ''), String(b.have || ''))],
     ['POST', /^\/api\/extensions\/call$/, (_m, b) => api.extCall(String(b.id || ''), String(b.name || ''), Array.isArray(b.args) ? b.args : [])],
-    ['POST', /^\/api\/extensions\/preview$/, (_m, b) => api.extPreview(String(b.repo || ''))],
-    ['POST', /^\/api\/extensions\/install$/, (_m, b) => api.extInstall(String(b.repo || ''), Array.isArray(b.subdirs) ? b.subdirs.map(String) : [])],
+    ['POST', /^\/api\/extensions\/preview$/, (_m, b) => api.extPreview(String(b.repo || ''), String(b.branch || ''))],
+    ['POST', /^\/api\/extensions\/install$/, (_m, b) => api.extInstall(String(b.repo || ''), Array.isArray(b.subdirs) ? b.subdirs.map(String) : [], String(b.branch || ''))],
   ];
 
   async function dispatch(method, pathname, body) {

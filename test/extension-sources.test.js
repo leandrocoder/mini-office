@@ -62,6 +62,11 @@ test('parseRepo understands GitHub names, URLs, local folders and #ref', () => {
   assert.equal(parseRepo('--upload-pack=evil'), null);
   assert.equal(parseRepo('a/b#-x'), null);
   assert.equal(parseRepo('just words here'), null);
+  // The Branch field wins over "#ref" in the input.
+  assert.deepEqual(parseRepo('someone/cool-ext', 'dev'), { url: 'https://github.com/someone/cool-ext.git', ref: 'dev' });
+  assert.deepEqual(parseRepo('someone/cool-ext#v2', 'feature/x'), { url: 'https://github.com/someone/cool-ext.git', ref: 'feature/x' });
+  assert.deepEqual(parseRepo('someone/cool-ext#v2', '  '), { url: 'https://github.com/someone/cool-ext.git', ref: 'v2' });
+  assert.equal(parseRepo('a/b', '-x'), null);
 });
 
 test('findExtensions: one at the root, or one per folder (also under extensions/)', () => {
@@ -181,4 +186,54 @@ test('errors: bad input, empty repo, repo that does not exist', async () => {
   assert.equal(r.errors[0].error, 'gitFailed');
   assert.equal(sources.status().error.error, 'gitFailed');
   assert.equal(sources.status().busy, null);
+});
+
+test('branches: install from a branch, list them, switch an installed extension to another one', async () => {
+  const repos = fs.mkdtempSync(path.join(os.tmpdir(), 'mo-repos-'));
+  const official = makeRepo(repos, 'official', () => fs.writeFileSync(path.join(repos, 'official', 'README.md'), 'none'));
+  const repo = makeRepo(repos, 'branchy', (d) => writeExt(d, 'branchy', '1.0.0'));
+  git(repo, 'checkout', '-q', '-b', 'next');
+  commit(repo, (d) => writeExt(d, 'branchy', '2.0.0-next'));
+  git(repo, 'checkout', '-q', '-b', 'other');
+  commit(repo, (d) => {
+    fs.rmSync(path.join(d, 'extension.json'));
+    writeExt(path.join(d, 'something'), 'something-else');
+  });
+  git(repo, 'checkout', '-q', 'main');
+  const { host, sources } = setup(official);
+  await host.start();
+
+  // Preview of a branch: its extensions, and the repo's branches with the default first.
+  const pre = await sources.preview(repo, 'next');
+  assert.equal(pre.ref, 'next');
+  assert.equal(pre.items[0].version, '2.0.0-next');
+  assert.equal(pre.defaultBranch, 'main');
+  assert.deepEqual(pre.branches, ['main', 'next', 'other']);
+
+  const res = await sources.install(repo, [''], 'next');
+  assert.deepEqual(res.installed, ['branchy']);
+  assert.equal(sources.info('branchy').ref, 'next');
+  assert.equal(host.list().find((e) => e.id === 'branchy').version, '2.0.0-next');
+
+  // Updates come from the same branch.
+  git(repo, 'checkout', '-q', 'next');
+  commit(repo, (d) => writeExt(d, 'branchy', '2.1.0-next'));
+  git(repo, 'checkout', '-q', 'main');
+  assert.deepEqual((await sources.refresh()).available, ['branchy']);
+  await sources.update('branchy');
+  assert.equal(host.list().find((e) => e.id === 'branchy').version, '2.1.0-next');
+
+  // Switch to the default branch (empty), and back.
+  assert.deepEqual(await sources.branches('branchy'), { branches: ['main', 'next', 'other'], defaultBranch: 'main' });
+  const back = await sources.switchRef('branchy', '');
+  assert.equal(back.ok, true);
+  assert.equal(sources.info('branchy').ref, '');
+  assert.equal(host.list().find((e) => e.id === 'branchy').version, '1.0.0');
+
+  // A branch without this extension, a bad name, an extension not from a repo.
+  assert.equal((await sources.switchRef('branchy', 'other')).error, 'notInBranch');
+  assert.equal(sources.info('branchy').ref, '');
+  assert.equal((await sources.switchRef('branchy', '-bad')).error, 'badBranch');
+  assert.equal((await sources.switchRef('nope', 'next')).error, 'notFromRepo');
+  assert.equal((await sources.switchRef('branchy', 'missing-branch')).error, 'gitFailed');
 });

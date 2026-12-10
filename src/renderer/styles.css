@@ -5472,3 +5472,35 @@ canvas.confetti {
 #sidebar:not([data-pane='agents']) > #office-elsewhere {
   display: none;
 }
+
+/* Branch field of "Install from a git repo", and the branch picker on an extension's page. */
+.store-repo-label {
+  align-self: center;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.store-branch {
+  margin-top: 16px;
+  max-width: 520px;
+}
+
+.store-branch h3 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.store-branch .store-branch-input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.store-branch .hint {
+  margin: 6px 0 0;
+  font-size: 11px;
+}

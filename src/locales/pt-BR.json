@@ -726,7 +726,7 @@
   "store.repo.title": "Instalar de um repositório git",
   "store.repo.placeholder": "dono/repo ou URL do git",
   "store.repo.find": "Buscar",
-  "store.repo.hint": "Um repositório com uma extensão ou várias. Use #nome para um branch ou tag.",
+  "store.repo.hint": "Um repo com uma extensão ou várias. Deixe a branch vazia para usar a padrão.",
   "store.repo.official": "Ver as extensões oficiais",
   "store.repo.working": "Trabalhando no repositório…",
   "store.repo.installed": "Instalada",
@@ -770,5 +770,17 @@
   "officeSwitch.working": "{n} trabalhando",
   "officeSwitch.waiting": "{n} esperando",
   "officeSwitch.none": "Nenhum escritório com esse nome.",
-  "officeSwitch.elsewhere": "{n} esperando em {offices}"
+  "officeSwitch.elsewhere": "{n} esperando em {offices}",
+  "store.branch.title": "Branch",
+  "store.branch.placeholder": "Branch ou tag (opcional)",
+  "store.branch.default": "Padrão: {name}",
+  "store.branch.defaultName": "a branch padrão",
+  "store.branch.switch": "Trocar",
+  "store.branch.switching": "Trocando…",
+  "store.branch.hint": "A branch ou tag de onde esta extensão é baixada. As atualizações vêm dela também.",
+  "store.branch.hintOfficial": "A branch ou tag de onde esta extensão é baixada. Numa branch que não é a padrão ela deixa de se atualizar sozinha e mostra o botão Atualizar.",
+  "store.branch.confirm": "Instalar \"{name}\" a partir de {branch}? O código dela roda com o mesmo acesso do app.",
+  "store.branch.done": "\"{name}\" agora vem de {branch}.",
+  "extensions.error.badBranch": "Esse não é um nome válido de branch ou tag.",
+  "extensions.error.notInBranch": "Esta extensão não está em {detail}."
 }

@@ -21,7 +21,11 @@ const ExtensionStore = (() => {
   let readmeText = '';
   let status = {}; // the repos' work: { busy, error, official }
   // Install from a repo: the box under the header.
-  const repo = { open: false, input: '', busy: false, result: null, picked: new Set() };
+  // branch: the Branch field (empty = the repo's default branch, or "#ref" typed in the input).
+  const repo = { open: false, input: '', branch: '', busy: false, result: null, picked: new Set() };
+  // The branch picker on an installed extension's page: { [id]: { branches, defaultBranch } }.
+  const branchLists = {};
+  let branchBusy = null; // id switching branch right now
 
   // Three squares and a loose one, like VS Code's extensions icon.
   const ICON_SVG =
@@ -324,7 +328,62 @@ const ExtensionStore = (() => {
     fact(t('store.folder'), ext.dir);
     fact(t('store.status'), ext.active ? t('store.running') : ext.enabled ? t('store.notRunning') : t('store.disabled'));
     box.append(foot);
+    if (ext.source) box.append(branchBox(ext));
     return box;
+  }
+
+  // Branch of the repo an extension came from: pick another one (or a tag) and install from it.
+  function branchBox(ext) {
+    const wrap = el('form', 'store-branch');
+    wrap.append(el('h3', '', t('store.branch.title')));
+    const list = branchLists[ext.id];
+    const current = ext.source.ref || '';
+    const row = el('div', 'store-repo-row');
+    const input = el('input', 'store-search store-branch-input');
+    input.type = 'text';
+    input.spellcheck = false;
+    input.value = current;
+    input.placeholder = list?.defaultBranch ? t('store.branch.default', { name: list.defaultBranch }) : t('store.branch.placeholder');
+    input.setAttribute('list', `store-branches-${ext.id}`);
+    input.disabled = branchBusy === ext.id;
+    const options = el('datalist');
+    options.id = `store-branches-${ext.id}`;
+    for (const name of list?.branches || []) {
+      const o = el('option');
+      o.value = name;
+      options.append(o);
+    }
+    const go = el('button', 'store-btn', branchBusy === ext.id ? t('store.branch.switching') : t('store.branch.switch'));
+    go.type = 'submit';
+    go.disabled = branchBusy === ext.id;
+    row.append(input, options, go);
+    wrap.append(row, el('p', 'hint', ext.source.official ? t('store.branch.hintOfficial') : t('store.branch.hint')));
+    wrap.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const next = input.value.trim();
+      if (next === current) return;
+      if (!confirm(t('store.branch.confirm', { name: ext.name, branch: next || list?.defaultBranch || t('store.branch.defaultName') }))) return;
+      branchBusy = ext.id;
+      paint();
+      const res = await act(() => window.api.extensions.switchBranch(ext.id, next));
+      branchBusy = null;
+      if (!res?.error) {
+        readmeFor = null;
+        flash(t('store.branch.done', { name: ext.name, branch: next || list?.defaultBranch || t('store.branch.defaultName') }));
+        await ExtensionHost.sync();
+      }
+      paint();
+    });
+    // The repo's branches, once per extension (git ls-remote).
+    if (!list) {
+      branchLists[ext.id] = { branches: [], defaultBranch: '' };
+      window.api.extensions.branches(ext.id).then((res) => {
+        if (res?.error) return;
+        branchLists[ext.id] = res;
+        if (selected === ext.id) paint();
+      });
+    }
+    return wrap;
   }
 
   // Where an extension came from: "github.com/a/b › folder #branch".
@@ -335,15 +394,18 @@ const ExtensionStore = (() => {
 
   // ---------- Install from a repo ----------
 
-  async function findRepo(input) {
+  async function findRepo(input, branch = repo.branch) {
+    if (repo.busy) return;
     repo.input = input.trim();
+    repo.branch = String(branch || '').trim();
     if (!repo.input) return;
     repo.busy = true;
     repo.result = null;
     flash('');
     paintSide();
-    const res = await window.api.extensions.repoPreview(repo.input);
+    const res = await window.api.extensions.repoPreview(repo.input, repo.branch);
     repo.busy = false;
+    repo.lastBranches = res?.branches ? { branches: res.branches, defaultBranch: res.defaultBranch } : null;
     if (res?.error) {
       flash(ExtensionHost.errorText(res), true);
     } else {
@@ -361,7 +423,7 @@ const ExtensionStore = (() => {
     if (!res.official && !confirm(t('extensions.trust'))) return;
     repo.busy = true;
     paintSide();
-    const out = await window.api.extensions.repoInstall(repo.input, [...repo.picked]);
+    const out = await window.api.extensions.repoInstall(repo.input, [...repo.picked], repo.branch);
     repo.busy = false;
     if (out?.error) {
       flash(ExtensionHost.errorText(out), true);
@@ -389,13 +451,41 @@ const ExtensionStore = (() => {
     find.type = 'submit';
     find.disabled = repo.busy;
     row.append(input, find);
+    // Branch or tag to download from. After a search it suggests the repo's branches.
+    const branchRow = el('div', 'store-repo-row');
+    const branch = el('input', 'store-search store-repo-input store-repo-branch');
+    branch.type = 'text';
+    branch.spellcheck = false;
+    branch.value = repo.branch;
+    branch.disabled = repo.busy;
+    const known = repo.result || repo.lastBranches;
+    branch.placeholder = known?.defaultBranch ? t('store.branch.default', { name: known.defaultBranch }) : t('store.branch.placeholder');
+    branch.setAttribute('list', 'store-repo-branches');
+    branch.setAttribute('aria-label', t('store.branch.title'));
+    const options = el('datalist');
+    options.id = 'store-repo-branches';
+    for (const name of known?.branches || []) {
+      const o = el('option');
+      o.value = name;
+      options.append(o);
+    }
+    branchRow.append(el('span', 'store-repo-label', t('store.branch.title')), branch, options);
+    // Another branch after a search: look again, the extensions there may differ.
+    branch.addEventListener('change', () => {
+      if (repo.result && branch.value.trim() !== repo.branch) findRepo(input.value, branch.value);
+    });
     row.addEventListener('submit', (ev) => {
       ev.preventDefault();
-      findRepo(input.value);
+      findRepo(input.value, branch.value);
     });
-    box.append(row);
+    branchRow.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Enter') return;
+      ev.preventDefault();
+      findRepo(input.value, branch.value);
+    });
+    box.append(row, branchRow);
     const hint = el('p', 'hint store-repo-hint', t('store.repo.hint'));
-    const official = button('link store-repo-official', t('store.repo.official'), () => findRepo(status.official || ''));
+    const official = button('link store-repo-official', t('store.repo.official'), () => findRepo(status.official || '', ''));
     official.disabled = repo.busy;
     box.append(hint, official);
     if (repo.busy) box.append(el('p', 'hint', t('store.repo.working')));
