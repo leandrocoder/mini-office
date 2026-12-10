@@ -1,10 +1,12 @@
 // Extensions: folders with an extension.json that add features to the app without rebuilding it.
 //
 // <dir>/
-//   extension.json   { id, name, version, description, main?, renderer?, style? }
+//   extension.json   { id, name, version, description, main?, renderer?, style?, phone?, phoneStyle? }
 //   main.js          runs in the main process: module.exports = { activate(ctx), deactivate?() }
 //   renderer.js      runs in the window (loaded from mo-ext://<id>/renderer.js)
 //   style.css        loaded in the window next to renderer.js
+//   phone.js         the extension's screen on the phone (sent to it, see phoneFiles)
+//   phone.css        loaded on the phone next to phone.js
 //   locales/<lang>.json  texts for ctx.t / ext.t (en is the fallback)
 //   package.json     optional, npm "dependencies" for main.js (installed by prepare(), see
 //                    extension-deps.js)
@@ -57,7 +59,7 @@ function readManifest(dir) {
     version: typeof raw.version === 'string' ? raw.version.slice(0, 40) : '0.0.0',
     author: typeof raw.author === 'string' ? raw.author.slice(0, 80) : '',
   };
-  for (const key of ['main', 'renderer', 'style']) {
+  for (const key of ['main', 'renderer', 'style', 'phone', 'phoneStyle']) {
     if (raw[key] === undefined) continue;
     if (typeof raw[key] !== 'string') return { error: 'badManifest' };
     const file = path.resolve(dir, raw[key]);
@@ -387,6 +389,19 @@ function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, servi
     return inside(file, dir) && file !== dir ? file : null;
   }
 
+  // The phone part of an active extension: { js, css, strings } (null without one).
+  function phoneFiles(id) {
+    const ext = loaded.get(id);
+    if (!ext?.active || !ext.manifest?.phone) return null;
+    const read = (rel) => (rel ? fs.readFileSync(path.join(ext.dir, rel), 'utf8') : '');
+    try {
+      return { js: read(ext.manifest.phone), css: read(ext.manifest.phoneStyle), strings: strings(id) };
+    } catch (err) {
+      console.warn(`[extensions] ${id} phone files:`, err.message);
+      return null;
+    }
+  }
+
   // README.md of the extension (Markdown), for the store's details page.
   function readme(id) {
     const ext = loaded.get(id);
@@ -420,6 +435,7 @@ function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, servi
       iconFile: ext.manifest?.iconFile || null,
       renderer: ext.manifest?.renderer || null,
       style: ext.manifest?.style || null,
+      phone: ext.manifest?.phone || null,
     }));
   }
 
@@ -445,7 +461,7 @@ function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, servi
     }
   }
 
-  return { start, reload, setEnabled, setOption, install, uninstall, invoke, callExposed, fileFor, readme, list, strings, emit, get: (id) => loaded.get(id) };
+  return { start, reload, setEnabled, setOption, install, uninstall, invoke, callExposed, fileFor, phoneFiles, readme, list, strings, emit, get: (id) => loaded.get(id) };
 }
 
 module.exports = { createExtensionHost, readManifest, localized, createStorage, ID_RE };

@@ -64,18 +64,12 @@ function createRemote({ api, send, drop }) {
     ['POST', /^\/api\/agents\/([\w-]+)\/upload$/, (m, b) => api.upload(m[1], b)],
     ['POST', /^\/api\/agents\/([\w-]+)\/start$/, (m, b) => api.start(m[1], !!b.resume)],
     ['POST', /^\/api\/agents\/([\w-]+)\/stop$/, (m) => api.stop(m[1])],
-    ['GET', /^\/api\/boards$/, () => api.boards()],
-    ['POST', /^\/api\/notes\/get$/, (_m, b) => api.notes(String(b.cwd || ''))],
-    ['POST', /^\/api\/notes$/, (_m, b) => api.setNote(String(b.cwd || ''), String(b.id || ''), String(b.text ?? ''))],
-    ['POST', /^\/api\/boards\/start$/, (_m, b) => api.startCard(String(b.cwd || ''), String(b.id || ''))],
-    ['POST', /^\/api\/boards\/card$/, (_m, b) => api.card(String(b.cwd || ''), String(b.id || ''))],
-    ['POST', /^\/api\/boards\/add$/, (_m, b) => api.addCard(String(b.cwd || ''), { title: b.title, details: b.details, column: String(b.column || 'todo'), start: !!b.start })],
-    ['POST', /^\/api\/boards\/edit$/, (_m, b) => api.editCard(String(b.cwd || ''), String(b.id || ''), { title: b.title, details: b.details })],
-    ['POST', /^\/api\/boards\/move$/, (_m, b) => api.moveCard(String(b.cwd || ''), String(b.id || ''), String(b.column || ''))],
-    ['POST', /^\/api\/boards\/delete$/, (_m, b) => api.deleteCard(String(b.cwd || ''), String(b.id || ''))],
-    ['POST', /^\/api\/artifacts$/, (_m, b) => api.artifacts(String(b.cwd || ''))],
-    ['POST', /^\/api\/artifacts\/html$/, (_m, b) => api.artifactHtml(String(b.key || ''))],
-    ['POST', /^\/api\/artifacts\/create$/, (_m, b) => api.createArtifact({ agentId: b.agentId, kind: String(b.kind || ''), text: b.text })],
+    // Extensions: the list for the side menu, one extension's phone screen and its calls.
+    ['GET', /^\/api\/extensions$/, () => api.extensions()],
+    ['POST', /^\/api\/extensions\/ui$/, (_m, b) => api.extUi(String(b.id || ''), String(b.have || ''))],
+    ['POST', /^\/api\/extensions\/call$/, (_m, b) => api.extCall(String(b.id || ''), String(b.name || ''), Array.isArray(b.args) ? b.args : [])],
+    ['POST', /^\/api\/extensions\/preview$/, (_m, b) => api.extPreview(String(b.repo || ''))],
+    ['POST', /^\/api\/extensions\/install$/, (_m, b) => api.extInstall(String(b.repo || ''), Array.isArray(b.subdirs) ? b.subdirs.map(String) : [])],
   ];
 
   async function dispatch(method, pathname, body) {

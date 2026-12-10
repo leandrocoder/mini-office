@@ -255,3 +255,17 @@ test('prepare runs before main.js; its error keeps the extension off with a read
   assert.deepEqual(globalThis.extLog, [['started']]);
   assert.deepEqual(seen, ['deps', 'deps']);
 });
+
+test('phoneFiles sends phone.js, phone.css and the texts of an active extension', async () => {
+  const { dirs, host } = setup();
+  writeExt(path.join(dirs.bundledDir, 'one'), { id: 'one', phone: 'p.js', phoneStyle: 'p.css' }, { 'p.js': 'js', 'p.css': 'css', 'locales/en.json': '{"title":"One"}' });
+  writeExt(path.join(dirs.bundledDir, 'two'), { id: 'two' });
+  writeExt(path.join(dirs.bundledDir, 'bad'), { id: 'bad', phone: 'missing.js' });
+  await host.start();
+  assert.deepEqual(host.phoneFiles('one'), { js: 'js', css: 'css', strings: { title: 'One' } });
+  assert.equal(host.list().find((e) => e.id === 'one').phone, 'p.js');
+  assert.equal(host.phoneFiles('two'), null);
+  assert.equal(readManifest(path.join(dirs.bundledDir, 'bad')).error, 'missingFile');
+  await host.setEnabled('one', false);
+  assert.equal(host.phoneFiles('one'), null);
+});

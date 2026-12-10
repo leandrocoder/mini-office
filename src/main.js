@@ -1558,7 +1558,7 @@ const officeInfo = (cwd) => ({ cwd, name: offices[cwd]?.name || path.basename(cw
 const mcpExtTools = []; // { ext, name, description, inputSchema, run(caller, args) }
 const searchProviders = []; // { ext, fn(query, limit) -> hits }
 const delegateHooks = []; // { ext, fn({ sender, target, task }) -> meta | null }
-const remoteExtHandlers = new Map(); // name -> { ext, fn }
+const phoneHandlers = new Map(); // extension id -> Map(name -> fn), from ctx.remote.handle
 
 function register(ext, list, item) {
   list.push(item);
@@ -1581,15 +1581,25 @@ function delegateHook(info) {
   return {};
 }
 
-async function callRemoteExt(name, ...args) {
-  const handler = remoteExtHandlers.get(name);
-  if (!handler) return null;
+// The phone page talks to an extension: ctx.remote.handle handlers first, then the window's
+// (ctx.handle), so a phone screen can use the same calls as the window part.
+async function callPhoneExt(id, name, args) {
+  const own = phoneHandlers.get(id)?.get(name);
+  const ext = extensionHost?.get(id);
+  if (!ext?.active) return { error: 'extOff' };
+  if (!own && !ext.handlers?.has(name)) return { error: 'notFound' };
   try {
-    return await handler.fn(...args);
+    const value = own ? await own(...args) : await extensionHost.invoke(id, name, args);
+    return { value: value === undefined ? null : value };
   } catch (err) {
-    console.warn(`[ext:${handler.ext}] phone ${name}`, err.message);
-    return { error: 'failed' };
+    console.warn(`[ext:${id}] phone ${name}`, err.message);
+    return { error: 'failed', detail: String(err.message || '').slice(0, 300) };
   }
+}
+
+// Something an extension tells its screens: the window, and the phone when one is connected.
+function phoneExtEvent(id, topic, payload) {
+  if (remoteHub?.clients()) remoteHub.broadcast('ext', { id, topic: String(topic), payload: payload ?? null });
 }
 
 // A request from an extension to an agent (a card started on the board). The run is followed:
@@ -1660,6 +1670,7 @@ function extensionServices(ext) {
     appVersion: app.getVersion(),
     send: (channel, payload) => {
       if (win && !win.isDestroyed()) win.webContents.send('ext:event', ext.id, String(channel), payload);
+      phoneExtEvent(ext.id, channel, payload);
     },
     agents: {
       list: (cwd) => agents.filter((a) => !cwd || a.cwd === cwd).map(publicAgentInfo),
@@ -1783,13 +1794,16 @@ function extensionServices(ext) {
     mcp: { tool: (def) => register(ext, mcpExtTools, { ...def, ext: ext.id }) },
     // The history search: fn(query, limit) -> [{ kind, cwd, title, snippet, at, ... }].
     search: { provide: (fn) => register(ext, searchProviders, { ext: ext.id, fn }), fold: search.fold, snippet: search.snippet },
-    // Phone handlers (remote.js asks them) and a nudge for the phone to read again.
+    // Calls the extension's phone screen (phone.js) makes with ext.call, and events for it
+    // (ext.on on the phone). ctx.send reaches the phone too.
     remote: {
       handle: (name, fn) => {
-        remoteExtHandlers.set(String(name), { ext: ext.id, fn });
-        ext.disposers.push(() => remoteExtHandlers.get(String(name))?.ext === ext.id && remoteExtHandlers.delete(String(name)));
+        if (!phoneHandlers.has(ext.id)) phoneHandlers.set(ext.id, new Map());
+        const own = phoneHandlers.get(ext.id);
+        own.set(String(name), fn);
+        ext.disposers.push(() => own.get(String(name)) === fn && own.delete(String(name)));
       },
-      broadcast: (topic, payload) => remoteHub?.broadcast(String(topic), payload),
+      broadcast: (topic, payload) => phoneExtEvent(ext.id, topic, payload),
     },
     // Keep the computer awake while it is true (only with "Keep the computer awake" on).
     power: {
@@ -1831,7 +1845,7 @@ let extensionsReady = Promise.resolve(); // the first look at the official repo 
 const EXT_REFRESH_MS = 6 * 60 * 60 * 1000;
 const extensionsChanged = () => {
   send('ext:changed');
-  remoteHub?.broadcast('agents'); // the phone reads the state again: its tabs follow Tasks and Notes
+  remoteHub?.broadcast('extensions'); // the phone reads its list of extensions again
 };
 
 // The app has no extensions of its own: the official ones come from their repo
@@ -1869,6 +1883,20 @@ async function startExtensions() {
 }
 
 const withSource = (e) => ({ ...e, source: extensionSources?.info(e.id) || null });
+
+// The extension's icon file as a data URL for the phone (it has no mo-ext://). Small ones only.
+const EXT_ICON_TYPES = { svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
+function extIconData(e) {
+  if (!e.iconFile) return null;
+  const file = extensionHost?.fileFor(e.id, e.iconFile);
+  const type = EXT_ICON_TYPES[path.extname(e.iconFile).slice(1).toLowerCase()];
+  try {
+    const data = file && type ? fs.readFileSync(file) : null;
+    return data && data.length <= 64 * 1024 ? `data:${type};base64,${data.toString('base64')}` : null;
+  } catch {
+    return null;
+  }
+}
 
 ipcMain.handle('ext:list', () => (extensionHost?.list() || []).map(withSource));
 ipcMain.handle('ext:status', () => extensionSources?.status() || {});
@@ -3399,8 +3427,6 @@ function remoteApi() {
       offices: officeOrder,
       officeNames: Object.fromEntries([...new Set([...officeOrder, ...agents.map((a) => a.cwd)])].map((cwd) => [cwd, officeName(cwd)])),
       agents: agents.map(remoteAgent),
-      // Tabs that come from extensions turned off (Tasks: the board, Notes: the notes).
-      hiddenTabs: [['boards', 'board'], ['notes', 'notes'], ['artifacts', 'artifacts']].filter(([h]) => !remoteExtHandlers.has(h)).map(([, tab]) => tab),
     }),
 
     async agent(id) {
@@ -3529,53 +3555,32 @@ function remoteApi() {
       return { ok: true, restarted: result.needsRestart };
     },
 
-    // The board on the phone comes from the Tasks extension; with it off there is none.
-    boards: async () => (await callRemoteExt('boards', phoneOffices())) || { offices: [], off: true },
-
-    // Notes of the office: the Notes extension answers. known: an office the phone shows, so it
-    // can get its first note.
-    notes: (cwd) => callRemoteExt('notes', cwd, !!offices[cwd]),
-    setNote: (cwd, id, text) => callRemoteExt('setNote', cwd, id, text, !!offices[cwd]),
-
-    // Cards: the Tasks extension answers (null when it is off or the card is gone).
-    startCard: (cwd, id) => callRemoteExt('startCard', cwd, id),
-
-    // One card with its details and progress: the run state, the agent's activity now and
-    // its last reply (what it said about the task so far).
-    async card(cwd, id) {
-      const card = await callRemoteExt('card', cwd, id);
-      if (!card) return null;
-      const agent = card.agentId ? findAgent(card.agentId) : null;
-      const chat = agent && card.started ? agentChat(agent) : [];
-      const reply = [...chat].reverse().find((m) => m.role === 'assistant') || null;
-      return {
-        details: card.details,
-        handoff: card.handoff,
-        agent: agent ? remoteAgent(agent) : null,
-        reply: reply ? { text: clip(reply.text, 1500), at: reply.at } : null,
-      };
+    // The extensions in the phone's side menu: the ones running here. phone: it has a screen
+    // there (phone.js); the others show as "only on the computer".
+    extensions: () => ({
+      items: (extensionHost?.list() || [])
+        .filter((e) => e.valid && e.active)
+        .map((e) => ({
+          id: e.id,
+          name: e.name,
+          description: e.description,
+          icon: e.icon,
+          iconData: extIconData(e),
+          phone: !!e.phone,
+          official: !!extensionSources?.info(e.id)?.official,
+        })),
+    }),
+    // The screen of one extension. have: the hash the phone has, to skip sending it again.
+    extUi(id, have) {
+      const files = extensionHost?.phoneFiles(id);
+      if (!files) return { error: 'extOff' };
+      const hash = crypto.createHash('sha256').update(JSON.stringify(files)).digest('hex').slice(0, 24);
+      return have === hash ? { hash } : { hash, files };
     },
-
-    // New card from the phone. column: 'todo', 'me' or an agent of the office; start: hand it
-    // to that agent right away.
-    addCard: (cwd, body) => callRemoteExt('addCard', cwd, body || {}, phoneOffices().includes(cwd)),
-    editCard: (cwd, id, body) => callRemoteExt('editCard', cwd, id, body || {}),
-    // Assigns the card: moves it to that column (the end of it), like dragging it in the app.
-    moveCard: (cwd, id, column) => callRemoteExt('moveCard', cwd, id, column),
-    deleteCard: (cwd, id) => callRemoteExt('deleteCard', cwd, id),
-
-    // The office's artifacts (Artifacts extension).
-    artifacts: (cwd) => callRemoteExt('artifacts', cwd, phoneOffices().includes(cwd)),
-    artifactHtml: (key) => callRemoteExt('artifactHtml', key),
-    // "New artifact" on the phone: a request to the agent, who makes the page and it shows up in
-    // the list. The extension writes the request.
-    async createArtifact({ agentId, kind, text }) {
-      const what = cleanTask(String(text || ''));
-      if (!what) return { error: 'empty' };
-      const req = await callRemoteExt('artifactRequest', String(agentId || ''), kind, what);
-      if (!req?.text) return req?.error ? req : null;
-      return this.message(String(agentId), req.text);
-    },
+    extCall: (id, name, args) => callPhoneExt(id, name, args),
+    // Adding extensions from a git repo, like the store on the computer.
+    extPreview: (input) => extensionSources.preview(input),
+    extInstall: (input, subdirs) => extensionSources.install(input, subdirs),
   };
 }
 

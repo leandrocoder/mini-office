@@ -319,7 +319,7 @@ the accounts' usage and the time clock, call each other (`ctx.expose` and `ctx.e
 Tasks and Notes expose their boards and notes) and give MCP tools to only some agents. An extension
 can also list npm packages in its own `package.json`: the app installs them into that extension's
 folder with the computer's npm (`--omit=dev --ignore-scripts`) before it starts, with no rebuild of
-the app (`src/extension-deps.js`).
+the app (`src/extension-deps.js`). And it can have a screen on the phone (`phone.js`, see Mobile).
 
 The host is `src/extensions.js` (main process: discovery, on/off state in `data/extensions.json`,
 `ctx` and storage in `data/extension-data/<id>/`), `src/extension-sources.js` (clones in
@@ -441,7 +441,15 @@ How it connects: GitHub Pages (`https://leandrocoder.github.io/mini-office/app/`
 it pairs and connects. The UI (`src/remote/ui`) ships inside the app and the phone downloads it from
 the Mac through the `/api/ui` route after connecting (`src/remote-ui.js`). The phone caches the UI
 and the Mac only sends it again when it changes, so the phone screen always matches the installed
-app, with no deploy wait. The build time and commit of the app show at the end of the agent list.
+app, with no deploy wait. The build time and commit of the app show at the bottom of the side menu.
+
+On the phone the top screen is the office picked in the side menu (the button with three lines):
+who needs you first, then the team. The menu also lists every extension the computer runs. One with
+a `phone.js` opens its own screen there (Tasks, Notes, Artifacts and Workflows have one), and the
+phone downloads that file from the computer through `/api/extensions/ui`, so a new extension gets
+a phone screen without an app update. **Manage extensions** sets the order of the menu and adds
+extensions from a git repo. The extensions can also put shortcuts above the message box in an
+agent's chat.
 The QR code carries the Mac's id on the signaling server and the access token in the link's `#`,
 which never leaves the phone. The Mac (a hidden window, `src/remote-host`) and the phone meet on the
 public PeerJS server (`0.peerjs.com`) and open a direct WebRTC data channel, encrypted with DTLS.
@@ -646,7 +654,7 @@ the next launch.
 
 The notes are an official extension (`notes/` in [mini-office-extensions](https://github.com/leandrocoder/mini-office-extensions)). Turned off (Extensions > Notes), they leave the
 whole app: the screen, the `read_notes`/`edit_notes` tools, the box on the office panel, the item in
-the agent's menu and the tab on the phone. Turned on again, everything is back.
+the agent's menu and its screen on the phone. Turned on again, everything is back.
 
 Its icon on the activity bar opens the notes screen: the offices on the side bar (with how many
 notes each has), the notes of the selected one in the center. Each note shows the avatar of who wrote
@@ -666,7 +674,7 @@ access in the settings; the extension moves both on the first launch.
 ## Artifacts (official extension)
 
 The artifacts are an official extension (`artifacts/` in [mini-office-extensions](https://github.com/leandrocoder/mini-office-extensions)). Turned off (Extensions > Artifacts), they
-leave the whole app: the screen, the `open_page` tool, the box on the office panel and the tab on
+leave the whole app: the screen, the `open_page` tool, the box on the office panel and its screen on
 the phone. Turned on again, everything is back.
 
 Its icon on the activity bar opens the screen: the offices on the side bar, the HTML pages of the

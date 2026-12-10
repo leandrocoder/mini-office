@@ -18,14 +18,13 @@ function setup() {
     message: (id, text) => (text ? { ok: true } : { error: 'empty' }),
     start: () => ({ ok: true }),
     stop: () => ({ ok: true }),
-    boards: () => ({ offices: [] }),
-    startCard: () => ({ ok: true }),
     form: () => ({ offices: [] }),
     create: (b) => (calls.push(['create', b]), { ok: true, id: 'a2' }),
     profile: (id) => (id === 'a1' ? { name: 'Ana' } : null),
     update: (id, b) => (calls.push(['update', id, b]), { ok: true }),
-    notes: (cwd) => (cwd === '/p' ? { cwd, text: 'oi' } : null),
-    setNotes: (cwd, text) => (calls.push(['setNotes', cwd, text]), cwd === '/p' ? { ok: true } : null),
+    extensions: () => ({ items: [{ id: 'tasks', phone: true }] }),
+    extUi: (id, have) => (id === 'tasks' ? (have === 'h1' ? { hash: 'h1' } : { hash: 'h1', files: { js: '', css: '', strings: {} } }) : { error: 'extOff' }),
+    extCall: (id, name, args) => (calls.push(['extCall', id, name, args]), { value: args.length }),
   };
   const remote = createRemote({ api, send: (key, text) => sent.push([key, JSON.parse(text)]), drop: (key) => dropped.push(key) });
   const token = newToken();
@@ -117,16 +116,18 @@ test('contratar e editar agente: GET e POST no mesmo caminho', async () => {
   assert.equal((await request('p1', 'POST', '/api/form')).status, 405);
 });
 
-test('notas do escritório: ler e salvar', async () => {
+test('extensões: lista, tela do celular e chamadas', async () => {
   const { pairPhone, request, calls } = setup();
   pairPhone('p1');
-  assert.deepEqual((await request('p1', 'POST', '/api/notes/get', { cwd: '/p' })).data, { cwd: '/p', text: 'oi' });
-  assert.equal((await request('p1', 'POST', '/api/notes/get', { cwd: '/x' })).status, 404);
-  assert.equal((await request('p1', 'POST', '/api/notes', { cwd: '/p', text: 'novo' })).status, 200);
-  assert.equal((await request('p1', 'POST', '/api/notes', { cwd: '/x', text: '' })).status, 404);
+  assert.deepEqual((await request('p1', 'GET', '/api/extensions')).data, { items: [{ id: 'tasks', phone: true }] });
+  assert.equal((await request('p1', 'POST', '/api/extensions/ui', { id: 'tasks' })).data.files.js, '');
+  assert.deepEqual((await request('p1', 'POST', '/api/extensions/ui', { id: 'tasks', have: 'h1' })).data, { hash: 'h1' });
+  assert.equal((await request('p1', 'POST', '/api/extensions/ui', { id: 'nope' })).status, 400);
+  assert.deepEqual((await request('p1', 'POST', '/api/extensions/call', { id: 'tasks', name: 'board', args: ['/p', 1] })).data, { value: 2 });
+  await request('p1', 'POST', '/api/extensions/call', { id: 'tasks', name: 'x', args: 'not a list' });
   assert.deepEqual(calls, [
-    ['setNotes', '/p', 'novo'],
-    ['setNotes', '/x', ''],
+    ['extCall', 'tasks', 'board', ['/p', 1]],
+    ['extCall', 'tasks', 'x', []],
   ]);
 });
 

@@ -73,7 +73,7 @@ button.link.danger {
   display: none !important;
 }
 
-/* ---------- Barra de cima e abas ---------- */
+/* ---------- Barra de cima ---------- */
 
 .top {
   position: sticky;
@@ -121,35 +121,6 @@ button.link.danger {
   background: var(--danger);
 }
 
-/* Menu do escritório, logo abaixo da barra de cima: agentes, tarefas e notas. */
-.tabs {
-  position: sticky;
-  top: var(--top-h, 52px);
-  z-index: 9;
-  display: flex;
-  gap: 4px;
-  padding: 8px 16px;
-  background: var(--bg);
-  border-bottom: 1px solid var(--border);
-}
-
-.tabs button {
-  flex: 1;
-  background: none;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  padding: 7px 0;
-  font-size: 14px;
-  color: var(--muted);
-  font-weight: 600;
-}
-
-.tabs button.on {
-  color: var(--text);
-  background: var(--active);
-  border-color: var(--border);
-}
-
 main {
   padding: 8px 16px 16px;
 }
@@ -161,6 +132,7 @@ main {
 }
 
 /* Hora do build, no fim da lista e da tela de parear. */
+
 .build-stamp {
   padding: 24px 0 8px;
   text-align: center;
@@ -271,26 +243,6 @@ main {
   }
 }
 
-/* ---------- Lista de escritórios ---------- */
-
-.hero {
-  padding: 14px 2px 4px;
-}
-
-.hero-hi {
-  font-size: 24px;
-  font-weight: 700;
-}
-
-.hero-sub {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 4px;
-  color: var(--muted);
-}
-
 .pill {
   flex: none;
   padding: 3px 9px;
@@ -336,215 +288,6 @@ main {
   display: flex;
   align-items: center;
   gap: 12px;
-}
-
-.office-card {
-  display: block;
-  width: 100%;
-  margin-bottom: 10px;
-  padding: 14px 14px 12px;
-  text-align: left;
-  background: var(--panel);
-  border-radius: 16px;
-}
-
-.office-card.urgent {
-  border-color: var(--accent);
-}
-
-.office-card-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.office-name {
-  font-size: 17px;
-  font-weight: 700;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* O time que está no escritório: rola para o lado se não couber. */
-.team {
-  display: flex;
-  gap: 8px;
-  margin-top: 12px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.team::-webkit-scrollbar {
-  display: none;
-}
-
-.member {
-  flex: none;
-  width: 66px;
-  text-align: center;
-}
-
-.member-face {
-  position: relative;
-  width: 52px;
-  margin: 0 auto;
-}
-
-.member .avatar {
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  border: 2px solid var(--border);
-}
-
-.member.working .avatar {
-  border-color: var(--ok);
-}
-
-.member.urgent .avatar {
-  border-color: var(--accent);
-}
-
-.member-dot {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  border: 2px solid var(--panel);
-  background: var(--muted);
-}
-
-.member.working .member-dot {
-  background: var(--ok);
-}
-
-.member.urgent .member-dot {
-  background: var(--accent);
-  animation: pulse 1.2s ease-in-out infinite;
-}
-
-.member-name {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.member.working .member-name,
-.member.urgent .member-name {
-  color: var(--text);
-}
-
-.office {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  margin-bottom: 8px;
-  padding: 12px;
-  text-align: left;
-  background: var(--panel);
-  border-radius: 12px;
-}
-
-.office-icon {
-  flex: none;
-  width: 36px;
-  height: 36px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 10px;
-  background: var(--active);
-  font-size: 18px;
-}
-
-.chevron {
-  flex: none;
-  font-size: 22px;
-  color: var(--muted);
-}
-
-/* ---------- Notas do escritório ---------- */
-
-.notes {
-  padding-top: 8px;
-}
-
-.notes-text {
-  display: block;
-  width: 100%;
-  min-height: calc(100vh - var(--top-h, 52px) - 140px);
-  padding: 12px;
-  font: 15px/1.5 -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
-  color: var(--text);
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  resize: vertical;
-}
-
-.notes-text:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-
-.note-new,
-.note-back {
-  display: block;
-  margin-bottom: 10px;
-  padding: 8px 12px;
-  font: inherit;
-  font-size: 14px;
-  color: var(--accent);
-  background: transparent;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-}
-
-.note-back {
-  border: 0;
-  padding-left: 0;
-}
-
-.note-row {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 100%;
-  margin-bottom: 8px;
-  padding: 12px;
-  text-align: left;
-  font: inherit;
-  color: var(--text);
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-}
-
-.note-row-title {
-  font-size: 15px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.note-row-meta {
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.notes-status {
-  min-height: 18px;
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--muted);
-  text-align: right;
 }
 
 /* ---------- Um agente ---------- */
@@ -685,10 +428,11 @@ main {
 /* ---------- Chat ---------- */
 
 body.with-composer {
-  padding-bottom: calc(var(--composer-h, 64px) + var(--kb, 0px) + 8px);
+  padding-bottom: calc(var(--composer-h, 64px) + var(--shortcuts-h, 0px) + var(--kb, 0px) + 8px);
 }
 
 /* No chat, o cabeçalho do agente fica dentro da barra de cima, ao lado do voltar. */
+
 .top .agent-head {
   position: relative;
   flex: 1;
@@ -727,6 +471,7 @@ body.with-composer {
 }
 
 /* Bolinha da conexão flutuando no canto de baixo da foto. */
+
 .top .agent-head .avatar {
   position: relative;
   overflow: visible;
@@ -797,6 +542,7 @@ body.with-composer {
 }
 
 /* No modo terminal, o terminal ocupa o lugar do chat. */
+
 .terminal-mode .chat,
 .terminal-mode .prompt {
   display: none;
@@ -937,6 +683,7 @@ body.with-composer {
 }
 
 /* Com o teclado aberto a barra já está acima dele, sem a margem do fim da tela. */
+
 body.keyboard .composer-bar {
   padding-bottom: 8px;
 }
@@ -949,6 +696,7 @@ body.keyboard .composer-bar {
 }
 
 /* O clipe fica dentro do campo, no canto direito, como no WhatsApp. */
+
 .composer-bar textarea {
   flex: 1;
   min-width: 0;
@@ -975,6 +723,7 @@ body.keyboard .composer-bar {
 }
 
 /* Com o microfone pequeno aparecendo, o texto deixa espaço para os dois ícones. */
+
 .composer-bar.more-voice-on textarea {
   padding-right: 78px;
 }
@@ -1011,6 +760,7 @@ body.keyboard .composer-bar {
 }
 
 /* Vermelho pulsando enquanto escuta. */
+
 .composer-bar .mic.on {
   color: #fff;
   background: var(--danger);
@@ -1028,7 +778,7 @@ body.keyboard .composer-bar {
   margin-top: 12px;
 }
 
-/* ---------- Quadro ---------- */
+/* ---------- Cards (kit for extension screens) ---------- */
 
 .card {
   margin-bottom: 8px;
@@ -1094,14 +844,6 @@ body.keyboard .composer-bar {
   border-color: var(--danger);
 }
 
-.card-meta .run.waiting {
-  color: var(--accent);
-}
-
-.card-meta .run.review {
-  color: var(--ok);
-}
-
 .pairing .learn {
   display: inline-block;
   margin-top: 18px;
@@ -1113,6 +855,7 @@ body.keyboard .composer-bar {
 /* ---------- Anexos ---------- */
 
 /* Arquivos escolhidos, logo acima da barra de digitar. */
+
 .attach-tray {
   position: absolute;
   left: 0;
@@ -1182,6 +925,7 @@ body.keyboard .composer-bar {
 }
 
 /* Arquivos dentro do balão. */
+
 .msg-files {
   display: flex;
   flex-wrap: wrap;
@@ -1295,7 +1039,7 @@ body.keyboard .composer-bar {
   padding-top: 4px;
 }
 
-/* ---------- Board: columns, card screen, progress ---------- */
+/* ---------- Kit for extension screens: buttons, forms ---------- */
 
 .new-btn {
   display: block;
@@ -1307,31 +1051,8 @@ body.keyboard .composer-bar {
   cursor: pointer;
 }
 
-.card.urgent {
-  border-color: var(--accent);
-}
-
 .card-meta {
   flex-wrap: wrap;
-}
-
-.card-activity {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  max-width: 100%;
-}
-
-.card-meta .run.running {
-  color: var(--text);
-}
-
-.card-meta .run.stopped {
-  color: var(--danger);
-}
-
-.board-col.done .card {
-  opacity: 0.7;
 }
 
 .muted {
@@ -1342,114 +1063,6 @@ body.keyboard .composer-bar {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.45;
-}
-
-.card-screen-title {
-  margin: 12px 0 8px;
-  font-size: 20px;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-}
-
-.card-progress,
-.card-details {
-  margin: 14px 0;
-  padding: 12px 14px;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-}
-
-.card-progress h2,
-.card-details h2 {
-  margin: 0 0 10px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.card-progress > * + * {
-  margin-top: 10px;
-}
-
-.card-progress p {
-  margin: 0;
-}
-
-.progress-steps {
-  display: flex;
-  gap: 6px;
-}
-
-.progress-steps .step {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.progress-steps .dot {
-  height: 4px;
-  border-radius: 2px;
-  background: var(--active);
-}
-
-.progress-steps .step.done .dot {
-  background: var(--ok);
-}
-
-.progress-steps .step.now {
-  color: var(--text);
-  font-weight: 600;
-}
-
-.progress-steps .step.now .dot {
-  background: var(--accent);
-}
-
-.progress-steps .step.now.review .dot {
-  background: var(--ok);
-}
-
-.progress-steps .step.now.running .dot {
-  animation: listening 1.4s ease-in-out infinite;
-}
-
-.progress-line {
-  font-weight: 600;
-}
-
-.progress-line.waiting {
-  color: var(--accent);
-}
-
-.progress-line.review {
-  color: var(--ok);
-}
-
-.progress-line.stopped {
-  color: var(--danger);
-}
-
-.progress-activity {
-  color: var(--muted);
-}
-
-.progress-reply {
-  max-height: 260px;
-  overflow: auto;
-  padding: 10px;
-  background: var(--bg);
-  border-radius: 10px;
-  font-size: 14px;
-}
-
-.card-actions {
-  flex-wrap: wrap;
 }
 
 .check-row {
@@ -1464,60 +1077,453 @@ body.keyboard .composer-bar {
   height: 20px;
 }
 
-/* ---------- Artifacts ---------- */
+/* ---------- Side menu ---------- */
 
-.artifact-row {
+.nav-btn {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  margin-left: -6px;
+  padding: 0;
   display: flex;
   align-items: center;
-  gap: 12px;
+  justify-content: center;
+  color: var(--text);
+}
+
+.nav-btn svg {
+  width: 24px;
+  height: 24px;
+}
+
+.nav-dot {
+  position: absolute;
+  top: 5px;
+  right: 3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--panel);
+}
+
+.drawer {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+}
+
+.drawer-scrim {
+  position: absolute;
+  inset: 0;
   width: 100%;
-  margin-bottom: 8px;
-  padding: 12px;
-  text-align: left;
+  border: 0;
+  border-radius: 0;
+  background: rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.drawer-panel {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: min(316px, 84vw);
+  display: flex;
+  flex-direction: column;
   background: var(--panel);
-  border-radius: 12px;
+  border-right: 1px solid var(--border);
+  transform: translateX(-100%);
+  transition: transform 0.2s ease;
 }
 
-.artifact-kind {
+.drawer.open .drawer-scrim {
+  opacity: 1;
+}
+
+.drawer.open .drawer-panel {
+  transform: none;
+}
+
+body.drawer-open {
+  overflow: hidden;
+}
+
+.drawer-head {
+  padding: calc(12px + var(--safe-top)) 12px 10px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.drawer-office {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.office-switch {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  text-align: left;
+  background: var(--bg);
+}
+
+.office-mark {
   flex: none;
-  font-size: 20px;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--active);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.artifact-text {
+.office-switch-text {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
 }
 
-.artifact-name {
+.office-switch-name {
   font-weight: 600;
   overflow: hidden;
-  white-space: nowrap;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.artifact-meta {
-  font-size: 13px;
+.office-switch-sub,
+.office-switch-caret {
+  font-size: 12px;
   color: var(--muted);
 }
 
-.artifact-row .chev {
+.drawer-close {
   flex: none;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: none;
   color: var(--muted);
-  font-size: 20px;
+  font-size: 18px;
 }
 
-main.artifact-view {
+.office-list {
+  width: 100%;
+  padding: 4px 0 2px;
+}
+
+.drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 12px 12px;
+}
+
+.drawer-body h2 {
+  margin: 12px 4px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.drawer-search {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.drawer-search input {
+  width: 100%;
+  font: inherit;
+  font-size: 15px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 12px;
+}
+
+.drawer-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 46px;
+  padding: 6px 10px;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 10px;
+}
+
+.drawer-item.on {
+  background: var(--active);
+  font-weight: 600;
+}
+
+.drawer-item.off {
+  opacity: 0.5;
+}
+
+.drawer-glyph {
+  flex: none;
+  width: 32px;
+  text-align: center;
+  font-size: 18px;
+}
+
+.drawer-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.drawer-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drawer-sub {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drawer-sub.hot {
+  color: var(--accent);
+}
+
+.drawer-none {
+  margin: 8px 10px;
+}
+
+.drawer-foot {
+  padding: 8px 12px calc(8px + var(--safe-bottom));
+  border-top: 1px solid var(--border);
+}
+
+.drawer-foot .build-stamp {
+  padding: 6px 0 0;
+}
+
+.count {
+  flex: none;
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 11px;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  color: var(--muted);
+}
+
+.count.urgent {
+  background: var(--accent);
+  color: var(--bg);
+}
+
+.ext-icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--active);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  font-weight: 700;
+  overflow: hidden;
+}
+
+.ext-icon img {
+  width: 20px;
+  height: 20px;
+}
+
+.ext-icon.big {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+
+.ext-icon.big img {
+  width: 26px;
+  height: 26px;
+}
+
+/* Offices other than this one with someone waiting for you. */
+.elsewhere {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 0;
+}
+
+.elsewhere .pill {
+  border: 0;
+  padding: 6px 12px;
+}
+
+/* ---------- Extension screens ---------- */
+
+main.full-bleed {
   padding: 0;
 }
 
-.artifact-frame {
+.ext-error {
+  white-space: pre-wrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Buttons the extensions put above the agent's message box (the files picked to send take
+   their place while there are some). */
+.shortcuts {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 8px 10px 0;
+  background: var(--panel);
+  scrollbar-width: none;
+}
+
+.composer-bar:has(.attach-tray:not(:empty)) .shortcuts {
+  display: none;
+}
+
+.shortcuts::-webkit-scrollbar {
+  display: none;
+}
+
+.shortcut {
+  flex: none;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--active);
+}
+
+.shortcut.accent {
+  color: var(--accent);
+}
+
+.shortcut.ok {
+  color: var(--ok);
+}
+
+/* ---------- Manage extensions ---------- */
+
+.manage-hint {
+  margin: 12px 0;
+}
+
+.manage-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 8px;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.manage-row.off {
+  opacity: 0.6;
+}
+
+.manage-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.manage-name {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-weight: 600;
+}
+
+.manage-name .prof {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.manage-desc {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.manage-off {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.manage-move {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.manage-move button {
+  width: 40px;
+  padding: 6px 0;
+}
+
+.repo-add {
   display: block;
   width: 100%;
-  height: calc(100vh - var(--top-h, 52px) - var(--safe-bottom));
-  height: calc(100dvh - var(--top-h, 52px) - var(--safe-bottom));
-  border: 0;
-  background: #fff;
+  margin: 12px 0;
+  padding: 12px;
+  border-style: dashed;
+  font-weight: 600;
+}
+
+.repo-box {
+  margin-top: 12px;
+  cursor: default;
+}
+
+.repo-found {
+  margin-top: 12px;
+}
+
+.repo-item {
+  align-items: flex-start;
 }

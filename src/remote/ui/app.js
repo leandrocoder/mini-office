@@ -8,16 +8,17 @@ const view = document.getElementById('view');
 const titleEl = document.getElementById('title');
 const backBtn = document.getElementById('back');
 const connEl = document.getElementById('conn');
-const tabsEl = document.getElementById('tabs');
 const toastEl = document.getElementById('toast');
 const addBtn = document.getElementById('add');
+const navBtn = document.getElementById('nav');
+const drawerEl = document.getElementById('drawer');
 
 let strings = {};
 let state = null; // { me, agents, offices, officeNames }
-// offices (lista) | office (cwd, tab: agents | board | notes) | agent (id) | form (id; sem id = contratar, cwd = escritório já escolhido)
-let route = { name: 'offices' };
+// home (the office: who needs you and the team) | ext (id, view, params: an extension's screen) |
+// manage (the extensions) | agent (id) | form (id; without id = hire)
+let route = { name: 'home' };
 let detail = null; // dados do agente aberto
-let boards = null;
 let wrapLines = true;
 let draft = '';
 let started = false; // já recebeu o hello e montou a tela
@@ -57,17 +58,12 @@ async function act(path, body, okText) {
 // ---------- Eventos ao vivo ----------
 
 function handleEvent(event, payload) {
-  if (event === 'agents') {
-    loadState();
-    if (route.name === 'card') loadCard(); // the agent's activity is the card's progress
-  } else if (event === 'screen' && route.name === 'agent' && payload?.id === route.id) loadDetail();
+  if (event === 'agents') loadState();
+  else if (event === 'screen' && route.name === 'agent' && payload?.id === route.id) loadDetail();
   else if (event === 'screen') stateSoon(); // um menu pode ter aberto na tela de alguém
-  else if (event === 'boards' && isTab('board')) loadBoards();
-  else if (event === 'boards' && route.name === 'card') loadCard();
-  else if (event === 'notes' && isTab('notes') && payload?.cwd === route.cwd) loadNotes();
+  else if (event === 'extensions') loadExtensions();
+  else if (event === 'ext' && payload?.id) extEvent(payload.id, payload.topic, payload.payload);
 }
-
-const isTab = (tab) => route.name === 'office' && route.tab === tab;
 
 // ---------- Dados ----------
 
@@ -76,18 +72,11 @@ const needsYou = (a) => a.running && (a.waiting || a.menu || a.attention === 'ap
 let lastWaiting = new Set();
 let primed = false; // a primeira leitura só registra quem já estava esperando
 
-// Tabs whose extension is off in the app (Tasks: the board, Notes: the notes) dont show here.
-function paintHiddenTabs() {
-  const hidden = new Set(state?.hiddenTabs || []);
-  for (const b of tabsEl.querySelectorAll('button')) b.hidden = hidden.has(b.dataset.tab);
-  if (route.name === 'office' && hidden.has(route.tab)) go({ ...route, tab: 'agents' }, { replace: true });
-}
-
 async function loadState() {
   const next = await api('/api/state');
   if (next.error) return;
   state = next;
-  paintHiddenTabs();
+  if (!officeCwds().includes(currentCwd)) setOffice(officeCwds()[0] || '');
   // Alguém começou a esperar você: vibra e avisa (com a página aberta).
   const waiting = new Set(state.agents.filter(needsYou).map((a) => a.id));
   const fresh = [...waiting].filter((id) => !lastWaiting.has(id));
@@ -99,12 +88,11 @@ async function loadState() {
   lastWaiting = waiting;
   primed = true;
   document.title = waiting.size ? `(${waiting.size}) Mini Office` : 'Mini Office';
-  if (route.name === 'offices') renderOffices();
-  if (route.name === 'office') {
-    titleEl.textContent = officeLabel(route.cwd);
-    if (route.tab === 'agents') renderOfficeAgents();
-  }
+  paintNavDot();
+  if (drawerOpen) paintDrawer();
+  if (route.name === 'home') renderHome();
   if (route.name === 'agent') loadDetail();
+  extEvent('*', 'agents');
 }
 
 // No máximo uma leitura da lista por segundo por causa da tela.
@@ -131,7 +119,7 @@ async function loadDetail() {
     const id = route.id;
     const data = await api(`/api/agents/${encodeURIComponent(id)}`);
     if (route.name === 'agent' && route.id === id) {
-      if (data.error === 'notFound') return go({ name: 'offices' });
+      if (data.error === 'notFound') return go({ name: 'home' });
       if (data.error) return;
       detail = data;
       renderAgent();
@@ -145,34 +133,38 @@ async function loadDetail() {
   }
 }
 
-async function loadBoards() {
-  const next = await api('/api/boards');
-  if (next.error) return;
-  boards = next;
-  if (isTab('board')) renderBoard();
-}
-
 function refreshAll() {
   loadState();
-  if (isTab('board')) loadBoards();
-  if (route.name === 'card') loadCard();
-  if (isTab('artifacts')) loadArtifacts();
-  if (isTab('notes')) loadNotes();
+  loadExtensions();
+  extEvent('*', 'connected');
 }
 
 // ---------- Navegação ----------
 
+// The office the menu and the extensions are on (the phone remembers it).
+const OFFICE_KEY = 'mini-office-office';
+let currentCwd = storage((s) => s.getItem(OFFICE_KEY)) || '';
+
+function setOffice(cwd) {
+  if (cwd === currentCwd) return;
+  currentCwd = cwd;
+  storage((s) => s.setItem(OFFICE_KEY, cwd));
+}
+
+// Top screens get the menu button; the ones you go into get the back button.
+const isTopScreen = (r) => r.name === 'home' || r.name === 'manage' || (r.name === 'ext' && !r.view);
+
 function go(next, { push = true, replace = false } = {}) {
-  flushNotes();
-  notesDom = null;
+  leaveExt();
+  closeDrawer();
   stopVoice();
   detail = null;
   agentDom = null;
   pendingSent = [];
   clearAttachments();
-  view.classList.remove('chat-view', 'terminal-mode', 'artifact-view');
-  cardInfo = null;
+  view.className = '';
   document.body.classList.remove('with-composer');
+  rootStyle.setProperty('--shortcuts-h', '0px');
   document.querySelector('.top .agent-head')?.remove();
   titleEl.classList.remove('hidden');
   topBar.append(connEl); // volta para o canto da barra (no chat ela fica na foto)
@@ -180,45 +172,25 @@ function go(next, { push = true, replace = false } = {}) {
   route = next;
   if (replace) history.replaceState(next, '');
   else if (push) history.pushState(next, '');
-  const inOffice = next.name === 'office';
-  backBtn.classList.toggle('hidden', next.name === 'offices');
-  tabsEl.classList.toggle('hidden', !inOffice);
-  addBtn.classList.toggle('hidden', !(next.name === 'offices' || (inOffice && next.tab === 'agents')));
+  const top = isTopScreen(next);
+  backBtn.classList.toggle('hidden', top);
+  navBtn.classList.toggle('hidden', !top);
+  setHeaderAction(next.name === 'home' ? { label: t('form.newTitle'), onclick: () => go({ name: 'form', cwd: currentCwd }) } : null);
   agentForm = null;
-  for (const b of tabsEl.querySelectorAll('button')) b.classList.toggle('on', inOffice && b.dataset.tab === next.tab);
-  if (next.name === 'offices') {
-    titleEl.textContent = 'Mini Office';
-    renderOffices();
-  } else if (inOffice) {
-    titleEl.textContent = officeLabel(next.cwd);
-    if (next.tab === 'board') {
-      renderBoard();
-      loadBoards();
-    } else if (next.tab === 'notes') {
-      renderNotes();
-      loadNotes();
-    } else if (next.tab === 'artifacts') {
-      renderArtifacts();
-      loadArtifacts();
-    } else renderOfficeAgents();
+  if (next.name === 'home') {
+    titleEl.textContent = officeLabel(currentCwd) || 'Mini Office';
+    renderHome();
+  } else if (next.name === 'ext') {
+    openExt(next);
+  } else if (next.name === 'manage') {
+    titleEl.textContent = t('remote.manageExtensions');
+    renderManage();
   } else if (next.name === 'agent') {
     const a = agentById(next.id);
     titleEl.textContent = a?.name || '';
     draft = '';
     view.replaceChildren(spinner());
     loadDetail();
-  } else if (next.name === 'card') {
-    titleEl.textContent = t('remote.task');
-    renderCard();
-    loadCard();
-  } else if (next.name === 'cardForm') {
-    titleEl.textContent = next.id ? t('remote.editTask') : t('remote.newTask');
-    view.replaceChildren(spinner());
-    renderCardForm();
-  } else if (next.name === 'artifact') {
-    renderArtifact();
-  } else if (next.name === 'artifactForm') {
-    renderArtifactForm();
   } else if (next.name === 'form') {
     titleEl.textContent = t(next.id ? 'form.editTitle' : 'form.newTitle');
     view.replaceChildren(spinner());
@@ -227,14 +199,24 @@ function go(next, { push = true, replace = false } = {}) {
   window.scrollTo(0, 0);
 }
 
-window.addEventListener('popstate', (ev) => go(ev.state || { name: 'offices' }, { push: false }));
+// Routes saved by an older page (offices, office tabs, cards...) start at home.
+const KNOWN_ROUTES = new Set(['home', 'ext', 'manage', 'agent', 'form']);
+window.addEventListener('popstate', (ev) => go(KNOWN_ROUTES.has(ev.state?.name) ? ev.state : { name: 'home' }, { push: false }));
 backBtn.addEventListener('click', () => history.back());
-addBtn.addEventListener('click', () => go(route.name === 'office' ? { name: 'form', cwd: route.cwd } : { name: 'form' }));
-// Trocar de aba não entra no histórico: o voltar sai do escritório.
-tabsEl.addEventListener('click', (ev) => {
-  const tab = ev.target.closest('button')?.dataset.tab;
-  if (tab && route.name === 'office' && tab !== route.tab) go({ ...route, tab }, { replace: true });
-});
+
+// The button on the right of the top bar: hire on the office screen, whatever an extension sets
+// on its screens (ext.action).
+let headerAction = null;
+function setHeaderAction(action) {
+  headerAction = action;
+  addBtn.classList.toggle('hidden', !action);
+  if (!action) return;
+  addBtn.setAttribute('aria-label', action.label || '');
+  addBtn.title = action.label || '';
+  addBtn.textContent = action.icon || '+';
+}
+addBtn.addEventListener('click', () => headerAction?.onclick?.());
+navBtn.addEventListener('click', () => (drawerOpen ? closeDrawer() : openDrawer()));
 
 const agentById = (id) => state?.agents.find((a) => a.id === id);
 
@@ -317,8 +299,8 @@ function badge(a) {
   return null;
 }
 
-// ---------- Tela: escritórios ----------
-// Primeiro você escolhe o escritório; dentro dele ficam os agentes, as tarefas e as notas.
+// ---------- Tela: o escritório ----------
+// Who needs you first, then the whole team of the office picked in the menu.
 
 const officeLabel = (cwd) => state?.officeNames[cwd] || String(cwd || '').split('/').pop() || '';
 
@@ -328,91 +310,6 @@ function officeCwds() {
 }
 
 const agentsIn = (cwd) => state.agents.filter((a) => a.cwd === cwd);
-
-function countText(n) {
-  return n === 1 ? t('remote.officeAgent') : t('remote.officeAgents', { count: n });
-}
-
-// Rostinho de quem está no escritório, com uma bolinha: trabalhando, esperando você ou livre.
-function teamMember(a) {
-  const mood = needsYou(a) ? 'urgent' : isWorking(a) ? 'working' : 'idle';
-  const face = avatar(a.appearance, 'avatar');
-  return el(
-    'div',
-    { class: `member ${mood}`, title: statusLine(a) },
-    el('div', { class: 'member-face' }, face, el('span', { class: 'member-dot' })),
-    el('div', { class: 'member-name', text: a.name }),
-  );
-}
-
-// Escritório com gente dentro: nome, quem espera você e o time que está lá agora.
-function activeOfficeCard(cwd) {
-  const list = agentsIn(cwd);
-  const on = list.filter((a) => a.running);
-  on.sort((x, y) => Number(needsYou(y)) - Number(needsYou(x)) || Number(isWorking(y)) - Number(isWorking(x)));
-  const urgent = on.filter(needsYou).length;
-  const working = on.filter(isWorking).length;
-  const summary = [t('remote.officeOn', { count: on.length }), working ? t('remote.officeWorking', { count: working }) : null].filter(Boolean).join(' · ');
-  return el(
-    'button',
-    { class: `office-card${urgent ? ' urgent' : ''}`, type: 'button', onclick: () => go({ name: 'office', cwd, tab: 'agents' }) },
-    el(
-      'div',
-      { class: 'office-card-head' },
-      el('div', { class: 'agent-text' }, el('div', { class: 'office-name', text: officeLabel(cwd) }), el('div', { class: 'agent-status', text: summary })),
-      urgent ? el('span', { class: 'pill urgent', text: t('remote.officeWaiting', { count: urgent }) }) : null,
-      el('span', { class: 'chevron', text: '›' }),
-    ),
-    el('div', { class: 'team' }, on.map(teamMember)),
-  );
-}
-
-// Escritório vazio: só uma linha.
-function quietOfficeRow(cwd) {
-  const n = agentsIn(cwd).length;
-  return el(
-    'button',
-    { class: 'office', type: 'button', onclick: () => go({ name: 'office', cwd, tab: 'agents' }) },
-    el('div', { class: 'office-icon', text: '🏢' }),
-    el('div', { class: 'agent-text' }, el('div', { class: 'agent-name', text: officeLabel(cwd) }), el('div', { class: 'agent-status', text: n ? countText(n) : t('remote.officeNoAgents') })),
-    el('span', { class: 'chevron', text: '›' }),
-  );
-}
-
-function renderOffices() {
-  if (route.name !== 'offices') return;
-  if (!state) return view.replaceChildren(spinner());
-  const cwds = officeCwds();
-  if (!cwds.length) return view.replaceChildren(el('div', { class: 'empty', text: t('remote.noOffices') }), buildStamp());
-  // Quem espera você primeiro, depois quem tem gente trabalhando; empate fica na ordem do app.
-  const rank = (cwd) => (agentsIn(cwd).some(needsYou) ? 2 : agentsIn(cwd).some(isWorking) ? 1 : 0);
-  const active = cwds.filter((cwd) => agentsIn(cwd).some((a) => a.running)).sort((x, y) => rank(y) - rank(x));
-  const quiet = cwds.filter((cwd) => !active.includes(cwd));
-  const on = state.agents.filter((a) => a.running).length;
-  const waiting = state.agents.filter(needsYou).length;
-  const firstName = String(state.me?.name || '').trim().split(/\s+/)[0];
-  const hero = el(
-    'div',
-    { class: 'hero' },
-    el('div', { class: 'hero-hi', text: firstName ? t('remote.hi', { name: firstName }) : t('remote.hiNoName') }),
-    el(
-      'div',
-      { class: 'hero-sub' },
-      on ? t(on === 1 ? 'remote.summaryOne' : 'remote.summaryMany', { count: on }) : t('remote.summaryNone'),
-      waiting ? el('span', { class: 'pill urgent', text: t('remote.officeWaiting', { count: waiting }) }) : null,
-    ),
-  );
-  fill(
-    view,
-    hero,
-    pushCard(),
-    active.length ? el('section', { class: 'group' }, el('h2', { text: t('remote.activeOffices') }), active.map(activeOfficeCard)) : null,
-    quiet.length ? el('section', { class: 'group' }, el('h2', { text: active.length ? t('remote.otherOffices') : t('remote.offices') }), quiet.map(quietOfficeRow)) : null,
-    buildStamp(),
-  );
-}
-
-// ---------- Tela: agentes do escritório ----------
 
 function agentRow(a) {
   return el(
@@ -430,17 +327,44 @@ function agentRow(a) {
   );
 }
 
-function renderOfficeAgents() {
-  if (!isTab('agents')) return;
+function renderHome() {
+  if (route.name !== 'home') return;
   if (!state) return view.replaceChildren(spinner());
-  const list = state.agents.filter((a) => a.cwd === route.cwd);
+  const cwd = currentCwd;
+  titleEl.textContent = officeLabel(cwd) || 'Mini Office';
+  if (!cwd) return fill(view, pushCard(), el('div', { class: 'empty', text: t('remote.noOffices') }));
+  const list = agentsIn(cwd);
   const urgent = list.filter(needsYou);
-  const rest = list.filter((a) => !needsYou(a)); // quem espera você já está em cima
-  const sections = [];
-  if (urgent.length) sections.push(el('section', { class: 'group urgent' }, el('h2', { text: t('remote.needYouTitle') }), urgent.map(agentRow)));
-  if (rest.length) sections.push(el('section', { class: 'group' }, rest.map(agentRow)));
-  if (!sections.length) sections.push(el('div', { class: 'empty', text: t('remote.noAgents') }));
-  view.replaceChildren(...sections);
+  // Who is working first, then who is free, then who is away.
+  const rank = (a) => (isWorking(a) ? 0 : a.running ? 1 : 2);
+  const rest = list.filter((a) => !needsYou(a)).sort((x, y) => rank(x) - rank(y));
+  const elsewhere = officeCwds()
+    .filter((c) => c !== cwd)
+    .map((c) => [c, agentsIn(c).filter(needsYou).length])
+    .filter(([, n]) => n);
+  fill(
+    view,
+    pushCard(),
+    urgent.length ? el('section', { class: 'group urgent' }, el('h2', { text: `${t('remote.needYouTitle')} · ${urgent.length}` }), urgent.map(agentRow)) : null,
+    elsewhere.length
+      ? el(
+          'div',
+          { class: 'elsewhere' },
+          elsewhere.map(([c, n]) =>
+            el('button', { type: 'button', class: 'pill urgent', onclick: () => switchOffice(c), text: `${officeLabel(c)} · ${t('remote.officeWaiting', { count: n })}` }),
+          ),
+        )
+      : null,
+    el('section', { class: 'group' }, el('h2', { text: `${t('remote.team')} · ${list.length}` }), rest.length || urgent.length ? rest.map(agentRow) : el('div', { class: 'empty', text: t('remote.noAgents') })),
+  );
+}
+
+function switchOffice(cwd) {
+  setOffice(cwd);
+  if (route.name === 'home') {
+    closeDrawer();
+    renderHome();
+  } else go({ name: 'home' }, { replace: isTopScreen(route) });
 }
 
 // ---------- Tela: um agente ----------
@@ -494,10 +418,13 @@ function buildAgentDom(a) {
     composer.addEventListener('blur', keepAwake);
     const picker = el('input', { type: 'file', multiple: true, class: 'hidden', onchange: (ev) => pickFiles(ev.target) });
     tray = el('div', { class: 'attach-tray' });
+    const shortcuts = el('div', { class: 'shortcuts hidden' });
+    agentShortcuts(a, shortcuts);
     parts.push(
       el(
         'div',
         { class: 'composer-bar' },
+        shortcuts,
         tray,
         picker,
         el(
@@ -1122,481 +1049,6 @@ async function keepAwake() {
 
 document.addEventListener('visibilitychange', keepAwake);
 
-// ---------- Screen: task board ----------
-// Cards grouped by column (To do, you, each agent, Done). Tap a card to see its progress,
-// assign it, start it or delete it. "New task" adds a card, optionally assigned and started.
-
-const DONE_SHOWN = 10;
-
-const officeBoard = (cwd) => boards?.offices.find((o) => o.cwd === cwd) || null;
-const columnLabel = (office, id) =>
-  id === 'todo' ? t('remote.col.todo') : id === 'done' ? t('remote.col.done') : office?.columns.find((c) => c.id === id)?.name || id;
-const isAgentColumn = (id) => id !== 'todo' && id !== 'me' && id !== 'done';
-const canStartCard = (card) => isAgentColumn(card.column) && (!card.startedAt || card.recurring) && !card.starting;
-
-function runBadge(card) {
-  if (card.starting) return el('span', { class: 'run queued', text: t('remote.cardStarting') });
-  if (card.run) return el('span', { class: `run ${card.run}`, text: t(`remote.run.${card.run}`) + (card.tokens ? ` · ${shortTokens(card.tokens)}` : '') });
-  if (card.startedAt) return el('span', { text: t('remote.started') });
-  return null;
-}
-
-function cardTitleText(card) {
-  return `${card.recurring ? '↻ ' : ''}${card.jiraKey ? `${card.jiraKey} · ` : ''}${card.title}`;
-}
-
-async function startCardFromPhone(office, card, button) {
-  if (button) button.disabled = true;
-  await act('/api/boards/start', { cwd: office.cwd, id: card.id }, t('remote.cardStarted', { name: columnLabel(office, card.column) }));
-  loadBoards();
-}
-
-function boardCardRow(office, card) {
-  const agent = isAgentColumn(card.column) ? agentById(card.column) : null;
-  return el(
-    'div',
-    { class: `card${card.run === 'waiting' ? ' urgent' : ''}`, role: 'button', tabindex: 0, onclick: () => go({ name: 'card', cwd: office.cwd, id: card.id }) },
-    el('div', { class: 'card-title', text: cardTitleText(card) }),
-    el(
-      'div',
-      { class: 'card-meta' },
-      runBadge(card),
-      agent?.activity && (card.run === 'running' || card.run === 'waiting') ? el('span', { class: 'card-activity', text: `${agent.activity.emoji} ${agent.activity.text}` }) : null,
-      canStartCard(card)
-        ? el('button', {
-            type: 'button',
-            class: 'primary small',
-            onclick: (ev) => {
-              ev.stopPropagation();
-              startCardFromPhone(office, card, ev.currentTarget);
-            },
-            text: card.recurring ? t('remote.runNow') : t('remote.startTask'),
-          })
-        : null,
-    ),
-  );
-}
-
-function renderBoard() {
-  if (!isTab('board')) return;
-  if (!boards) return view.replaceChildren(spinner());
-  const office = officeBoard(route.cwd);
-  const add = el('button', { type: 'button', class: 'primary new-btn', onclick: () => go({ name: 'cardForm', cwd: route.cwd }), text: t('remote.newTask') });
-  if (!office) return fill(view, add, el('div', { class: 'empty', text: t('remote.noCards') }));
-  const sections = office.columns
-    .map((col) => {
-      let cards = office.cards.filter((c) => c.column === col.id);
-      const total = cards.length;
-      if (col.id === 'done') cards = cards.slice(-DONE_SHOWN).reverse();
-      if (!cards.length) return null;
-      const head = col.id === 'done' && total > cards.length ? `${columnLabel(office, col.id)} (${cards.length}/${total})` : `${columnLabel(office, col.id)} · ${total}`;
-      return el('section', { class: `group board-col${col.id === 'done' ? ' done' : ''}` }, el('h2', { text: head }), cards.map((card) => boardCardRow(office, card)));
-    })
-    .filter(Boolean);
-  fill(view, add, sections.length ? sections : el('div', { class: 'empty', text: t('remote.noCards') }));
-}
-
-// ---------- Screen: one card (progress, assign, start, delete) ----------
-
-let cardInfo = null; // { cwd, id, data } of the open card
-
-async function loadCard() {
-  if (route.name !== 'card') return;
-  const { cwd, id } = route;
-  const [, data] = await Promise.all([loadBoards(), api('/api/boards/card', { cwd, id })]);
-  if (route.name !== 'card' || route.id !== id) return;
-  if (data.error === 'notFound') return go({ name: 'office', cwd, tab: 'board' }, { replace: true });
-  cardInfo = { cwd, id, data: data.error ? null : data };
-  renderCard();
-}
-
-function timeAgo(iso) {
-  const at = Date.parse(iso || '');
-  if (!Number.isFinite(at)) return '';
-  const min = Math.round((Date.now() - at) / 60000);
-  if (min < 1) return t('remote.justNow');
-  if (min < 60) return t('remote.minAgo', { n: min });
-  const h = Math.round(min / 60);
-  if (h < 24) return t('remote.hAgo', { n: h });
-  return new Date(at).toLocaleDateString(undefined, { dateStyle: 'short' });
-}
-
-function progressBlock(office, card, info) {
-  const steps = ['queued', 'running', 'review'];
-  const state = card.starting ? 'queued' : card.run;
-  const agent = info?.agent;
-  const rows = [];
-  if (!isAgentColumn(card.column)) {
-    rows.push(el('p', { class: 'muted', text: card.column === 'done' ? t('remote.cardDone') : t('remote.cardNotAssigned') }));
-  } else if (!state && !card.startedAt) {
-    rows.push(el('p', { class: 'muted', text: t('remote.cardNotStarted', { name: columnLabel(office, card.column) }) }));
-  } else {
-    // queued -> running (or waiting for you) -> finished
-    const at = state === 'waiting' ? 1 : state === 'stopped' ? 1 : Math.max(0, steps.indexOf(state));
-    rows.push(
-      el(
-        'div',
-        { class: 'progress-steps' },
-        steps.map((step, i) =>
-          el('div', { class: `step${i < at ? ' done' : ''}${i === at ? ` now ${state || ''}` : ''}` }, el('span', { class: 'dot' }), el('span', { text: t(`remote.step.${step}`) })),
-        ),
-      ),
-    );
-    const bits = [state ? t(`remote.run.${state}`) : t('remote.started')];
-    if (card.runAt) bits.push(timeAgo(card.runAt));
-    if (card.tokens) bits.push(`${shortTokens(card.tokens)} tokens`);
-    rows.push(el('div', { class: `progress-line ${state || ''}`, text: bits.join(' · ') }));
-    if (agent?.activity && (state === 'running' || state === 'waiting' || state === 'queued'))
-      rows.push(el('div', { class: 'progress-activity', text: `${agent.activity.emoji} ${agent.activity.text}` }));
-    if (info?.reply)
-      rows.push(
-        el('div', { class: 'progress-reply' }, el('div', { class: 'field-label', text: t('remote.lastReply', { name: agent?.name || '' }) }), el('div', { class: 'bubble-text' }, richText(info.reply.text))),
-      );
-  }
-  if (agent)
-    rows.push(el('button', { type: 'button', class: 'small', onclick: () => go({ name: 'agent', id: agent.id }), text: t('remote.openChat', { name: agent.name }) }));
-  return el('section', { class: 'card-progress' }, el('h2', { text: t('remote.progress') }), rows);
-}
-
-function renderCard() {
-  if (route.name !== 'card') return;
-  const office = officeBoard(route.cwd);
-  const card = office?.cards.find((c) => c.id === route.id);
-  if (!card) return view.replaceChildren(spinner());
-  titleEl.textContent = t('remote.task');
-  const info = cardInfo?.id === card.id ? cardInfo.data : null;
-
-  const assign = el(
-    'select',
-    {
-      disabled: card.starting || undefined,
-      onchange: async () => {
-        const result = await act('/api/boards/move', { cwd: office.cwd, id: card.id, column: assign.value }, t('remote.cardMoved', { name: columnLabel(office, assign.value) }));
-        if (result.error) assign.value = card.column;
-        loadCard();
-      },
-    },
-    office.columns.map((c) => new Option(columnLabel(office, c.id), c.id)),
-  );
-  assign.value = card.column;
-
-  const actions = [];
-  if (canStartCard(card))
-    actions.push(el('button', { type: 'button', class: 'primary', onclick: (ev) => startCardFromPhone(office, card, ev.currentTarget).then(loadCard), text: card.recurring ? t('remote.runNow') : t('remote.startTask') }));
-  if (card.column !== 'done')
-    actions.push(
-      el('button', {
-        type: 'button',
-        onclick: async () => {
-          await act('/api/boards/move', { cwd: office.cwd, id: card.id, column: 'done' }, t('remote.cardMoved', { name: t('remote.col.done') }));
-          loadCard();
-        },
-        text: t('remote.markDone'),
-      }),
-    );
-  if (!card.readOnly) actions.push(el('button', { type: 'button', onclick: () => go({ name: 'cardForm', cwd: office.cwd, id: card.id }), text: t('remote.edit') }));
-  if (card.deletable)
-    actions.push(
-      el('button', {
-        type: 'button',
-        class: 'link danger',
-        onclick: async () => {
-          if (!confirm(t('remote.deleteTaskConfirm', { title: card.title }))) return;
-          const result = await act('/api/boards/delete', { cwd: office.cwd, id: card.id }, t('remote.taskDeleted'));
-          if (!result.error) go({ name: 'office', cwd: office.cwd, tab: 'board' }, { replace: true });
-        },
-        text: t('remote.delete'),
-      }),
-    );
-
-  fill(
-    view,
-    el(
-      'div',
-      { class: 'card-screen' },
-      el('h1', { class: 'card-screen-title', text: cardTitleText(card) }),
-      card.jiraUrl ? el('a', { class: 'muted', href: card.jiraUrl, target: '_blank', rel: 'noopener', text: card.jiraKey }) : null,
-      field(t('remote.assignedTo'), assign),
-      progressBlock(office, card, info),
-      info?.handoff?.length ? el('p', { class: 'muted', text: t('remote.handoffNext', { names: info.handoff.join(' → ') }) }) : null,
-      info?.details ? el('section', { class: 'card-details' }, el('h2', { text: t('remote.details') }), el('div', { class: 'bubble-text' }, richText(info.details))) : null,
-      el('div', { class: 'form-actions card-actions' }, actions),
-    ),
-  );
-}
-
-// ---------- Screen: new task / edit task ----------
-
-async function renderCardForm() {
-  if (route.name !== 'cardForm') return;
-  const { cwd, id } = route;
-  if (!boards) await loadBoards();
-  if (route.name !== 'cardForm' || route.cwd !== cwd) return;
-  const office = officeBoard(cwd);
-  const card = id ? office?.cards.find((c) => c.id === id) : null;
-  if (id && !card) return go({ name: 'office', cwd, tab: 'board' }, { replace: true });
-  let details = '';
-  if (card) {
-    const info = await api('/api/boards/card', { cwd, id });
-    details = info.details || '';
-  }
-  titleEl.textContent = card ? t('remote.editTask') : t('remote.newTask');
-
-  const title = el('input', { type: 'text', maxlength: 300, placeholder: t('remote.taskTitlePlaceholder'), autocomplete: 'off' });
-  title.value = card?.title || '';
-  const text = el('textarea', { rows: 6, placeholder: t('remote.taskDetailsPlaceholder') });
-  text.value = details;
-  const columns = office?.columns || [
-    { id: 'todo', name: 'To do' },
-    { id: 'me', name: state?.me?.name || 'Me' },
-    ...(state?.agents || []).filter((a) => a.cwd === cwd).map((a) => ({ id: a.id, name: a.name })),
-  ];
-  const assign = card ? null : el('select', {}, columns.filter((c) => c.id !== 'done').map((c) => new Option(columnLabel(office, c.id), c.id)));
-  const startNow = el('input', { type: 'checkbox' });
-  const startBox = el('label', { class: 'check-row' }, startNow, el('span', { text: t('remote.startNow') }));
-  const paintStart = () => startBox.classList.toggle('hidden', !assign || !isAgentColumn(assign.value));
-  assign?.addEventListener('change', paintStart);
-  paintStart();
-
-  const save = el('button', { type: 'submit', class: 'primary', text: card ? t('form.save') : t('remote.createTask') });
-  const form = el(
-    'form',
-    {
-      class: 'agent-form',
-      onsubmit: async (ev) => {
-        ev.preventDefault();
-        if (!title.value.trim()) {
-          title.focus();
-          return toast(t('remote.err.empty'), true);
-        }
-        save.disabled = true;
-        const body = { cwd, title: title.value.trim(), details: text.value };
-        const result = card
-          ? await act('/api/boards/edit', { ...body, id }, t('remote.taskSaved'))
-          : await api('/api/boards/add', { ...body, column: assign.value, start: isAgentColumn(assign.value) && startNow.checked });
-        save.disabled = false;
-        if (!card) {
-          if (result.error && !result.id) return toast(t(`remote.err.${result.error}`), true);
-          if (result.error) toast(t(`remote.err.${result.error}`), true);
-          else toast(t('remote.taskCreated'));
-        } else if (result.error) return;
-        await loadBoards();
-        go({ name: 'card', cwd, id: card ? id : result.id }, { replace: true });
-      },
-    },
-    field(t('remote.taskTitle'), title),
-    field(t('remote.details'), text),
-    assign ? field(t('remote.assignedTo'), assign) : null,
-    startBox,
-    el('div', { class: 'form-actions' }, el('button', { type: 'button', text: t('form.cancel'), onclick: () => history.back() }), save),
-  );
-  view.replaceChildren(form);
-  if (!card) title.focus();
-}
-
-// ---------- Screen: artifacts ----------
-// The office's artifacts, like the Artifacts panel in the app: pages published on claude.ai
-// (open in the browser) and local HTML pages (made on the computer or sent from the phone),
-// shown here in a sandboxed frame. "New artifact" asks an agent to make one.
-
-let artifacts = null; // { cwd, items }
-
-async function loadArtifacts() {
-  const cwd = route.cwd;
-  const result = await api('/api/artifacts', { cwd });
-  if (!isTab('artifacts') || route.cwd !== cwd) return;
-  artifacts = { cwd, items: result.error ? [] : result.items, error: result.error || null };
-  renderArtifacts();
-}
-
-function renderArtifacts() {
-  if (!isTab('artifacts')) return;
-  const add = el('button', { type: 'button', class: 'primary new-btn', onclick: () => go({ name: 'artifactForm', cwd: route.cwd }), text: t('remote.newArtifact') });
-  if (!artifacts || artifacts.cwd !== route.cwd) return fill(view, add, spinner());
-  if (!artifacts.items.length) return fill(view, add, el('div', { class: 'empty', text: artifacts.error ? t(`remote.err.${artifacts.error}`) : t('remote.noArtifacts') }));
-  const row = (a) =>
-    el(
-      'button',
-      {
-        type: 'button',
-        class: 'artifact-row',
-        onclick: () => (a.kind === 'online' ? window.open(a.url, '_blank', 'noopener') : go({ name: 'artifact', cwd: route.cwd, key: a.key, title: a.name })),
-      },
-      el('span', { class: `artifact-kind ${a.kind}`, text: a.kind === 'online' ? '🌐' : '📄' }),
-      el(
-        'span',
-        { class: 'artifact-text' },
-        el('span', { class: 'artifact-name', text: a.name }),
-        el(
-          'span',
-          { class: 'artifact-meta', text: [a.kind === 'online' ? t('remote.artifactOnline') : a.fromPhone ? t('remote.artifactFromPhone') : t('remote.artifactLocal'), a.agentName, a.at ? timeAgo(new Date(a.at).toISOString()) : ''].filter(Boolean).join(' · ') },
-        ),
-      ),
-      el('span', { class: 'chev', text: '›' }),
-    );
-  fill(view, add, el('section', { class: 'group' }, artifacts.items.map(row)));
-}
-
-// A local page: the computer sends the HTML and it runs in view.html, a page of the same
-// site loaded in a sandboxed frame without allow-same-origin, so its scripts can't reach this
-// page (or the pairing saved here). It has no CSP of its own, so the page's scripts and styles
-// work like on the computer.
-async function renderArtifact() {
-  if (route.name !== 'artifact') return;
-  const { key } = route;
-  titleEl.textContent = route.title || '';
-  view.replaceChildren(spinner());
-  const result = await api('/api/artifacts/html', { key });
-  if (route.name !== 'artifact' || route.key !== key) return;
-  if (result.error) return view.replaceChildren(el('div', { class: 'empty', text: t(`remote.err.${result.error}`) }));
-  const frame = el('iframe', {
-    class: 'artifact-frame',
-    src: 'view.html',
-    sandbox: 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms allow-modals',
-    referrerpolicy: 'no-referrer',
-    title: result.name || '',
-  });
-  const onMessage = (ev) => {
-    if (ev.source !== frame.contentWindow || ev.data?.type !== 'view-ready') return;
-    window.removeEventListener('message', onMessage);
-    frame.contentWindow.postMessage({ type: 'view-html', html: result.html }, '*');
-  };
-  window.addEventListener('message', onMessage);
-  view.classList.add('artifact-view');
-  view.replaceChildren(frame);
-}
-
-async function renderArtifactForm() {
-  if (route.name !== 'artifactForm') return;
-  const { cwd } = route;
-  titleEl.textContent = t('remote.newArtifact');
-  const team = (state?.agents || []).filter((a) => a.cwd === cwd);
-  if (!team.length) return view.replaceChildren(el('div', { class: 'empty', text: t('remote.noAgents') }));
-  const who = el('select', {}, team.map((a) => new Option(a.running ? a.name : `${a.name} (${t('remote.away')})`, a.id)));
-  const kind = el('select', {}, new Option(t('remote.artifactKindLocal'), 'local'), new Option(t('remote.artifactKindOnline'), 'online'));
-  const text = el('textarea', { rows: 6, placeholder: t('remote.artifactPlaceholder') });
-  const send = el('button', { type: 'submit', class: 'primary', text: t('remote.askAgent') });
-  const form = el(
-    'form',
-    {
-      class: 'agent-form',
-      onsubmit: async (ev) => {
-        ev.preventDefault();
-        if (!text.value.trim()) {
-          text.focus();
-          return toast(t('remote.err.empty'), true);
-        }
-        send.disabled = true;
-        const result = await act('/api/artifacts/create', { agentId: who.value, kind: kind.value, text: text.value.trim() }, t('remote.artifactAsked', { name: who.selectedOptions[0]?.textContent || '' }));
-        send.disabled = false;
-        if (!result.error) go({ name: 'agent', id: who.value }, { replace: true });
-      },
-    },
-    field(t('remote.artifactWho'), who),
-    field(t('remote.artifactKind'), kind, t('remote.artifactKindHint')),
-    field(t('remote.artifactWhat'), text),
-    el('div', { class: 'form-actions' }, el('button', { type: 'button', text: t('form.cancel'), onclick: () => history.back() }), send),
-  );
-  view.replaceChildren(form);
-  text.focus();
-}
-
-// ---------- Tela: notas do escritório ----------
-// A mesma lista de notas do painel do escritório no app: cada nota com quem escreveu.
-// Toque numa nota para editar. Salva sozinho um pouco depois de você parar de digitar;
-// o texto que chega do Mac não sobrescreve o que você ainda não salvou.
-
-const NOTES_SAVE_MS = 800;
-let notesDom = null; // { cwd, noteId, text, status, dirty, timer } com uma nota aberta; { cwd, list } na lista
-
-const noteTitle = (note) => (note?.text || '').split('\n').find((l) => l.trim())?.replace(/^#+\s*/, '').trim() || t('remote.notesUntitled');
-
-function renderNotes() {
-  if (!isTab('notes')) return;
-  flushNotes();
-  notesDom = { cwd: route.cwd, list: true };
-  view.replaceChildren(el('div', { class: 'empty', text: '…' }));
-}
-
-function paintNoteList(dom, notes) {
-  const add = el('button', { type: 'button', class: 'note-new', text: `+ ${t('remote.notesNew')}`, onclick: () => openNote(dom.cwd, null, '') });
-  const items = notes.map((n) =>
-    el(
-      'button',
-      { type: 'button', class: 'note-row', onclick: () => openNote(dom.cwd, n.id, n.text) },
-      el('span', { class: 'note-row-title', text: noteTitle(n) }),
-      el('span', { class: 'note-row-meta', text: `${n.authorName} · ${new Date(n.updatedAt).toLocaleDateString()}` }),
-    ),
-  );
-  view.replaceChildren(el('div', { class: 'notes' }, add, ...(items.length ? items : [el('div', { class: 'empty', text: t('remote.notesEmpty') })])));
-}
-
-function openNote(cwd, noteId, value) {
-  const text = el('textarea', { class: 'notes-text', placeholder: t('remote.notesPlaceholder') });
-  text.value = value;
-  const status = el('div', { class: 'notes-status' });
-  const dom = { cwd, noteId, text, status, dirty: false, timer: null };
-  const back = el('button', {
-    type: 'button',
-    class: 'note-back',
-    text: `‹ ${t('remote.notes')}`,
-    onclick: async () => {
-      if (dom.dirty) await saveNotes(dom);
-      renderNotes();
-      loadNotes();
-    },
-  });
-  text.addEventListener('input', () => {
-    dom.dirty = true;
-    status.textContent = t('remote.notesSaving');
-    clearTimeout(dom.timer);
-    dom.timer = setTimeout(() => saveNotes(dom), NOTES_SAVE_MS);
-  });
-  text.addEventListener('blur', () => flushNotes());
-  notesDom = dom;
-  view.replaceChildren(el('div', { class: 'notes' }, back, text, status));
-  if (!noteId) text.focus();
-}
-
-async function loadNotes() {
-  const dom = notesDom;
-  if (!dom || !isTab('notes')) return;
-  const data = await api('/api/notes/get', { cwd: dom.cwd });
-  if (notesDom !== dom || dom.dirty) return;
-  if (data.error) return toast(t(`remote.err.${data.error}`), true);
-  const notes = data.notes || [];
-  if (dom.list) return paintNoteList(dom, notes);
-  if (!dom.noteId) return;
-  const note = notes.find((n) => n.id === dom.noteId);
-  if (!note) {
-    // Apagaram a nota no Mac: volta para a lista.
-    notesDom = { cwd: dom.cwd, list: true };
-    return paintNoteList(notesDom, notes);
-  }
-  if (dom.text.value !== note.text) dom.text.value = note.text;
-}
-
-async function saveNotes(dom) {
-  clearTimeout(dom.timer);
-  dom.timer = null;
-  if (!dom.dirty) return;
-  dom.dirty = false;
-  const result = await api('/api/notes', { cwd: dom.cwd, id: dom.noteId || '', text: dom.text.value });
-  if (result.error) {
-    dom.dirty = true;
-    toast(t(`remote.err.${result.error}`), true);
-    dom.status.textContent = '';
-    return;
-  }
-  if (result.id) dom.noteId = result.id;
-  if (!dom.dirty) dom.status.textContent = t('remote.notesSaved');
-}
-
-// Saiu da tela ou do campo com algo por salvar: salva agora.
-function flushNotes() {
-  if (notesDom?.dirty) saveNotes(notesDom);
-}
-
 // ---------- Tela: contratar e editar agente ----------
 // Os mesmos campos da aba Identidade e Cérebro do app. Pasta, worktree e bloqueios ficam
 // no Mac: o agente novo entra num escritório que já existe.
@@ -1612,7 +1064,7 @@ async function loadForm(id) {
   const [options, profile] = await Promise.all([api('/api/form'), id ? api(`/api/agents/${encodeURIComponent(id)}/profile`) : null]);
   if (route.name !== 'form' || route.id !== id) return;
   if (options.error || profile?.error) {
-    if (profile?.error === 'notFound') return go({ name: 'offices' });
+    if (profile?.error === 'notFound') return go({ name: 'home' });
     return view.replaceChildren(el('div', { class: 'empty', text: t(`remote.err.${options.error || profile.error}`) }));
   }
   const look = profile?.appearance || (typeof HabblaudAvatar !== 'undefined' ? HabblaudAvatar.randomAppearance() : null);
@@ -1815,14 +1267,14 @@ async function loadPush() {
   }
   if (next !== pushState) {
     pushState = next;
-    renderOffices();
+    renderHome();
   }
 }
 
 async function enablePush() {
   if (pushBusy) return;
   pushBusy = true;
-  renderOffices();
+  renderHome();
   try {
     // First thing in the tap: iOS only asks for permission inside a user gesture.
     const permission = await Notification.requestPermission();
@@ -1848,7 +1300,7 @@ async function enablePush() {
     toast(t('remote.pushFailed'), true);
   } finally {
     pushBusy = false;
-    renderOffices();
+    renderHome();
   }
 }
 
@@ -1859,7 +1311,7 @@ async function disablePush() {
   await sub?.unsubscribe().catch(() => {});
   pushEndpoint = '';
   pushState = 'off';
-  renderOffices();
+  renderHome();
 }
 
 const testPush = () => act('/api/push/test', { endpoint: pushEndpoint }, t('remote.pushTestSent'));
@@ -1892,6 +1344,600 @@ function buildStamp() {
   return el('div', { class: 'build-stamp', text: t('remote.build', { time: build?.commit ? `${time} · ${build.commit}` : time }) });
 }
 
+// ---------- Side menu ----------
+// The office (switch it here), the team, and every extension the computer runs: the ones with a
+// phone screen open it, the others show as "only on the computer". A search finds one fast.
+
+let drawerOpen = false;
+let officesOpen = false;
+let drawerQuery = '';
+let drawerSearch = null; // the search field, kept so the keyboard stays up while typing
+const summaries = new Map(); // extension id -> short text from its summary()
+
+const ICON_MENU = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M4 7h16M4 12h16M4 17h16"/></svg>';
+navBtn.innerHTML = `${ICON_MENU}<span class="nav-dot hidden"></span>`;
+
+// The dot on the menu button: someone in any office is waiting for you.
+function paintNavDot() {
+  navBtn.querySelector('.nav-dot')?.classList.toggle('hidden', !state?.agents.some(needsYou));
+}
+
+function openDrawer() {
+  if (drawerOpen) return;
+  drawerOpen = true;
+  officesOpen = false;
+  drawerQuery = '';
+  drawerSearch = null;
+  document.body.classList.add('drawer-open');
+  paintDrawer();
+  drawerEl.classList.remove('hidden');
+  requestAnimationFrame(() => drawerEl.classList.add('open'));
+  refreshSummaries();
+}
+
+function closeDrawer() {
+  if (!drawerOpen) return;
+  drawerOpen = false;
+  document.body.classList.remove('drawer-open');
+  drawerEl.classList.remove('open');
+  drawerEl.classList.add('hidden');
+}
+
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && drawerOpen) closeDrawer();
+});
+
+function extIcon(item, cls = 'ext-icon') {
+  const box = el('span', { class: cls, 'aria-hidden': 'true' });
+  if (item.iconData) box.append(el('img', { src: item.iconData, alt: '' }));
+  else box.textContent = item.icon || (item.name || '?').slice(0, 1).toUpperCase();
+  return box;
+}
+
+function drawerOffice() {
+  const cwds = officeCwds();
+  const waitingIn = (cwd) => agentsIn(cwd).filter(needsYou).length;
+  const head = el(
+    'button',
+    { type: 'button', class: 'office-switch', 'aria-expanded': String(officesOpen), onclick: () => ((officesOpen = !officesOpen), paintDrawer()) },
+    el('span', { class: 'office-mark', text: (officeLabel(currentCwd) || '?').slice(0, 2).toLowerCase() }),
+    el(
+      'span',
+      { class: 'office-switch-text' },
+      el('span', { class: 'office-switch-name', text: officeLabel(currentCwd) || t('remote.noOffices') }),
+      el('span', { class: 'office-switch-sub', text: t('remote.officeSub', { count: currentCwd ? agentsIn(currentCwd).length : 0 }) }),
+    ),
+    cwds.length > 1 ? el('span', { class: 'office-switch-caret', text: officesOpen ? '▴' : '▾' }) : null,
+  );
+  const list =
+    officesOpen && cwds.length > 1
+      ? el(
+          'div',
+          { class: 'office-list' },
+          cwds.map((cwd) =>
+            el(
+              'button',
+              { type: 'button', class: `drawer-item${cwd === currentCwd ? ' on' : ''}`, onclick: () => switchOffice(cwd) },
+              el('span', { class: 'drawer-label', text: officeLabel(cwd) }),
+              waitingIn(cwd) ? el('span', { class: 'count urgent', text: String(waitingIn(cwd)) }) : el('span', { class: 'count', text: String(agentsIn(cwd).length) }),
+            ),
+          ),
+        )
+      : null;
+  return [head, list];
+}
+
+function drawerExtensions() {
+  const items = orderedExtensions();
+  const q = drawerQuery.trim().toLowerCase();
+  const shown = items.filter((x) => !q || x.name.toLowerCase().includes(q));
+  if (!drawerSearch) {
+    drawerSearch = el('input', { type: 'search', placeholder: t('remote.searchExtensions'), 'aria-label': t('remote.searchExtensions'), autocomplete: 'off' });
+    drawerSearch.addEventListener('input', () => {
+      drawerQuery = drawerSearch.value;
+      paintDrawer();
+    });
+  }
+  const row = (x) => {
+    const on = route.name === 'ext' && route.id === x.id;
+    if (!x.phone)
+      return el(
+        'div',
+        { class: 'drawer-item ext off' },
+        extIcon(x),
+        el('span', { class: 'drawer-text' }, el('span', { class: 'drawer-label', text: x.name }), el('span', { class: 'drawer-sub', text: t('remote.desktopOnly') })),
+      );
+    const sub = summaries.get(x.id);
+    return el(
+      'button',
+      { type: 'button', class: `drawer-item ext${on ? ' on' : ''}`, onclick: () => go({ name: 'ext', id: x.id }, { replace: isTopScreen(route) && route.name !== 'home' }) },
+      extIcon(x),
+      el('span', { class: 'drawer-text' }, el('span', { class: 'drawer-label', text: x.name }), sub ? el('span', { class: `drawer-sub${sub.hot ? ' hot' : ''}`, text: sub.text }) : null),
+    );
+  };
+  return el(
+    'section',
+    { class: 'drawer-exts' },
+    el('h2', { text: `${t('remote.extensions')} · ${items.length}` }),
+    items.length > 5 ? el('label', { class: 'drawer-search' }, drawerSearch) : null,
+    shown.length ? shown.map(row) : el('p', { class: 'muted drawer-none', text: items.length ? t('remote.noExtensionMatch') : t('remote.noExtensions') }),
+  );
+}
+
+function paintDrawer() {
+  if (!drawerOpen) return;
+  const hadFocus = document.activeElement === drawerSearch;
+  const waiting = state ? agentsIn(currentCwd).filter(needsYou).length : 0;
+  const onHome = route.name === 'home';
+  const scrim = el('button', { type: 'button', class: 'drawer-scrim', 'aria-label': t('remote.closeMenu'), onclick: closeDrawer });
+  const aside = el(
+    'aside',
+    { class: 'drawer-panel', 'aria-label': t('remote.sideMenu') },
+    el(
+      'div',
+      { class: 'drawer-head' },
+      el('div', { class: 'drawer-office' }, drawerOffice(), el('button', { type: 'button', class: 'drawer-close', 'aria-label': t('remote.closeMenu'), onclick: closeDrawer, text: '✕' })),
+      el(
+        'button',
+        { type: 'button', class: `drawer-item${onHome ? ' on' : ''}`, onclick: () => go({ name: 'home' }) },
+        el('span', { class: 'drawer-glyph', text: '👥' }),
+        el('span', { class: 'drawer-label', text: t('remote.team') }),
+        waiting ? el('span', { class: 'count urgent', text: String(waiting) }) : el('span', { class: 'count', text: String(state ? agentsIn(currentCwd).length : 0) }),
+      ),
+    ),
+    el('div', { class: 'drawer-body' }, drawerExtensions()),
+    el(
+      'div',
+      { class: 'drawer-foot' },
+      el(
+        'button',
+        { type: 'button', class: `drawer-item${route.name === 'manage' ? ' on' : ''}`, onclick: () => go({ name: 'manage' }) },
+        el('span', { class: 'drawer-glyph', text: '⊞' }),
+        el('span', { class: 'drawer-label', text: t('remote.manageExtensions') }),
+      ),
+      buildStamp(),
+    ),
+  );
+  const body = drawerEl.querySelector('.drawer-body');
+  const scroll = body ? body.scrollTop : 0;
+  drawerEl.replaceChildren(scrim, aside);
+  aside.querySelector('.drawer-body').scrollTop = scroll;
+  if (hadFocus && drawerSearch.isConnected) drawerSearch.focus();
+}
+
+// ---------- Extensions ----------
+// The computer sends the list of extensions it runs. One with a phone.js gets a screen here:
+// the phone downloads the file (only when it changed), runs it, and phone.js registers with
+// MiniOfficePhone.extension({ render, summary, agentActions }). See WRITING-EXTENSIONS.md.
+
+let extList = []; // [{ id, name, description, icon, iconData, phone, official }]
+const extUi = new Map(); // id -> { hash, def, strings, css, error }
+let registering = null; // the entry a phone.js that is loading registers into
+let scriptQueue = Promise.resolve();
+let extSession = null; // the open extension screen: { id, listeners, leave }
+
+window.MiniOfficePhone = {
+  version: 1,
+  extension(def) {
+    if (registering && def && typeof def === 'object') registering.def = def;
+  },
+};
+
+const ORDER_KEY = 'mini-office-ext-order';
+const extOrder = () => storage((s) => JSON.parse(s.getItem(ORDER_KEY) || '[]')) || [];
+
+// The menu's order: the one picked in Manage, then the rest by name; phone screens first.
+function orderedExtensions() {
+  const order = extOrder();
+  const at = (id) => (order.includes(id) ? order.indexOf(id) : 1e6);
+  return [...extList].sort((a, b) => Number(b.phone) - Number(a.phone) || at(a.id) - at(b.id) || a.name.localeCompare(b.name));
+}
+
+function saveOrder(ids) {
+  storage((s) => s.setItem(ORDER_KEY, JSON.stringify(ids)));
+}
+
+let extListBusy = null;
+async function loadExtensions() {
+  if (extListBusy) return extListBusy;
+  extListBusy = (async () => {
+    const res = await api('/api/extensions');
+    if (res.error) return;
+    extList = res.items || [];
+    for (const id of [...extUi.keys()]) if (!extList.some((x) => x.id === id && x.phone)) dropExtUi(id);
+    await Promise.all(extList.filter((x) => x.phone).map((x) => loadExtUi(x.id)));
+    if (drawerOpen) {
+      paintDrawer();
+      refreshSummaries();
+    }
+    if (route.name === 'manage') renderManage();
+    if (route.name === 'ext') {
+      if (!extList.some((x) => x.id === route.id)) go({ name: 'home' }, { replace: true });
+      else if (extSession?.stale) go(route, { push: false });
+    }
+  })();
+  try {
+    return await extListBusy;
+  } finally {
+    extListBusy = null;
+  }
+}
+
+function dropExtUi(id) {
+  const entry = extUi.get(id);
+  entry?.css?.remove();
+  extUi.delete(id);
+}
+
+// Downloads phone.js (and phone.css) when the computer has a newer one, and runs it.
+async function loadExtUi(id) {
+  const had = extUi.get(id);
+  const res = await api('/api/extensions/ui', { id, have: had?.hash || '' });
+  if (res.error) {
+    if (had) dropExtUi(id);
+    return null;
+  }
+  if (had && had.hash === res.hash) return had;
+  if (had) dropExtUi(id);
+  const entry = { hash: res.hash, def: null, strings: res.files.strings || {}, css: null, error: null };
+  if (res.files.css) {
+    entry.css = el('link', { rel: 'stylesheet', href: URL.createObjectURL(new Blob([res.files.css], { type: 'text/css' })) });
+    document.head.append(entry.css);
+  }
+  // One phone.js runs at a time: each registers into the entry that is loading.
+  const run = scriptQueue.then(async () => {
+    registering = entry;
+    try {
+      await runScript(res.files.js);
+    } finally {
+      registering = null;
+    }
+  });
+  scriptQueue = run.catch(() => {});
+  await run;
+  if (!entry.def) entry.error = 'noRegister';
+  extUi.set(id, entry);
+  if (route.name === 'ext' && route.id === id && extSession) extSession.stale = true;
+  return entry;
+}
+
+// Like the loader: the page's CSP only runs scripts from Blob URLs.
+function runScript(code) {
+  return new Promise((resolve) => {
+    const s = document.createElement('script');
+    s.src = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+    s.onload = s.onerror = () => {
+      URL.revokeObjectURL(s.src);
+      s.remove();
+      resolve();
+    };
+    document.body.append(s);
+  });
+}
+
+// Events an extension sends (ctx.send, ctx.remote.broadcast) go to its open screen. '*' is the
+// app itself: 'agents' when the team changed, 'connected' after the phone reconnects.
+function extEvent(id, topic, payload) {
+  const session = extSession;
+  if (!session || (id !== '*' && id !== session.id)) return;
+  for (const [name, fn] of session.listeners) {
+    if (name !== topic) continue;
+    try {
+      fn(payload);
+    } catch (err) {
+      console.warn(`[ext:${session.id}]`, err);
+    }
+  }
+}
+
+function leaveExt() {
+  const session = extSession;
+  extSession = null;
+  if (!session) return;
+  for (const fn of session.leave) {
+    try {
+      fn();
+    } catch {}
+  }
+}
+
+const extName = (id) => extList.find((x) => x.id === id)?.name || id;
+
+function format(text, vars) {
+  return vars ? String(text).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m)) : String(text);
+}
+
+function errorText(res) {
+  const code = res?.error || 'failed';
+  const own = t(`remote.err.${code}`);
+  return own === `remote.err.${code}` ? t('remote.err.failed') : own;
+}
+
+// What an extension's phone.js gets. session: the open screen (null for summary/agentActions).
+function extApi(id, session, cwd = null) {
+  const entry = extUi.get(id);
+  const live = () => !session || extSession === session;
+  const r = session ? route : null;
+  const office = cwd || r?.cwd || currentCwd;
+  const api_ = {
+    id,
+    office,
+    officeName: (cwd = office) => officeLabel(cwd),
+    offices: () => officeCwds().map((cwd) => ({ cwd, name: officeLabel(cwd) })),
+    view: r?.view || '',
+    params: r?.params || {},
+    root: view,
+    t: (key, vars) => format(entry?.strings[key] ?? key, vars),
+    lang: document.documentElement.lang || 'en',
+    // Calls the extension on the computer (ctx.remote.handle, else ctx.handle). Throws an Error
+    // with .code when the call failed; what the handler returns comes back as is.
+    async call(name, ...args) {
+      const res = await api('/api/extensions/call', { id, name, args });
+      if (res.error) throw Object.assign(new Error(errorText(res)), { code: res.error, detail: res.detail || '' });
+      return res.value;
+    },
+    on(topic, fn) {
+      if (session) session.listeners.push([String(topic), fn]);
+    },
+    onLeave(fn) {
+      if (session) session.leave.push(fn);
+    },
+    live,
+    // Screens inside the extension: go('card', { id }) opens one (back returns), replace() swaps it.
+    go: (name, params = {}) => go({ name: 'ext', id, cwd: office, view: String(name || ''), params }),
+    replace: (name, params = {}) => go({ name: 'ext', id, cwd: office, view: String(name || ''), params }, { replace: true }),
+    back: () => history.back(),
+    setTitle: (text) => live() && (titleEl.textContent = String(text ?? '')),
+    action: (opts) => live() && setHeaderAction(opts ? { label: opts.label, icon: opts.icon || '+', onclick: opts.onclick } : null),
+    // The screen without the side padding (a page in a frame, a map...).
+    fullBleed: (on = true) => live() && view.classList.toggle('full-bleed', !!on),
+    me: () => ({ ...(state?.me || {}) }),
+    agents: (cwd = office) => (state?.agents || []).filter((a) => !cwd || a.cwd === cwd),
+    agent: (agentId) => agentById(agentId) || null,
+    agentDetail: async (agentId) => {
+      const res = await api(`/api/agents/${encodeURIComponent(agentId)}`);
+      return res.error ? null : res;
+    },
+    openAgent: (agentId) => go({ name: 'agent', id: agentId }),
+    // A request to the agent, as if typed in its chat.
+    message: async (agentId, text) => {
+      const res = await api(`/api/agents/${encodeURIComponent(agentId)}/message`, { text: String(text || '') });
+      if (res.error) throw Object.assign(new Error(errorText(res)), { code: res.error });
+      return res;
+    },
+    toast: (text, error = false) => toast(String(text), error),
+    errorText: (err) => (err?.message ? err.message : errorText(err)),
+    confirm: (text) => window.confirm(String(text)),
+    // DOM helpers and pieces of the app's look (see the classes in WRITING-EXTENSIONS.md).
+    el,
+    fill,
+    field,
+    spinner,
+    empty: (text) => el('div', { class: 'empty', text }),
+    richText: (text) => richText(String(text || '')),
+    avatar: (appearance) => avatar(appearance),
+    timeAgo: (iso) => timeAgo(iso),
+    shortTokens: (n) => shortTokens(Number(n) || 0),
+  };
+  return api_;
+}
+
+function timeAgo(iso) {
+  const at = Date.parse(iso || '');
+  if (!Number.isFinite(at)) return '';
+  const min = Math.round((Date.now() - at) / 60000);
+  if (min < 1) return t('remote.justNow');
+  if (min < 60) return t('remote.minAgo', { n: min });
+  const h = Math.round(min / 60);
+  if (h < 24) return t('remote.hAgo', { n: h });
+  return new Date(at).toLocaleDateString(undefined, { dateStyle: 'short' });
+}
+
+async function openExt(r) {
+  const session = { id: r.id, listeners: [], leave: [], stale: false };
+  extSession = session;
+  if (r.cwd && r.cwd !== currentCwd && officeCwds().includes(r.cwd)) setOffice(r.cwd);
+  titleEl.textContent = extName(r.id);
+  view.replaceChildren(spinner());
+  const entry = extUi.get(r.id) || (await loadExtUi(r.id));
+  if (extSession !== session) return;
+  if (!entry?.def?.render) {
+    const item = extList.find((x) => x.id === r.id);
+    return fill(view, el('div', { class: 'empty', text: item && !item.phone ? t('remote.desktopOnly') : t('remote.extFailed') }));
+  }
+  try {
+    await entry.def.render(extApi(r.id, session));
+  } catch (err) {
+    console.warn(`[ext:${r.id}] render`, err);
+    if (extSession === session) fill(view, el('div', { class: 'empty', text: t('remote.extFailed') }), el('pre', { class: 'ext-error', text: String(err?.message || err) }));
+  }
+}
+
+// The short line under each extension in the menu ("2 to review").
+async function refreshSummaries() {
+  await Promise.all(
+    extList
+      .filter((x) => x.phone && extUi.get(x.id)?.def?.summary)
+      .map(async (x) => {
+        try {
+          const out = await extUi.get(x.id).def.summary(extApi(x.id, null));
+          const text = typeof out === 'string' ? out : out?.text;
+          if (text) summaries.set(x.id, { text: String(text).slice(0, 60), hot: !!out?.hot });
+          else summaries.delete(x.id);
+        } catch {
+          summaries.delete(x.id);
+        }
+      }),
+  );
+  paintDrawer();
+}
+
+// Buttons the extensions put above the agent's message box (ext agentActions(ext, agent)).
+async function agentShortcuts(a, box) {
+  const lists = await Promise.all(
+    orderedExtensions()
+      .filter((x) => x.phone && extUi.get(x.id)?.def?.agentActions)
+      .map(async (x) => {
+        try {
+          const list = await extUi.get(x.id).def.agentActions(extApi(x.id, null, a.cwd), { ...a });
+          return (Array.isArray(list) ? list : []).slice(0, 6).map((b) => ({ ...b, ext: x.id }));
+        } catch {
+          return [];
+        }
+      }),
+  );
+  const buttons = lists.flat().filter((b) => b && b.label && typeof b.onclick === 'function');
+  if (!box.isConnected) return;
+  fill(
+    box,
+    buttons.map((b) =>
+      el('button', {
+        type: 'button',
+        class: `shortcut${b.tone ? ` ${b.tone}` : ''}`,
+        title: extName(b.ext),
+        onclick: async (ev) => {
+          ev.currentTarget.disabled = true;
+          try {
+            await b.onclick();
+          } catch (err) {
+            toast(err?.message || t('remote.err.failed'), true);
+          } finally {
+            if (ev.currentTarget) ev.currentTarget.disabled = false;
+          }
+        },
+        text: String(b.label).slice(0, 40),
+      }),
+    ),
+  );
+  box.classList.toggle('hidden', !buttons.length);
+  const stick = nearBottom();
+  rootStyle.setProperty('--shortcuts-h', buttons.length ? `${box.offsetHeight}px` : '0px');
+  if (stick) window.scrollTo(0, document.documentElement.scrollHeight);
+}
+
+// ---------- Screen: manage extensions ----------
+// The order of the menu (up and down), what each one does, and adding more from a git repo,
+// like the store on the computer.
+
+let repoBox = null; // { input, result, picked, busy }
+
+function renderManage() {
+  if (route.name !== 'manage') return;
+  const items = orderedExtensions();
+  const move = (id, by) => {
+    const ids = orderedExtensions().map((x) => x.id);
+    const i = ids.indexOf(id);
+    const j = i + by;
+    if (i < 0 || j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    saveOrder(ids);
+    renderManage();
+  };
+  const phoneCount = items.filter((x) => x.phone).length;
+  const rows = items.map((x, i) =>
+    el(
+      'div',
+      { class: `manage-row${x.phone ? '' : ' off'}` },
+      extIcon(x, 'ext-icon big'),
+      el(
+        'div',
+        { class: 'manage-text' },
+        el('div', { class: 'manage-name' }, el('span', { text: x.name }), x.official ? el('span', { class: 'prof', text: t('remote.official') }) : null),
+        el('div', { class: 'manage-desc', text: x.description || '' }),
+        x.phone ? null : el('div', { class: 'manage-off', text: t('remote.desktopOnly') }),
+      ),
+      x.phone
+        ? el(
+            'div',
+            { class: 'manage-move' },
+            el('button', { type: 'button', class: 'small', 'aria-label': t('remote.moveUp'), disabled: i === 0, onclick: () => move(x.id, -1), text: '↑' }),
+            el('button', { type: 'button', class: 'small', 'aria-label': t('remote.moveDown'), disabled: i >= phoneCount - 1, onclick: () => move(x.id, 1), text: '↓' }),
+          )
+        : null,
+    ),
+  );
+  fill(view, el('p', { class: 'muted manage-hint', text: t('remote.manageHint') }), items.length ? rows : el('div', { class: 'empty', text: t('remote.noExtensions') }), repoSection());
+}
+
+function repoSection() {
+  if (!repoBox) {
+    const input = el('input', { type: 'text', placeholder: t('remote.repoPlaceholder'), autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+    repoBox = { input, result: null, picked: new Set(), busy: false, open: false };
+  }
+  const box = repoBox;
+  if (!box.open)
+    return el('button', { type: 'button', class: 'repo-add', onclick: () => ((box.open = true), renderManage(), box.input.focus()), text: `+ ${t('remote.addFromRepo')}` });
+  const look = async () => {
+    if (!box.input.value.trim() || box.busy) return;
+    box.busy = true;
+    renderManage();
+    const res = await api('/api/extensions/preview', { repo: box.input.value.trim() });
+    box.busy = false;
+    if (res.error) {
+      box.result = null;
+      toast(storeError(res), true);
+    } else {
+      box.result = res;
+      box.picked = new Set(res.items.filter((x) => !x.error && !x.sameSource).map((x) => x.subdir));
+    }
+    renderManage();
+  };
+  const install = async () => {
+    if (!box.picked.size || box.busy) return;
+    box.busy = true;
+    renderManage();
+    const res = await api('/api/extensions/install', { repo: box.input.value.trim(), subdirs: [...box.picked] });
+    box.busy = false;
+    if (res.error) toast(storeError(res), true);
+    else if (res.errors?.length) toast(res.errors.map((e) => `${e.subdir || e.id}: ${storeError(e)}`).join('\n'), true);
+    else {
+      toast(t('remote.repoInstalled', { count: res.installed.length }));
+      repoBox = null;
+    }
+    await loadExtensions();
+    renderManage();
+  };
+  const found = box.result
+    ? el(
+        'div',
+        { class: 'repo-found' },
+        box.result.items.map((x) => {
+          const check = el('input', { type: 'checkbox', disabled: !!x.error });
+          check.checked = box.picked.has(x.subdir);
+          check.addEventListener('change', () => (check.checked ? box.picked.add(x.subdir) : box.picked.delete(x.subdir)));
+          return el(
+            'label',
+            { class: 'check-row repo-item' },
+            check,
+            el(
+              'span',
+              {},
+              el('strong', { text: x.name }),
+              x.installed ? el('span', { class: 'muted', text: ` · ${t('remote.repoAlready')}` }) : null,
+              el('span', { class: 'manage-desc', text: x.error || x.description || '' }),
+            ),
+          );
+        }),
+        el('p', { class: 'muted', text: t('remote.repoWarning') }),
+        el('button', { type: 'button', class: 'primary', disabled: box.busy || undefined, onclick: install, text: box.busy ? '…' : t('remote.repoInstall') }),
+      )
+    : null;
+  return el(
+    'section',
+    { class: 'card repo-box' },
+    field(t('remote.addFromRepo'), box.input, t('remote.repoHint')),
+    el('div', { class: 'form-actions' }, el('button', { type: 'button', onclick: () => ((repoBox = null), renderManage()), text: t('form.cancel') }), el('button', { type: 'button', class: box.result ? '' : 'primary', disabled: box.busy || undefined, onclick: look, text: box.busy && !box.result ? '…' : t('remote.repoLook') })),
+    found,
+  );
+}
+
+// The store's error texts, the same the computer shows.
+function storeError(res) {
+  const key = `extensions.error.${res.error}`;
+  const text = t(key, { detail: res.detail || '' });
+  return text === key ? t('extensions.error', { detail: res.detail || res.error }) : text;
+}
+
 // ---------- Início ----------
 
 // Conectou (ou reconectou). Na primeira vez, pega os textos e monta a tela.
@@ -1903,16 +1949,13 @@ async function onReady() {
   strings = { ...strings, ...hello.i18n.strings };
   document.documentElement.lang = hello.i18n.lang;
   speechLang = hello.i18n.lang;
-  const [agentsTab, boardTab, notesTab, artifactsTab] = tabsEl.querySelectorAll('button');
-  agentsTab.textContent = t('remote.agents');
-  boardTab.textContent = t('remote.tasks');
-  notesTab.textContent = t('remote.notes');
-  if (artifactsTab) artifactsTab.textContent = t('remote.artifacts');
   backBtn.setAttribute('aria-label', t('remote.back'));
-  addBtn.setAttribute('aria-label', t('form.newTitle'));
+  navBtn.setAttribute('aria-label', t('remote.openMenu'));
+  navBtn.title = t('remote.openMenu');
   // Opened from a notification tap (?agent=id): start on that agent, with the list behind it.
   const fromPush = new URLSearchParams(location.search).get('agent');
   history.replaceState(route, '', location.pathname);
+  await loadState();
   go(route, { push: false });
   if (fromPush) go({ name: 'agent', id: fromPush });
   refreshAll();
