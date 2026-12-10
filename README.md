@@ -874,6 +874,8 @@ falls back to an ad-hoc signature, which changes every build and makes macOS ask
 
 At the end, the script opens the packaged app in a temporary profile (`MINI_OFFICE_SMOKE=<folder>`),
 checks that the window and the hidden phone window loaded without errors and fails the build if not.
+`MINI_OFFICE_SKIP_SMOKE=1` skips this check. `update.sh` sets it, so updating doesnt run the UI test
+on the machine of whoever is updating.
 
 None of this makes the code impossible to read, only expensive. The real protection is the license.
 
@@ -930,7 +932,8 @@ Clicking "Update available" (or "Update now" in Settings → About) asks first, 
 terminal window running `./update.sh` in the repo the app was built from (`source.json`, written by
 `scripts/package.js`). It runs `git fetch origin`, switches to main from any branch
 (`git checkout -f -B main origin/main`), runs `git reset --hard origin/main`, `npm i` and
-`./build.sh --run`, which closes the app, builds, installs and reopens it. This throws away
+`./build.sh --run`, which closes the app, builds, installs and reopens it (without the UI test of
+the build). This throws away
 uncommitted changes and local commits on main in that repo. A production build updates with
 `--production`. On Windows, or when the repo can't be found, the app only explains how to update by
 hand. You can also run `./update.sh` yourself from the repo folder.

@@ -76,5 +76,8 @@ npm i || fail "npm install failed (see above)."
 echo
 
 # build.sh closes the app, builds, installs and reopens it, here in this window.
+# No UI test here: it opens the app in a test profile, and that is for whoever changes the code,
+# not for whoever is updating (scripts/package.js).
+export MINI_OFFICE_SKIP_SMOKE=1
 exec "$DIR/build.sh" --run $EXTRA
 }

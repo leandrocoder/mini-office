@@ -8,6 +8,8 @@
 // Sem --production (build de dev) nada disso, a não ser a assinatura: o app lê a interface do
 // celular direto do src/remote/ui do repositório (ver dev.json abaixo e src/remote-ui.js).
 // Depois confere o app abrindo ele num perfil temporário (MINI_OFFICE_SMOKE).
+// MINI_OFFICE_SKIP_SMOKE=1 skips that check: update.sh sets it, so an update doesnt run the UI
+// test on the machine of whoever is updating (the test is for whoever changes the code).
 // Uso: npm run package (dev) ou npm run package:production
 const fs = require('fs');
 const os = require('os');
@@ -174,9 +176,10 @@ function smokeTest(appPath) {
     execFileSync('codesign', ['--verify', '--deep', '--strict', appPath], { stdio: 'inherit' });
   }
 
-  smokeTest(appPath);
+  const skipSmoke = process.env.MINI_OFFICE_SKIP_SMOKE === '1';
+  if (!skipSmoke) smokeTest(appPath);
   const kind = PRODUCTION ? 'produção: protegido, Fuses ligados' : 'dev: sem proteção, interface do celular lida do repositório';
-  console.log(`OK: ${path.relative(root, appPath)} (${kind}, teste de abertura passou)`);
+  console.log(`OK: ${path.relative(root, appPath)} (${kind}, ${skipSmoke ? 'opening test skipped' : 'teste de abertura passou'})`);
 })().catch((err) => {
   console.error(err.message || err);
   process.exit(1);
