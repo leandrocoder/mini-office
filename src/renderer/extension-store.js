@@ -1,7 +1,8 @@
 // Extensions, like VS Code's: the Extensions icon on the activity bar turns the side bar into the
 // list of extensions (search, Installed, Disabled, Problems); clicking one opens its details in the
-// center (icon, buttons, where it shows up, README). Installing from a folder and opening the
-// extensions folder are in the list header. Replaced the old Settings > Extensions tab.
+// center (icon, buttons, where it shows up, README). The list header installs from a git repo (one
+// extension or a repo with several; the official one is a click away) or from a folder, opens the
+// extensions folder and looks for updates. Replaced the old Settings > Extensions tab.
 //
 // Runs after extensions.js and uses ExtensionHost and the renderer's functions (t, OfficeHub...).
 
@@ -18,6 +19,9 @@ const ExtensionStore = (() => {
   let body = null; // the details screen body while open
   let readmeFor = null; // id whose README is loaded
   let readmeText = '';
+  let status = {}; // the repos' work: { busy, error, official }
+  // Install from a repo: the box under the header.
+  const repo = { open: false, input: '', busy: false, result: null, picked: new Set() };
 
   // Three squares and a loose one, like VS Code's extensions icon.
   const ICON_SVG =
@@ -178,8 +182,9 @@ const ExtensionStore = (() => {
     if (ext.version) top.append(el('span', 'store-item-version', ext.version));
     text.append(top, el('span', 'store-item-desc', ext.description || (ext.error ? ext.error.split('\n')[0] : '')));
     const meta = el('span', 'store-item-meta');
-    meta.append(el('span', '', ext.author || (ext.builtIn ? 'Mini Office' : '')));
-    if (ext.builtIn) meta.append(el('span', 'store-tag', t('extensions.builtIn')));
+    meta.append(el('span', '', ext.author || (ext.source?.official ? 'Mini Office' : '')));
+    if (ext.source?.official) meta.append(el('span', 'store-tag', t('store.official')));
+    if (ext.source?.update) meta.append(el('span', 'store-tag update', t('store.updateTag')));
     if (ext.error || ExtensionHost.windowError(ext.id)) meta.append(el('span', 'store-tag error', t('store.problem')));
     text.append(meta);
     item.append(text);
@@ -205,7 +210,7 @@ const ExtensionStore = (() => {
     if (installed.length || !all.length) groups.push(group(t('store.installed'), installed));
     if (disabled.length) groups.push(group(t('store.disabled'), disabled));
     if (broken.length) groups.push(group(t('store.problems'), broken));
-    if (!all.length) groups.push(el('p', 'hint store-none', query ? t('store.noMatch') : t('extensions.empty')));
+    if (!all.length) groups.push(el('p', 'hint store-none', query ? t('store.noMatch') : status.busy === 'official' ? t('store.status.official') : t('extensions.empty')));
     listBox.replaceChildren(...groups);
   }
 
@@ -232,12 +237,25 @@ const ExtensionStore = (() => {
     if (ext.version) title.append(el('span', 'store-detail-version', `v${ext.version}`));
     info.append(title);
     const meta = el('div', 'store-detail-meta');
-    meta.append(el('span', '', ext.author || (ext.builtIn ? 'Mini Office' : '')), el('span', 'store-id', ext.id));
-    if (ext.builtIn) meta.append(el('span', 'store-tag', t('extensions.builtIn')));
+    meta.append(el('span', '', ext.author || (ext.source?.official ? 'Mini Office' : '')), el('span', 'store-id', ext.id));
+    if (ext.source?.official) meta.append(el('span', 'store-tag', t('store.official')));
     info.append(meta);
     if (ext.description) info.append(el('p', 'store-detail-desc', ext.description));
 
     const actions = el('div', 'store-actions');
+    if (ext.source?.update) {
+      actions.append(
+        button('store-btn primary', t('store.update'), async () => {
+          if (!ext.source.official && !confirm(t('store.confirmUpdate', { name: ext.name }))) return;
+          const res = await act(() => window.api.extensions.update(ext.id));
+          if (!res?.error) {
+            readmeFor = null;
+            flash(t('store.updated', { name: ext.name }));
+            ExtensionHost.sync();
+          }
+        }),
+      );
+    }
     if (ext.valid) {
       actions.append(
         ext.enabled
@@ -248,7 +266,8 @@ const ExtensionStore = (() => {
     if (!ext.builtIn) {
       actions.append(
         button('store-btn danger', t('extensions.uninstall'), async () => {
-          if (!confirm(t('extensions.confirmUninstall', { name: ext.name }))) return;
+          const text = t('extensions.confirmUninstall', { name: ext.name });
+          if (!confirm(ext.source?.official ? `${text}\n\n${t('store.uninstallOfficial')}` : text)) return;
           const res = await act(() => window.api.extensions.uninstall(ext.id));
           if (!res?.error && !ExtensionHost.list().some((e) => e.id === ext.id)) selected = null;
         }),
@@ -266,7 +285,6 @@ const ExtensionStore = (() => {
     head.append(info);
     box.append(head);
 
-    if (ext.overrides) box.append(el('p', 'hint store-note', t('extensions.overrides')));
     const problem = ext.error || ExtensionHost.windowError(ext.id);
     if (problem) box.append(el('pre', 'store-error', problem));
 
@@ -302,10 +320,130 @@ const ExtensionStore = (() => {
 
     const foot = el('dl', 'store-facts');
     const fact = (k, v) => v && foot.append(el('dt', '', k), el('dd', '', v));
+    if (ext.source) fact(t('store.source'), repoLabel(ext.source));
     fact(t('store.folder'), ext.dir);
     fact(t('store.status'), ext.active ? t('store.running') : ext.enabled ? t('store.notRunning') : t('store.disabled'));
     box.append(foot);
     return box;
+  }
+
+  // Where an extension came from: "github.com/a/b › folder #branch".
+  function repoLabel(source) {
+    const url = source.url.replace(/^https?:\/\//, '').replace(/\.git$/, '');
+    return `${url}${source.subdir ? ` › ${source.subdir}` : ''}${source.ref ? ` #${source.ref}` : ''}`;
+  }
+
+  // ---------- Install from a repo ----------
+
+  async function findRepo(input) {
+    repo.input = input.trim();
+    if (!repo.input) return;
+    repo.busy = true;
+    repo.result = null;
+    flash('');
+    paintSide();
+    const res = await window.api.extensions.repoPreview(repo.input);
+    repo.busy = false;
+    if (res?.error) {
+      flash(ExtensionHost.errorText(res), true);
+    } else {
+      repo.result = res;
+      // Picked at first: the ones that are valid and not installed from this same place.
+      repo.picked = new Set(res.items.filter((x) => !x.error && !x.sameSource).map((x) => x.subdir));
+      if (!repo.picked.size && res.items.length === 1 && !res.items[0].error) repo.picked.add(res.items[0].subdir);
+    }
+    paintSide();
+  }
+
+  async function installPicked() {
+    const res = repo.result;
+    if (!res || !repo.picked.size) return;
+    if (!res.official && !confirm(t('extensions.trust'))) return;
+    repo.busy = true;
+    paintSide();
+    const out = await window.api.extensions.repoInstall(repo.input, [...repo.picked]);
+    repo.busy = false;
+    if (out?.error) {
+      flash(ExtensionHost.errorText(out), true);
+      return paintSide();
+    }
+    await ExtensionHost.sync();
+    const names = out.installed.map((id) => ExtensionHost.list().find((e) => e.id === id)?.name || id);
+    if (out.errors.length) flash(out.errors.map((e) => `${e.subdir || e.id}: ${ExtensionHost.errorText(e)}`).join('\n'), true);
+    else flash(t('store.repo.done', { names: names.join(', ') }));
+    if (!out.errors.length) Object.assign(repo, { open: false, result: null });
+    paintSide();
+    if (out.installed[0]) openDetails(out.installed[0]);
+  }
+
+  function repoBox() {
+    const box = el('div', 'store-repo');
+    const row = el('form', 'store-repo-row');
+    const input = el('input', 'store-search store-repo-input');
+    input.type = 'text';
+    input.spellcheck = false;
+    input.placeholder = t('store.repo.placeholder');
+    input.value = repo.input;
+    input.disabled = repo.busy;
+    const find = el('button', 'store-btn', t('store.repo.find'));
+    find.type = 'submit';
+    find.disabled = repo.busy;
+    row.append(input, find);
+    row.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      findRepo(input.value);
+    });
+    box.append(row);
+    const hint = el('p', 'hint store-repo-hint', t('store.repo.hint'));
+    const official = button('link store-repo-official', t('store.repo.official'), () => findRepo(status.official || ''));
+    official.disabled = repo.busy;
+    box.append(hint, official);
+    if (repo.busy) box.append(el('p', 'hint', t('store.repo.working')));
+    const res = repo.result;
+    if (res && !repo.busy) {
+      const list = el('div', 'store-repo-list');
+      for (const item of res.items) {
+        const label = el('label', `store-repo-item${item.error ? ' bad' : ''}`);
+        const check = el('input');
+        check.type = 'checkbox';
+        check.disabled = !!item.error;
+        check.checked = repo.picked.has(item.subdir);
+        check.addEventListener('change', () => {
+          if (check.checked) repo.picked.add(item.subdir);
+          else repo.picked.delete(item.subdir);
+          paintSide();
+        });
+        const text = el('span', 'store-repo-text');
+        const top = el('span', 'store-item-top');
+        top.append(el('span', 'store-item-name', item.name));
+        if (item.version) top.append(el('span', 'store-item-version', item.version));
+        if (item.installed) top.append(el('span', 'store-tag', item.sameSource ? t('store.repo.installed') : t('store.repo.replaces')));
+        text.append(top, el('span', 'store-item-desc', item.error ? ExtensionHost.errorText({ error: item.error.split(':')[0], detail: item.error.split(': ')[1] }) : item.description));
+        label.append(check, text);
+        list.append(label);
+      }
+      const go = button('store-btn primary', t('store.repo.install', { n: repo.picked.size }), installPicked);
+      go.disabled = !repo.picked.size;
+      box.append(list, go);
+    }
+    return box;
+  }
+
+  function statusLine() {
+    if (status.busy === 'official') return el('p', 'hint store-status', t('store.status.official'));
+    if (status.busy === 'check') return el('p', 'hint store-status', t('store.status.check'));
+    if (status.error) return el('p', 'store-status error', ExtensionHost.errorText(status.error));
+    return null;
+  }
+
+  async function checkUpdates() {
+    flash('');
+    const res = await window.api.extensions.checkUpdates();
+    await ExtensionHost.sync();
+    const n = res.updated.length + res.installed.length;
+    if (res.errors.length) flash(ExtensionHost.errorText(res.errors[0]), true);
+    else if (res.available.length) flash(t('store.updatesAvailable', { n: res.available.length }));
+    else flash(n ? t('store.updatedN', { n }) : t('store.upToDate'));
   }
 
   // ---------- Side bar list ----------
@@ -333,6 +471,15 @@ const ExtensionStore = (() => {
     head.append(
       el('span', 'store-side-title', t('extensions.title')),
       headerButton(
+        '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.5" /><circle cx="4.5" cy="12.5" r="1.5" /><circle cx="11.5" cy="5.5" r="1.5" /><path d="M4.5 5v6M11.5 7c0 3-7 2-7 4" /></svg>',
+        t('store.repo.title'),
+        () => {
+          repo.open = !repo.open;
+          paintSide();
+          if (repo.open) sideEl.querySelector('.store-repo-input')?.focus();
+        },
+      ),
+      headerButton(
         '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" /></svg>',
         t('extensions.install'),
         installFromFolder,
@@ -345,9 +492,10 @@ const ExtensionStore = (() => {
       headerButton(
         '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3" /></svg>',
         t('store.refresh'),
-        () => ExtensionHost.sync(),
+        checkUpdates,
       ),
     );
+    head.querySelectorAll('.store-head-btn')[0].classList.toggle('on', repo.open);
     const search = el('input', 'store-search');
     search.type = 'search';
     search.placeholder = t('store.search');
@@ -359,8 +507,16 @@ const ExtensionStore = (() => {
       paintList(listBox); // only the list: the field keeps the focus
     });
     const flashEl = el('p', `store-flash hub-flash${flashError ? ' error' : ''}`, flashText);
-    sideEl.replaceChildren(head, search, flashEl, listBox);
+    sideEl.replaceChildren(...[head, repo.open ? repoBox() : null, search, statusLine(), flashEl, listBox].filter(Boolean));
     paintList(listBox);
+  }
+
+  // The repos' work (downloading the official extensions, looking for updates) shows on the list.
+  async function readStatus() {
+    const next = await window.api.extensions.status().catch(() => ({}));
+    const changed = JSON.stringify(next) !== JSON.stringify(status);
+    status = next;
+    if (changed) repaintSide();
   }
 
   // Repaints only the list when the search has the focus (keeps what is being typed).
@@ -429,6 +585,8 @@ const ExtensionStore = (() => {
 
   // List changed (installed, turned on/off, reload): repaint the list and the details.
   ExtensionHost.onChange(paint);
+  window.api.extensions.onChanged(readStatus);
+  readStatus();
   window.api.onI18n(() => setTimeout(paintSide, 0));
 
   paintSide();

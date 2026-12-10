@@ -128,7 +128,8 @@ function createStorage(file) {
 // services(ext) -> extra ctx fields from the app. lang() -> current language.
 // onChange() -> the list changed (to tell the window).
 function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, services = () => ({}), lang = () => FALLBACK_LANG, onChange = () => {} }) {
-  const loaded = new Map(); // id -> { dir, builtIn, manifest, catalogs, active, error, handlers, disposers, module }
+  const loaded = new Map(); // id -> { dir, builtIn, manifest, catalogs, active, error, handlers, disposers, module, rev }
+  let revs = 0; // each (re)load gets a new number: the window loads its part again when it changes
   // disabled: ids turned off. options: { [id]: { [place]: false } }, places where an extension
   // was hidden in Settings (view, palette, agentBar). A place not listed is shown.
   let state = { disabled: [], options: {} };
@@ -247,7 +248,7 @@ function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, servi
   // Reads the folders and starts everything that is on. Called once when the app opens.
   async function start() {
     for (const entry of discover().values()) {
-      const ext = { ...entry, catalogs: entry.manifest ? readCatalogs(entry.dir) : {}, active: false, handlers: new Map(), disposers: [] };
+      const ext = { ...entry, catalogs: entry.manifest ? readCatalogs(entry.dir) : {}, active: false, handlers: new Map(), disposers: [], rev: ++revs };
       ext.error = entry.error ? `${entry.error}${entry.detail ? `: ${entry.detail}` : ''}` : null;
       loaded.set(ext.id, ext);
       if (ext.manifest && isEnabled(ext.id)) await activate(ext);
@@ -265,7 +266,7 @@ function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, servi
       onChange();
       return { ok: true };
     }
-    const ext = { ...entry, catalogs: entry.manifest ? readCatalogs(entry.dir) : {}, active: false, handlers: new Map(), disposers: [] };
+    const ext = { ...entry, catalogs: entry.manifest ? readCatalogs(entry.dir) : {}, active: false, handlers: new Map(), disposers: [], rev: ++revs };
     ext.error = entry.error ? `${entry.error}${entry.detail ? `: ${entry.detail}` : ''}` : null;
     loaded.set(id, ext);
     if (ext.manifest && isEnabled(id)) await activate(ext);
@@ -286,7 +287,8 @@ function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, servi
   }
 
   // Copies the folder into userDir/<id>. Replaces an installed copy with the same id.
-  async function install(srcDir) {
+  // enable: false keeps it turned off if it was (an automatic update of a turned-off extension).
+  async function install(srcDir, { enable = true } = {}) {
     const src = path.resolve(srcDir);
     const { manifest, error, detail } = readManifest(src);
     if (error) return { error, detail };
@@ -299,10 +301,12 @@ function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, servi
       fs.mkdirSync(userDir, { recursive: true });
       fs.cpSync(src, dest, { recursive: true, filter: (f) => !/[\\/](node_modules|\.git)$/.test(f) || f === src });
     }
-    state.disabled = state.disabled.filter((x) => x !== manifest.id);
-    saveState();
+    if (enable) {
+      state.disabled = state.disabled.filter((x) => x !== manifest.id);
+      saveState();
+    }
     const res = await reload(manifest.id);
-    return res.error ? res : { ok: true, id: manifest.id };
+    return res.error ? { ...res, id: manifest.id } : { ok: true, id: manifest.id };
   }
 
   // Removes an installed one. A bundled one cannot be removed, only turned off; if an installed
@@ -367,6 +371,7 @@ function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, servi
       version: ext.manifest?.version || '',
       author: ext.manifest?.author || '',
       builtIn: ext.builtIn,
+      rev: ext.rev,
       overrides: !!ext.overrides,
       dir: ext.dir,
       valid: !!ext.manifest,

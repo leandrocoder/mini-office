@@ -275,11 +275,12 @@ item, and clicking the selected one again changes nothing. Below them comes one 
 at the bottom.
 
 With **Extensions** selected, the side bar lists the extensions: a search field and the groups
-**Installed**, **Disabled** and **Problems**, and on top buttons to install from a folder (copied to
-`<data>/extensions/<id>`), open the extensions folder and refresh the list. Clicking an extension
-opens its details in the center: icon, author, version, **Enable**/**Disable**, **Uninstall**,
-**Reload** after editing its files, **Show folder**, **Show in**, its README.md, folder and status.
-All of this works with the app open.
+**Installed**, **Disabled** and **Problems**, and on top buttons to install from a git repo, install
+from a folder (copied to `<data>/extensions/<id>`), open the extensions folder and look for updates.
+Clicking an extension opens its details in the center: icon, author, version, **Update** when there
+is one, **Enable**/**Disable**, **Uninstall**, **Reload** after editing its files, **Show folder**,
+**Show in**, its README.md, where it came from, folder and status. All of this works with the app
+open.
 
 The conversation shows only with **Employees** selected. Clicking an extension's icon opens its own
 screen, which takes the whole width, with its own side bar if it has one; a screen without one hides
@@ -289,17 +290,39 @@ picks where each extension appears: the side bar, the palette (⌘P) or the agen
 agent's name. Extensions run with the same access as the app, so only install ones you
 trust.
 
-Extensions bundled with the app live in `extensions/` (they can be turned off, not uninstalled). An
-installed copy with the same id replaces the bundled one. How to write one, and the full API, is in
-[extensions/README.md](extensions/README.md).
+### Where extensions come from
+
+The app has no extensions of its own. The official ones (Tasks, Notes, Artifacts, Workflows, Office
+map, Employee of the month) live in their own repo, [mini-office-extensions](https://github.com/leandrocoder/mini-office-extensions). The first time the app opens it clones
+that repo (`git clone --depth 1`, so git must be installed) and installs every extension in it, in
+the background; the list shows "Downloading the official extensions…" meanwhile. Then it checks the
+repo when it opens and every 6 hours, and an official extension whose folder changed is updated by
+itself (a turned-off one stays off). An uninstalled official extension does not come back until you
+install it again (**Install from a git repo** > **See the official extensions**), and an extension
+installed from a folder or another repo with the same id is never replaced.
+
+**Install from a git repo** takes `owner/repo` (GitHub), a git URL (https, ssh, GitLab...) or a
+local folder, with `#branch` for a branch or tag. A repo can hold one extension (`extension.json` at
+the root) or several (one per folder, or under `extensions/`): the app lists what it found and you
+pick which to install. Private repos work with your own git login. Extensions from other repos are
+never updated by themselves: when their folder changes in the repo they get an **Update** tag and
+button. How to write and publish one, and the full API, is in
+[WRITING-EXTENSIONS.md](https://github.com/leandrocoder/mini-office-extensions/blob/main/WRITING-EXTENSIONS.md).
+
+`MINI_OFFICE_EXTENSIONS_REPO` points the app at another official repo, such as a local clone while
+working on the extensions. `npm run package` uses `../mini-office-extensions` by itself when that
+folder exists, so its smoke test needs no network.
 
 The host is `src/extensions.js` (main process: discovery, on/off state in `data/extensions.json`,
-`ctx` and storage in `data/extension-data/<id>/`) and `src/renderer/extensions.js` (window: loads
-`renderer.js` and `style.css` from `mo-ext://<id>/`, the `ext` API and the Settings tab). The
-services extensions get (`ctx.shell.run`, `ctx.agents.ask`...) are in `src/main.js`. The smoke test
-of `npm run package` checks that the bundled Workflows extension loads and runs a workflow.
+`ctx` and storage in `data/extension-data/<id>/`), `src/extension-sources.js` (clones in
+`data/extension-repos/`, where each extension came from in `data/extension-sources.json`, official
+installs and updates) and `src/renderer/extensions.js` (window: loads `renderer.js` and `style.css`
+from `mo-ext://<id>/` and the `ext` API). The services extensions get (`ctx.shell.run`,
+`ctx.agents.ask`...) are in `src/main.js`. The smoke test of `npm run package` waits for the
+official extensions to install, then checks that Workflows runs a workflow and the other screens
+open.
 
-### Workflows (bundled extension)
+### Workflows (official extension)
 
 The Workflows screen (its icon on the activity bar) keeps, per office, lists of steps that run in
 order with one click (▶ **Run**). While it is open the side bar lists the offices, with how many
@@ -333,9 +356,9 @@ pulses and shows how many. Extensions > Workflows > **Show in** turns these butt
 
 Workflows are saved in the extension storage, per office; the last run of each stays in memory
 until the app closes. The palette (⌘P) has **Run workflow: name** for each one. Code in
-`extensions/workflows/` (`runner.js` has the logic and is tested in `test/workflows.test.js`).
+`workflows/` of [mini-office-extensions](https://github.com/leandrocoder/mini-office-extensions) (`runner.js` has the logic and is tested there).
 
-### Office map (bundled extension)
+### Office map (official extension)
 
 Every office seen from above, in a pixel-art world, live. Each office is a room with one desk per
 employee: who is working types at the computer, who is free sometimes gets up for a coffee, the sofa
@@ -349,7 +372,8 @@ employee opens a card with what they are doing, **Follow** (the camera follows t
 Esc closes the card, then the map.
 
 The room look (walls, floor, sofa) is picked in the office form and stays in the app, so the office
-panel draws the room even with the map turned off. Code in `extensions/office-map/`; the room art is
+panel draws the room even with the map turned off. Code in `office-map/` of
+[mini-office-extensions](https://github.com/leandrocoder/mini-office-extensions); the room art is
 `src/renderer/office-room.js`, given to extensions as `ext.art.room`.
 
 ## MCP servers per agent
@@ -480,9 +504,9 @@ You also have an avatar, in the side list footer. Clicking it opens the name and
 first time, the name is the first name of your macOS account and the look is random. The data lives
 in `data/app.json` and applies to every office.
 
-## Tasks (bundled extension)
+## Tasks (official extension)
 
-The task board is an extension, `extensions/tasks/`. Turned off (Extensions > Tasks), tasks leave the
+The task board is an official extension (`tasks/` in [mini-office-extensions](https://github.com/leandrocoder/mini-office-extensions)). Turned off (Extensions > Tasks), tasks leave the
 whole app: the screen, the board tools the agents get, recurring and triggered cards, the automatic
 queue, Jira, the board on the phone and the office panel parts. Turned on again, everything is back,
 since the data stays in its folder.
@@ -587,8 +611,10 @@ data/
   uploads/<agentId>/          files sent from the phone
   personas/<agentId>.md       "Other CLI" persona
   worktrees/                  agent worktrees
-  extensions/<id>/            installed extensions
+  extensions/<id>/            installed extensions (the official ones too)
   extensions.json             extensions turned off and places hidden
+  extension-sources.json      the repo each extension came from, pending updates
+  extension-repos/            clones of those repos
   extension-data/<id>/        what each extension saves (the workflows, the task boards in
                               tasks/boards/ with the long text of each card in tasks/details/,
                               the notes in notes/notes/, the artifacts index in artifacts/)
@@ -608,9 +634,9 @@ warns you and loads everything else. On first launch, the old `agents.json` is c
 `agents.json.v1.bak`. If the conversion fails, the app keeps using `agents.json` and tries again on
 the next launch.
 
-## Notes (bundled extension)
+## Notes (official extension)
 
-The notes are an extension, `extensions/notes/`. Turned off (Extensions > Notes), they leave the
+The notes are an official extension (`notes/` in [mini-office-extensions](https://github.com/leandrocoder/mini-office-extensions)). Turned off (Extensions > Notes), they leave the
 whole app: the screen, the `read_notes`/`edit_notes` tools, the box on the office panel, the item in
 the agent's menu and the tab on the phone. Turned on again, everything is back.
 
@@ -629,9 +655,9 @@ saved in `data/extension-data/notes/notes/`, one file per office, follow the fol
 and stay there if the author is fired. Older versions kept them in the office's `office.json` and the
 access in the settings; the extension moves both on the first launch.
 
-## Artifacts (bundled extension)
+## Artifacts (official extension)
 
-The artifacts are an extension, `extensions/artifacts/`. Turned off (Extensions > Artifacts), they
+The artifacts are an official extension (`artifacts/` in [mini-office-extensions](https://github.com/leandrocoder/mini-office-extensions)). Turned off (Extensions > Artifacts), they
 leave the whole app: the screen, the `open_page` tool, the box on the office panel and the tab on
 the phone. Turned on again, everything is back.
 
@@ -647,9 +673,9 @@ The pages stay in `data/artifacts/<agentId>`. The index (office and agent of eac
 `data/extension-data/artifacts/`; older versions kept it in `data/artifacts.json`, and the extension
 moves it on the first launch.
 
-## Employee of the month (bundled extension)
+## Employee of the month (official extension)
 
-The ranking is an extension, `extensions/employee-of-the-month/`. Its icon on the activity bar opens
+The ranking is an official extension (`employee-of-the-month/` in [mini-office-extensions](https://github.com/leandrocoder/mini-office-extensions)). Its icon on the activity bar opens
 the screen: the offices on the side bar (with who leads each one), the podium and the table of the
 selected office, and `‹`/`›` to see other months. Points: 1 for each 15 minutes worked (the time
 clock) plus what other extensions give (Tasks: 10 per card finished). The leader of each office gets
@@ -923,7 +949,7 @@ Initial setting values (applies to whatever wasn't changed on the settings scree
 - `src/tokens.js`, `src/checkpoints.js`, `src/triggers.js`, `src/search.js`: usage, checkpoints, GitHub triggers and history search
 - `src/runs.js`: tracked runs (card status and the `send_task` reply)
 - `src/extensions.js` and `src/renderer/extensions.js`: extension host (see [Extensions](#extensions))
-- `extensions/`: extensions bundled with the app (Workflows) and the guide to write one
+- `src/extension-sources.js`: installs extensions from git repos and keeps the official ones up to date
 - `src/worktrees.js`: per-agent worktree, diff, commit, push, PR and merge
 - `src/screens.js` and `src/menu.js`: copy of each terminal's screen and reading of the open options menu
 - `src/background.js`: each agent's background tasks (read from the session history)

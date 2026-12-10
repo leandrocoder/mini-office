@@ -864,7 +864,7 @@ const ExtensionHost = (() => {
     const want = new Map(list.filter((e) => e.active).map((e) => [e.id, e]));
     for (const [id, entry] of live) {
       const next = want.get(id);
-      if (!next || next.dir !== entry.info.dir || next.version !== entry.info.version || reloading.has(id)) unload(id);
+      if (!next || next.dir !== entry.info.dir || next.version !== entry.info.version || next.rev !== entry.info.rev || reloading.has(id)) unload(id);
     }
     reloading.clear();
     // Same extension, new options: show or hide its places without loading it again.

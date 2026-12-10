@@ -106,6 +106,15 @@ function signingIdentity() {
   }
 }
 
+// The app downloads its extensions from their repo. With a clone of it next to this repo
+// (../mini-office-extensions), the test uses that one: no network, and unpushed changes count
+// once committed.
+function extensionsRepoEnv() {
+  if (process.env.MINI_OFFICE_EXTENSIONS_REPO) return {};
+  const local = path.join(__dirname, '..', '..', 'mini-office-extensions');
+  return fs.existsSync(path.join(local, '.git')) ? { MINI_OFFICE_EXTENSIONS_REPO: local } : {};
+}
+
 function smokeTest(appPath) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'mini-office-smoke-'));
   const bin = MAC ? path.join(appPath, 'Contents', 'MacOS', 'Mini Office') : path.join(appPath, LINUX_BIN);
@@ -115,9 +124,9 @@ function smokeTest(appPath) {
   const args = MAC ? [] : ['--no-sandbox'];
   try {
     const out = execFileSync(bin, args, {
-      env: { ...process.env, MINI_OFFICE_SMOKE: profile },
+      env: { ...process.env, MINI_OFFICE_SMOKE: profile, ...extensionsRepoEnv() },
       encoding: 'utf8',
-      timeout: 60000,
+      timeout: 120000,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     const line = out.split('\n').find((l) => l.startsWith('SMOKE '));

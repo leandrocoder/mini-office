@@ -38,6 +38,7 @@ const mcpAccess = require('./mcp-access');
 const toolRules = require('./tool-rules');
 const { createRuns, lastAssistantText, clip } = require('./runs');
 const { createExtensionHost } = require('./extensions');
+const { createExtensionSources, OFFICIAL_REPO } = require('./extension-sources');
 const { keysTo } = require('./menu');
 const remote = require('./remote');
 const { createUploads } = require('./uploads');
@@ -1743,15 +1744,20 @@ function extensionServices(ext) {
 }
 
 let extensionHost = null;
+let extensionSources = null;
+let extensionsReady = Promise.resolve(); // the first look at the official repo (the smoke test waits)
+const EXT_REFRESH_MS = 6 * 60 * 60 * 1000;
 const extensionsChanged = () => {
   send('ext:changed');
   remoteHub?.broadcast('agents'); // the phone reads the state again: its tabs follow Tasks and Notes
 };
 
-function startExtensions() {
+// The app has no extensions of its own: the official ones come from their repo
+// (MINI_OFFICE_EXTENSIONS_REPO points somewhere else, e.g. a local clone while developing them).
+// They are installed in <data>/extensions like any other, the first time in the background.
+async function startExtensions() {
   legacyTasks.jiraFile = path.join(dataDir, 'jira.json');
   extensionHost = createExtensionHost({
-    bundledDir: path.join(__dirname, '..', 'extensions'),
     userDir: path.join(dataDir, 'extensions'),
     stateFile: path.join(dataDir, 'extensions.json'),
     storageDir: path.join(dataDir, 'extension-data'),
@@ -1759,17 +1765,44 @@ function startExtensions() {
     lang: () => i18n.current(),
     onChange: extensionsChanged,
   });
-  return extensionHost.start();
+  extensionSources = createExtensionSources({
+    host: extensionHost,
+    cacheDir: path.join(dataDir, 'extension-repos'),
+    stateFile: path.join(dataDir, 'extension-sources.json'),
+    officialRepo: process.env.MINI_OFFICE_EXTENSIONS_REPO || OFFICIAL_REPO,
+    env: () => toolEnv(),
+    lang: () => i18n.current(),
+    onChange: () => send('ext:changed'),
+  });
+  await extensionHost.start();
+  const refresh = () =>
+    extensionSources.refresh().then((r) => {
+      for (const e of r.errors) console.warn('[extensions] repo:', e.url || '', e.error, e.detail || '');
+      return r;
+    });
+  extensionsReady = refresh();
+  setInterval(refresh, EXT_REFRESH_MS);
 }
 
-ipcMain.handle('ext:list', () => extensionHost?.list() || []);
+const withSource = (e) => ({ ...e, source: extensionSources?.info(e.id) || null });
+
+ipcMain.handle('ext:list', () => (extensionHost?.list() || []).map(withSource));
+ipcMain.handle('ext:status', () => extensionSources?.status() || {});
+ipcMain.handle('ext:repoPreview', (_e, input) => extensionSources.preview(input));
+ipcMain.handle('ext:repoInstall', (_e, input, subdirs) => extensionSources.install(input, subdirs));
+ipcMain.handle('ext:update', (_e, id) => extensionSources.update(id));
+ipcMain.handle('ext:checkUpdates', () => extensionSources.refresh());
 ipcMain.handle('ext:strings', (_e, id) => extensionHost?.strings(id) || {});
 ipcMain.handle('ext:readme', (_e, id) => extensionHost?.readme(id) || '');
 ipcMain.handle('ext:invoke', (_e, id, channel, args) => extensionHost.invoke(id, channel, args));
 ipcMain.handle('ext:setEnabled', (_e, id, on) => extensionHost.setEnabled(id, !!on));
 ipcMain.handle('ext:setOption', (_e, id, place, on) => extensionHost.setOption(id, place, !!on));
 ipcMain.handle('ext:reload', (_e, id) => extensionHost.reload(id));
-ipcMain.handle('ext:uninstall', (_e, id) => extensionHost.uninstall(id));
+ipcMain.handle('ext:uninstall', async (_e, id) => {
+  const res = await extensionHost.uninstall(id);
+  if (!res?.error) extensionSources.forget(id);
+  return res;
+});
 ipcMain.handle('ext:install', async () => {
   const result = await dialog.showOpenDialog(win, { title: t('extensions.pickFolder'), properties: ['openDirectory'] });
   if (result.canceled || !result.filePaths[0]) return { canceled: true };
@@ -3462,13 +3495,25 @@ function runSmoke() {
     process.stdout.write(`SMOKE ${result}\n`);
     app.exit(result === 'OK' ? 0 : 1);
   };
-  setTimeout(() => finish('FAIL timeout'), 40000);
+  setTimeout(() => finish('FAIL timeout'), 90000);
   watch(win.webContents, 'renderer');
   win.webContents.once('did-finish-load', () => {
     setTimeout(async () => {
       try {
         const ok = await win.webContents.executeJavaScript(`!!window.api && document.querySelectorAll('[data-i18n]').length > 0 && document.body.innerText.trim().length > 0`);
         if (!ok) return finish('FAIL renderer did not render');
+        // The extensions come from their repo the first time: wait for them and for the window to load them.
+        const fetched = await extensionsReady;
+        if (fetched.errors?.length) return finish(`FAIL extensions repo: ${JSON.stringify(fetched.errors).slice(0, 400)}`);
+        const loadedAll = await win.webContents.executeJavaScript(`(async () => {
+          for (let i = 0; i < 100; i++) {
+            if (document.querySelector('script[src^="mo-ext://workflows/renderer.js"]') && document.querySelectorAll('#activity-bar .activity-btn').length > 6) return true;
+            await new Promise((r) => setTimeout(r, 200));
+          }
+          return false;
+        })()`);
+        if (!loadedAll) return finish('FAIL extensions from the repo did not load in the window');
+        await new Promise((r) => setTimeout(r, 1000));
         // Bundled extensions: the window loaded them over mo-ext:// and a workflow runs end to end.
         const ext = await win.webContents.executeJavaScript(`(async () => {
           const list = await window.api.extensions.list();
