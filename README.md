@@ -739,18 +739,19 @@ Each agent gets these Mini Office tools (MCP, no approval needed):
 - `list_agents`: lists the coworkers, including the ones out of the office;
 - `send_task`: hands a task to a coworker. If they are out, the app starts a new conversation and
   sends it. The task starts right away and, with the Tasks extension on, becomes a card in their
-  column on the board ("from <who asked>"). When they finish, whoever asked gets their final reply as a new request, starting with
+  In progress on the board ("from <who asked>"). When they finish, whoever asked gets their final reply as a new request, starting with
   `[Mini Office reply]`. The reply waits for the asker to be free (no request in progress, no open
   question for you, no draft of yours in the field). With `reply: false`, nothing comes back. If the
   coworker leaves the office before finishing, the asker is told.
 - With the Tasks extension on, the board tools:
-- `add_task`: creates a card in the To-do column of the agent's office board, with a title and
-  optional Markdown details, without starting the task. Returns the card id;
-- `list_tasks`: lists the cards and columns of the office board, with id, title, column, details and
-  dates;
+- `add_task`: creates a card on the agent's office board, with a title and optional Markdown
+  details, without starting the task. Without `assignee` it goes to the Backlog; with `me` or an
+  agent id it goes to that person's To do. Returns the card id;
+- `list_tasks`: lists the cards of the office board, with id, title, status (`backlog`, `todo`,
+  `in_progress`, `review`, `done`), assignee, details and dates;
 - `update_task`: changes a card's title and/or details;
-- `move_task`: moves a card to To-do, Done, the human's column or an agent's column. Moving to an
-  agent's column doesn't start the task;
+- `move_task`: moves a card to a status (`backlog`, `todo`, `in_progress`, `review`, `done`) and,
+  optionally, to another person (`assignee`). Moving doesn't start the task;
 - `delete_task`: deletes a card and its details;
 - `read_notes` / `edit_notes`: read and write the office notes (or another office's, by folder).
   Without `note_id`, `edit_notes` creates a new note with the agent as author; with `note_id` it
