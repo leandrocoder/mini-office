@@ -782,5 +782,6 @@
   "store.branch.confirm": "¿Instalar \"{name}\" desde {branch}? Su código corre con el mismo acceso que la app.",
   "store.branch.done": "\"{name}\" ahora viene de {branch}.",
   "extensions.error.badBranch": "Ese no es un nombre válido de rama o tag.",
-  "extensions.error.notInBranch": "Esta extensión no está en {detail}."
+  "extensions.error.notInBranch": "Esta extensión no está en {detail}.",
+  "toast.close": "Cerrar"
 }

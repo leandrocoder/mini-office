@@ -806,6 +806,9 @@ const ExtensionHost = (() => {
         chime: (kind) => OfficeHub.chime(kind),
         confirm: (text) => confirm(text),
         confetti: () => OfficeHub.confetti(),
+        // A short message at the bottom right that closes by itself (see toast.js):
+        // toast(text) or toast({ text, detail, tone: 'info' | 'ok' | 'error', icon, actions: [{ label, run }], duration }).
+        toast: (opts) => Toast.show(opts),
         openExternal: (url) => window.api.openExternal(url),
         // "3 min ago", "yesterday 14:30"... in the app's language.
         when: (iso) => whenLabel(iso),
