@@ -613,6 +613,8 @@ const ExtensionHost = (() => {
       appT: (key, vars) => t(key, vars),
       locale: () => i18n.locale,
       invoke: (channel, ...args) => window.api.extensions.invoke(id, channel, args),
+      // What other extensions expose (ctx.expose in their main.js). Rejects when it is not there.
+      extensions: { call: (other, name, ...args) => window.api.extensions.call(other, name, args) },
       on(channel, cb) {
         const list = (entry.eventHandlers[channel] ||= []);
         list.push(cb);

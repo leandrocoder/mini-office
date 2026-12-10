@@ -208,3 +208,50 @@ test('a turned-off extension only serves its icon, and readme reads README.md', 
   assert.equal(host.readme('one'), '# One');
   assert.equal(host.readme('ghost'), '');
 });
+
+test('extensions call what others expose, only while the other one runs', async () => {
+  const { dirs, host } = setup();
+  writeExt(path.join(dirs.userDir, 'board'), { id: 'board', main: 'main.js' }, {
+    'main.js': `module.exports = { activate(ctx) { ctx.expose('cards', (cwd) => ['card of ' + cwd]); } };`,
+  });
+  writeExt(path.join(dirs.userDir, 'boss'), { id: 'boss', main: 'main.js' }, {
+    'main.js': `module.exports = { activate(ctx) {
+      ctx.handle('read', () => ctx.extensions.call('board', 'cards', '/w'));
+      ctx.handle('has', () => [ctx.extensions.has('board'), ctx.extensions.has('board', 'cards'), ctx.extensions.has('board', 'nope'), ctx.extensions.has('ghost')]);
+    } };`,
+  });
+  await host.start();
+  assert.deepEqual(await host.invoke('boss', 'read', []), ['card of /w']);
+  assert.deepEqual(await host.invoke('boss', 'has', []), [true, true, false, false]);
+  assert.deepEqual(await host.callExposed('board', 'cards', ['/x']), ['card of /x']);
+
+  await host.setEnabled('board', false);
+  await assert.rejects(host.invoke('boss', 'read', []), (err) => err.code === 'unavailable');
+  await assert.rejects(host.callExposed('board', 'nope', []), (err) => err.code === 'unavailable');
+});
+
+test('prepare runs before main.js; its error keeps the extension off with a readable text', async () => {
+  const { dirs } = setup();
+  writeExt(path.join(dirs.userDir, 'deps'), { id: 'deps', main: 'main.js' }, {
+    'main.js': `module.exports = { activate() { globalThis.extLog.push(['started']); } };`,
+  });
+  const seen = [];
+  let fail = true;
+  const host = createExtensionHost({
+    ...dirs,
+    prepare: async (dir) => {
+      seen.push(path.basename(dir));
+      return fail ? { error: 'npmFailed', detail: 'E404 left-pad' } : null;
+    },
+  });
+  await host.start();
+  const ext = host.list().find((e) => e.id === 'deps');
+  assert.equal(ext.active, false);
+  assert.match(ext.error, /^npm install failed:\nE404 left-pad$/);
+  assert.deepEqual(globalThis.extLog, []);
+  fail = false;
+  await host.reload('deps');
+  assert.equal(host.list().find((e) => e.id === 'deps').active, true);
+  assert.deepEqual(globalThis.extLog, [['started']]);
+  assert.deepEqual(seen, ['deps', 'deps']);
+});

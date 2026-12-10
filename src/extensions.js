@@ -6,10 +6,14 @@
 //   renderer.js      runs in the window (loaded from mo-ext://<id>/renderer.js)
 //   style.css        loaded in the window next to renderer.js
 //   locales/<lang>.json  texts for ctx.t / ext.t (en is the fallback)
+//   package.json     optional, npm "dependencies" for main.js (installed by prepare(), see
+//                    extension-deps.js)
 //
-// Two places hold extensions: the ones that come with the app (read only, can only be turned
-// off) and <data>/extensions/<id> (installed by the user). An installed one with the same id
-// as a bundled one wins, so a bundled extension can be edited as an installed copy.
+// The app reads <data>/extensions/<id> (installed ones; the official ones come from their repo,
+// see extension-sources.js). bundledDir is optional (tests): read only, can only be turned off,
+// and an installed extension with the same id wins.
+//
+// Extensions can call each other: ctx.expose(name, fn) and ctx.extensions.call(id, name, ...args).
 //
 // No Electron here, so it can be tested. main.js gives the host the services (ctx) that
 // extensions get on top of the basics made here.
@@ -127,7 +131,9 @@ function createStorage(file) {
 // stateFile: which are turned off. storageDir: each extension's data.
 // services(ext) -> extra ctx fields from the app. lang() -> current language.
 // onChange() -> the list changed (to tell the window).
-function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, services = () => ({}), lang = () => FALLBACK_LANG, onChange = () => {} }) {
+// prepare(dir) -> null or { error, detail }: runs before an extension's main.js starts (the app
+// installs its npm packages there).
+function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, services = () => ({}), lang = () => FALLBACK_LANG, onChange = () => {}, prepare = async () => null }) {
   const loaded = new Map(); // id -> { dir, builtIn, manifest, catalogs, active, error, handlers, disposers, module, rev }
   let revs = 0; // each (re)load gets a new number: the window loads its part again when it changes
   // disabled: ids turned off. options: { [id]: { [place]: false } }, places where an extension
@@ -192,8 +198,25 @@ function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, servi
     for (const file of Object.keys(require.cache)) if (dirs.some((d) => inside(file, d))) delete require.cache[file];
   }
 
+  // A function another extension exposed with ctx.expose (only while it runs).
+  function exposed(id, name) {
+    const target = loaded.get(id);
+    return (target?.active && target.exposed?.get(String(name))) || null;
+  }
+
+  async function callExposed(id, name, args) {
+    const fn = exposed(id, name);
+    if (!fn) {
+      const err = new Error(`extension ${id} is not running or does not expose "${name}"`);
+      err.code = 'unavailable';
+      throw err;
+    }
+    return fn(...(Array.isArray(args) ? args : []));
+  }
+
   async function activate(ext) {
     ext.handlers = new Map();
+    ext.exposed = new Map();
     ext.disposers = [];
     ext.listeners = {};
     ext.error = null;
@@ -209,10 +232,23 @@ function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, servi
       handle: (channel, fn) => ext.handlers.set(String(channel), fn),
       onDispose: (fn) => ext.disposers.push(fn),
       on: (event, fn) => (ext.listeners[event] ||= []).push(fn),
+      // Functions for other extensions, and calling theirs. call() rejects (err.code
+      // 'unavailable') when the other one is not installed, turned off or does not expose it.
+      expose: (name, fn) => ext.exposed.set(String(name), fn),
+      extensions: {
+        call: (id, name, ...args) => callExposed(String(id), name, args),
+        has: (id, name) => (name === undefined ? !!loaded.get(String(id))?.active : !!exposed(String(id), name)),
+      },
       log: (...args) => console.log(`[ext:${ext.id}]`, ...args),
       ...services(ext),
     };
     try {
+      const ready = await prepare(ext.dir);
+      if (ready?.error) {
+        const err = new Error(`${ready.error === 'noNpm' ? 'npm is not installed, so its packages could not install' : 'npm install failed'}${ready.detail ? `:\n${ready.detail}` : ''}`);
+        err.stack = err.message; // the store shows this text: no stack for it
+        throw err;
+      }
       purgeRequireCache(ext.dir);
       ext.module = require(path.join(ext.dir, ext.manifest.main));
       await ext.module?.activate?.(ctx);
@@ -239,6 +275,7 @@ function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, servi
     }
     ext.disposers = [];
     ext.handlers = new Map();
+    ext.exposed = new Map();
     ext.listeners = {};
     ext.module = null;
     ext.active = false;
@@ -408,7 +445,7 @@ function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, servi
     }
   }
 
-  return { start, reload, setEnabled, setOption, install, uninstall, invoke, fileFor, readme, list, strings, emit, get: (id) => loaded.get(id) };
+  return { start, reload, setEnabled, setOption, install, uninstall, invoke, callExposed, fileFor, readme, list, strings, emit, get: (id) => loaded.get(id) };
 }
 
 module.exports = { createExtensionHost, readManifest, localized, createStorage, ID_RE };

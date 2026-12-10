@@ -39,6 +39,7 @@ const toolRules = require('./tool-rules');
 const { createRuns, lastAssistantText, clip } = require('./runs');
 const { createExtensionHost } = require('./extensions');
 const { createExtensionSources, OFFICIAL_REPO } = require('./extension-sources');
+const { ensureDeps } = require('./extension-deps');
 const { keysTo } = require('./menu');
 const remote = require('./remote');
 const { createUploads } = require('./uploads');
@@ -548,7 +549,15 @@ function setUsageState(next) {
     console.warn('[consumo] não salvou', err.message);
   }
   send('usage:changed', usageState);
+  for (const hook of usageHooks) {
+    try {
+      hook.fn(usageState);
+    } catch (err) {
+      console.warn(`[ext:${hook.ext}] usage.onChange`, err);
+    }
+  }
 }
+const usageHooks = []; // extensions following the accounts' usage: { ext, fn(state) }
 
 function onUsage(payload) {
   const next = usage.merge(usageState, payload);
@@ -1685,6 +1694,78 @@ function extensionServices(ext) {
         const a = findAgent(id);
         return a && providerOf(a) === 'claude' ? agentSessionFiles(a) : [];
       },
+
+      // Controlling an agent, the same way the phone does (remoteApi). Each one returns
+      // { ok } or { error } (null when there is no such agent).
+      // start: opens it (resume: the last conversation); stop: ends it.
+      start: (id, { resume = false } = {}) => remoteApi().start(String(id), !!resume),
+      stop: (id) => (findAgent(id) ? remoteApi().stop(String(id)) : null),
+      // Answers the permission request it shows (allow true/false); resolves to an error text or null.
+      answer: (id, allow) => answerApproval(String(id), !!allow),
+      // Picks option n (1, 2...) of the menu on its screen (checks the screen before Enter).
+      choose: (id, n) => (findAgent(id) ? remoteApi().choose(String(id), Number(n)) : null),
+      // Keys on its terminal: { key: 'enter' | 'esc' | 'up' | 'down' | 'left' | 'right' | 'tab' |
+      // 'shiftTab' | 'ctrlC' | 'backspace' } or { text } (typed, no Enter at the end).
+      keys: (id, input) => (findAgent(id) ? remoteApi().keys(String(id), input || {}) : null),
+      // What its terminal shows now: { running, text (the last `lines` lines, 80 by default),
+      // menu (open options, or null), tool (the permission it asks for), waiting (answered and
+      // waits for you), attention ('reply' | 'approval' | 'question' | null) }.
+      screen: async (id, { lines = 80 } = {}) => {
+        const a = findAgent(id);
+        if (!a) return null;
+        const on = running.has(a.id);
+        if (on) await screens.settled(a.id);
+        // The whole copy (empty rows under the cursor drop off), then the last lines of it.
+        const shown = screens.text(a.id)?.lines || [];
+        return {
+          running: on,
+          text: shown.slice(-Math.max(1, Math.min(300, Number(lines) || 80))).join('\n'),
+          menu: on ? screens.menu(a.id) : null,
+          tool: on ? lastTool.get(a.id) || null : null,
+          waiting: waitingForUser.has(a.id),
+          attention: attention.get(a.id) || null,
+        };
+      },
+      // The agent's profile: { name, cwd, office, profession, instructions, appearance, provider,
+      // model, effort, command, parked }.
+      profile: (id) => remoteApi().profile(String(id)),
+      // Changes some fields of the profile (name, profession, instructions, provider, model,
+      // effort, command, appearance). A change that needs it restarts the agent if it is working:
+      // { ok, restarted }.
+      update: async (id, patch = {}) => {
+        const current = remoteApi().profile(String(id));
+        if (!current) return null;
+        return remoteApi().update(String(id), { ...current, ...(patch && typeof patch === 'object' ? patch : {}) });
+      },
+      // Hires an agent in an office that exists ({ cwd, name, profession, instructions, provider,
+      // model, effort, command, appearance? }); it starts working like one hired in the app: { ok, id }.
+      create: (fields) => remoteApi().create(fields && typeof fields === 'object' ? fields : {}),
+      // What the profile accepts: { offices, providers, models: { claude, codex }, efforts, defaults }.
+      options: () => remoteApi().form(),
+      // Tokens of the agent's conversations (today, the session, by day...).
+      tokens: (id) => {
+        const a = findAgent(id);
+        return a ? agentUsage(a) : null;
+      },
+    },
+    // The accounts' usage the app shows at the bottom (5-hour and weekly windows of each Claude and
+    // Codex account): { [account]: { provider, status, label, email, plan, windows, updatedAt } }.
+    usage: {
+      accounts: () => JSON.parse(JSON.stringify(usageState)),
+      onChange: (fn) => register(ext, usageHooks, { ext: ext.id, fn }),
+    },
+    // The time clock (kept by the window, 70 days): milliseconds worked per day.
+    clock: {
+      days: (agentId) => {
+        const out = {};
+        for (const [day, map] of Object.entries(uiState.clock || {})) if (map?.[agentId]) out[day] = map[agentId];
+        return out;
+      },
+      workedInMonth: (agentId, month) => {
+        const d = new Date();
+        const m = month || `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        return Object.entries(uiState.clock || {}).reduce((sum, [day, map]) => (day.startsWith(m) ? sum + (map?.[agentId] || 0) : sum), 0);
+      },
     },
     // Local HTML pages shown in the window (artifact://, see pages.js): resolve the path an agent
     // gave, let the app serve it, and watch it (one file per key) to reload when it changes.
@@ -1697,7 +1778,8 @@ function extensionServices(ext) {
     },
     me: () => ({ name: me.name || '' }),
     // Tools the agents get in the Mini Office MCP server. run(caller, args): caller is
-    // { id, name, cwd } of the agent; return text, or throw an Error with the message for it.
+    // { id, name, cwd, profession } of the agent; return text, or throw an Error with the message
+    // for it. visible(caller) -> false hides the tool from that agent.
     mcp: { tool: (def) => register(ext, mcpExtTools, { ...def, ext: ext.id }) },
     // The history search: fn(query, limit) -> [{ kind, cwd, title, snippet, at, ... }].
     search: { provide: (fn) => register(ext, searchProviders, { ext: ext.id, fn }), fold: search.fold, snippet: search.snippet },
@@ -1764,6 +1846,8 @@ async function startExtensions() {
     services: extensionServices,
     lang: () => i18n.current(),
     onChange: extensionsChanged,
+    // npm packages of an extension (its package.json), in its own folder, before main.js starts.
+    prepare: async (dir) => ensureDeps(dir, { env: await toolEnv() }),
   });
   extensionSources = createExtensionSources({
     host: extensionHost,
@@ -1795,6 +1879,8 @@ ipcMain.handle('ext:checkUpdates', () => extensionSources.refresh());
 ipcMain.handle('ext:strings', (_e, id) => extensionHost?.strings(id) || {});
 ipcMain.handle('ext:readme', (_e, id) => extensionHost?.readme(id) || '');
 ipcMain.handle('ext:invoke', (_e, id, channel, args) => extensionHost.invoke(id, channel, args));
+// An extension's window part calling what another extension exposes.
+ipcMain.handle('ext:call', (_e, id, name, args) => extensionHost.callExposed(String(id), String(name), args));
 ipcMain.handle('ext:setEnabled', (_e, id, on) => extensionHost.setEnabled(id, !!on));
 ipcMain.handle('ext:setOption', (_e, id, place, on) => extensionHost.setOption(id, place, !!on));
 ipcMain.handle('ext:reload', (_e, id) => extensionHost.reload(id));
@@ -1891,13 +1977,29 @@ function teamTools(me) {
       run: (args) => setCurrentTask(me, args),
     },
     // Tools from extensions (the Tasks extension adds the board tools).
-    ...mcpExtTools.map((tool) => ({
+    ...mcpExtTools.filter((tool) => toolVisible(tool, mcpCaller(me))).map((tool) => ({
       name: tool.name,
-      description: typeof tool.description === 'function' ? tool.description({ id: me.id, name: me.name, cwd: me.cwd }) : tool.description,
+      description: typeof tool.description === 'function' ? tool.description(mcpCaller(me)) : tool.description,
       inputSchema: tool.inputSchema,
-      run: (args) => tool.run({ id: me.id, name: me.name, cwd: me.cwd }, args || {}),
+      // Checked again on each call: the agent may have changed since it listed the tools.
+      run: (args) => {
+        if (!toolVisible(tool, mcpCaller(me))) throw new Error(`The tool ${tool.name} is not available to you.`);
+        return tool.run(mcpCaller(me), args || {});
+      },
     })),
   ];
+}
+
+const mcpCaller = (agent) => ({ id: agent.id, name: agent.name, cwd: agent.cwd, profession: agent.profession || '' });
+
+function toolVisible(tool, caller) {
+  if (typeof tool.visible !== 'function') return true;
+  try {
+    return tool.visible(caller) !== false;
+  } catch (err) {
+    console.warn(`[ext:${tool.ext}] ${tool.name} visible`, err);
+    return false;
+  }
 }
 
 function setCurrentTask(caller, { agent_id, text, url }) {

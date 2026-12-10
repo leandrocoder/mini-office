@@ -144,6 +144,7 @@ contextBridge.exposeInMainWorld('api', {
     strings: (id) => ipcRenderer.invoke('ext:strings', id),
     readme: (id) => ipcRenderer.invoke('ext:readme', id),
     invoke: (id, channel, args) => ipcRenderer.invoke('ext:invoke', id, channel, args),
+    call: (id, name, args) => ipcRenderer.invoke('ext:call', id, name, args),
     setEnabled: (id, on) => ipcRenderer.invoke('ext:setEnabled', id, on),
     setOption: (id, place, on) => ipcRenderer.invoke('ext:setOption', id, place, on),
     reload: (id) => ipcRenderer.invoke('ext:reload', id),

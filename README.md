@@ -313,6 +313,14 @@ button. How to write and publish one, and the full API, is in
 working on the extensions. `npm run package` uses `../mini-office-extensions` by itself when that
 folder exists, so its smoke test needs no network.
 
+Extensions can do from `main.js` what the phone does with the agents (start, stop, answer a
+permission, pick a menu option, type, read the screen, read and change the profile, hire), read
+the accounts' usage and the time clock, call each other (`ctx.expose` and `ctx.extensions.call`;
+Tasks and Notes expose their boards and notes) and give MCP tools to only some agents. An extension
+can also list npm packages in its own `package.json`: the app installs them into that extension's
+folder with the computer's npm (`--omit=dev --ignore-scripts`) before it starts, with no rebuild of
+the app (`src/extension-deps.js`).
+
 The host is `src/extensions.js` (main process: discovery, on/off state in `data/extensions.json`,
 `ctx` and storage in `data/extension-data/<id>/`), `src/extension-sources.js` (clones in
 `data/extension-repos/`, where each extension came from in `data/extension-sources.json`, official
@@ -950,6 +958,7 @@ Initial setting values (applies to whatever wasn't changed on the settings scree
 - `src/runs.js`: tracked runs (card status and the `send_task` reply)
 - `src/extensions.js` and `src/renderer/extensions.js`: extension host (see [Extensions](#extensions))
 - `src/extension-sources.js`: installs extensions from git repos and keeps the official ones up to date
+- `src/extension-deps.js`: installs an extension's npm packages into its own folder
 - `src/worktrees.js`: per-agent worktree, diff, commit, push, PR and merge
 - `src/screens.js` and `src/menu.js`: copy of each terminal's screen and reading of the open options menu
 - `src/background.js`: each agent's background tasks (read from the session history)
