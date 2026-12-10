@@ -1551,7 +1551,7 @@ async function askAgent(agentId, rawPrompt, { signal } = {}) {
   return result;
 }
 
-const publicAgentInfo = (a) => ({ id: a.id, name: a.name, cwd: a.cwd, running: running.has(a.id), provider: providerOf(a) });
+const publicAgentInfo = (a) => ({ id: a.id, name: a.name, cwd: a.cwd, running: running.has(a.id), provider: providerOf(a), task: a.task || null });
 const officeInfo = (cwd) => ({ cwd, name: offices[cwd]?.name || path.basename(cwd), description: offices[cwd]?.description || '' });
 
 // ---------- What extensions register in the app ----------
@@ -1689,6 +1689,15 @@ function extensionServices(ext) {
         const a = findAgent(id);
         if (!a) return null;
         return { running: running.has(id), ready: readyAgents.has(id), leaving: leaving.has(id), free: freeForRecurring(id) };
+      },
+      // Sets the current task shown under the agent's name ({ text, url }; empty clears it), like
+      // the set_current_task tool. Returns the task kept, or null.
+      setTask: (id, task) => {
+        const a = findAgent(id);
+        if (!a) return null;
+        const saved = setAgentTask(a, task || {});
+        send('agent:task', a.id, saved);
+        return saved;
       },
       // The agent's last answer in its conversation.
       lastReply: (id) => {

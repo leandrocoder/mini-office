@@ -280,7 +280,7 @@
   "settings.visibilityAll": "All agents",
   "settings.visibilityOffice": "Only agents in the same folder",
   "settings.visibilityHint": "Agents can list these colleagues and pass tasks to them, even if they are out of the office. Takes effect right away.",
-  "persona.team": "You work in Mini Office with other agents. Use the list_agents tool to see your colleagues, including the ones out of the office, and send_task to pass a task to one of them when the user asks. Use add_task to put a card on your office's task board without starting it, and list_tasks, update_task, move_task and delete_task to keep the board up to date.",
+  "persona.team": "You work in Mini Office with other agents. Use the list_agents tool to see your colleagues, including the ones out of the office, and send_task to pass a task to one of them when the user asks. Use add_task to put a card on your office's task board without starting it, and list_tasks, update_task, move_task and delete_task to keep the board up to date. When you work on a card of the board, move it to in_progress when you start it and to review as soon as it is finished, before starting the next one, so the user sees what you are doing.",
   "delegate.message": "{mark} Task from {name}: {task}",
   "search.placeholder": "Search agents",
   "search.none": "No agents found.",

@@ -27,6 +27,7 @@ const ExtensionHost = (() => {
     profession: a.def.profession || '',
     appearance: a.def.appearance || null,
     doing: mapDoing(a), // what it is doing now, e.g. "✏️ Editing main.js"
+    task: a.def.task || null, // the current task under its name: { text, url }
     approval: !!(a.running && a.attention === 'approval'),
     stuck: (a.running && a.stuck) || null,
   });
