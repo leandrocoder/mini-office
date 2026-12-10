@@ -4357,13 +4357,30 @@ canvas.confetti {
   object-fit: contain;
 }
 
+/* Extension icons are images in their own colors (usually light): dimmed like the built-in icons,
+   which use --muted, until hovered or selected. Emoji icons too. */
+.activity-btn > img,
+.activity-btn > span:not([class]) {
+  opacity: 0.6;
+  transition: opacity 0.12s;
+}
+
+.activity-btn:hover > img,
+.activity-btn:hover > span:not([class]),
+.activity-btn.on > img,
+.activity-btn.on > span:not([class]) {
+  opacity: 1;
+}
+
 .activity-btn:hover {
   opacity: 1;
+  color: var(--text);
   background: var(--hover);
 }
 
 .activity-btn.on {
   opacity: 1;
+  color: var(--text);
   background: var(--active);
 }
 
