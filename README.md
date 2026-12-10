@@ -545,7 +545,7 @@ in `data/app.json` and applies to every office.
 
 The task board is an official extension (`tasks/` in [mini-office-extensions](https://github.com/leandrocoder/mini-office-extensions)). Turned off (Extensions > Tasks), tasks leave the
 whole app: the screen, the board tools the agents get, recurring and triggered cards, the automatic
-queue, Jira, the board on the phone and the office panel parts. Turned on again, everything is back,
+queue, the board on the phone and the office panel parts. Turned on again, everything is back,
 since the data stays in its folder.
 
 Its icon on the activity bar opens the board screen: the offices on the side bar (with the number of
@@ -555,9 +555,9 @@ board. The columns are **To do**, one per agent in the folder and **Done**. Type
 and press `Enter` to create a task, drag to change column or position, double click to edit. `Esc`
 or clicking Employees closes the board.
 
-**⚙ Settings** on the board opens the office's task settings: the automatic queue, the Jira filter
-that brings issues to the board as cards, and the Jira connection (site, e-mail and API token, kept
-encrypted by the system).
+**⚙ Settings** on the board opens the office's task settings: the automatic queue. The Jira
+integration was removed in version 1.4.0 of the extension: cards that came from Jira stay as plain
+cards, and the saved Jira connection is deleted.
 
 The chips above the columns filter the board: click yourself or one or more agents to see only their
 columns, and **All** to go back. **To do** and **Done** always stay visible and complete, because a
@@ -581,7 +581,7 @@ opens the notes. When nothing is left, it leaves the list. Done cards stay saved
 an agent joins that folder. The board is saved in `data/extension-data/tasks/boards/`, one file per
 office, and follows the folder if it is renamed. Older versions kept the boards in the office's
 `board.json` and the details in `task-details/`; the extension moves them to its folder on the first
-launch, with the automatic queue, the Jira filter of each office and the Jira connection.
+launch, with the automatic queue of each office.
 
 One click on the card opens the task, with the title and a long details text (up to 100 thousand
 characters). Double click renames it right on the card. A card with details shows a lines icon.
