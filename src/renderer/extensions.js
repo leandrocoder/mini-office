@@ -1,7 +1,8 @@
 // Extensions in the window: loads each active extension's style.css and renderer.js from
 // mo-ext://<id>/ and gives the script an API (ext): its own screen opened from the activity bar
-// on the left edge (like VS Code), commands in the palette, buttons on the agent page, and
-// talking to its main.js. The Extensions screen itself (the store) is in extension-store.js.
+// on the left edge (like VS Code), buttons that run something, commands in the palette, buttons on
+// the agent page, and talking to its main.js. An extension's icons (screen and buttons) go on the
+// activity bar or on the top bar: its manifest's "bar", which the user can change. The Extensions screen itself (the store) is in extension-store.js.
 //
 // An extension's renderer.js starts with:
 //   MiniOffice.extension((ext) => { ... });
@@ -133,7 +134,7 @@ const ExtensionHost = (() => {
   // Where an extension shows up in the window. Each one can be hidden per extension in
   // the Extensions screen (options in data/extensions.json). Registering in a place is a
   // contribution: attach() puts it on screen and returns how to take it off.
-  const PLACES = ['view', 'palette', 'agentBar'];
+  const PLACES = ['view', 'buttons', 'palette', 'agentBar'];
   const placeOn = (entry, place) => entry.info.options?.[place] !== false;
 
   function applyContrib(entry, c) {
@@ -169,6 +170,7 @@ const ExtensionHost = (() => {
   // clicking again closes it. One screen in the center at a time: panel, map or extension.
   const VIEW_KEY = 'ext-view';
   const activityEl = document.getElementById('activity-bar');
+  const topbarEl = document.getElementById('topbar-ext'); // the extensions' icons on the top bar
   const viewEl = document.createElement('div');
   viewEl.id = 'ext-view';
   viewEl.className = 'hidden';
@@ -185,6 +187,11 @@ const ExtensionHost = (() => {
   // (the extension store) come first on the bar.
   const views = new Map();
   const badges = new Map(); // extension id -> text on the icon
+  // Buttons that run something (ext.buttons.add), next to the screens' icons: key -> { ext, def }.
+  const extButtons = new Map();
+  let buttonKeys = 0;
+  // The bar an extension's icons go on: 'activity' (left) or 'top'. Built-in screens stay on the left.
+  const barOf = (id) => (!views.get(id)?.builtIn && live.get(id)?.info.bar === 'top' ? 'top' : 'activity');
   let openId = null;
   let reopenId = window.api.ui.get(VIEW_KEY); // the screen that was open when the app closed
 
@@ -345,7 +352,8 @@ const ExtensionHost = (() => {
   }
 
   function setButtonState(b, { on, title, badge }) {
-    b.className = `activity-btn${on ? ' on' : ''}`;
+    b.classList.add('activity-btn');
+    b.classList.toggle('on', !!on);
     if (b.title !== title) {
       b.title = title;
       b.setAttribute('aria-label', title);
@@ -371,14 +379,59 @@ const ExtensionHost = (() => {
     return b;
   }
 
+  // An icon from extensions' icon field: an image file of the extension ("open.svg"), SVG markup
+  // ("<svg ...>", drawn with the text color) or a short text such as an emoji.
+  function buttonIcon(extId, icon) {
+    const text = String(icon || '').trim();
+    if (/^<svg[\s>]/i.test(text)) return Object.assign(document.createElement('span'), { className: 'activity-svg', innerHTML: text });
+    if (/^[\w./-]+\.(svg|png|jpe?g|gif|webp)$/i.test(text)) {
+      const img = document.createElement('img');
+      img.src = urlOf(extId, text);
+      img.alt = '';
+      img.draggable = false;
+      return img;
+    }
+    return Object.assign(document.createElement('span'), { textContent: text ? [...text].slice(0, 4).join('') : '🧩' });
+  }
+
+  function extButton(key) {
+    const { ext, def } = extButtons.get(key);
+    const b = activityButton(`button:${key}`, def, () => buttonIcon(ext, def.icon), () => {
+      try {
+        Promise.resolve(def.run()).catch((err) => console.warn(`[ext:${ext}] button`, err));
+      } catch (err) {
+        console.warn(`[ext:${ext}] button`, err);
+      }
+    });
+    let title = '';
+    try {
+      title = String((typeof def.title === 'function' ? def.title() : def.title) || '');
+    } catch {}
+    setButtonState(b, { on: false, title, badge: null });
+    return b;
+  }
+
+  // Moves nodes only when the items changed: cheap, but there is no need.
+  const fill = (box, nodes) => {
+    if (box && (nodes.length !== box.children.length || nodes.some((n, i) => box.children[i] !== n))) box.replaceChildren(...nodes);
+  };
+
   function paintActivity() {
     const top = activityEl?.querySelector('.activity-top');
     if (!top) return;
     const ids = [...views.keys()].filter((id) => !views.get(id).hidden && (views.get(id).builtIn || live.has(id)));
     ids.sort((a, b) => Number(!!views.get(b).builtIn) - Number(!!views.get(a).builtIn));
-    const nodes = [...[...panes.keys()].map(paneButton), ...(ids.length ? [activitySep] : []), ...ids.map(viewButton)];
-    // Only when the items changed: moving nodes around is cheap, but there is no need.
-    if (nodes.length !== top.children.length || nodes.some((n, i) => top.children[i] !== n)) top.replaceChildren(...nodes);
+    // Each extension's screen icon, then its buttons, on the bar it picked.
+    const extIds = [...new Set([...ids, ...[...extButtons.values()].map((x) => x.ext)])];
+    const on = { activity: [], top: [] };
+    for (const id of extIds) {
+      const bar = on[barOf(id)];
+      if (ids.includes(id)) bar.push(viewButton(id));
+      for (const [key, x] of extButtons) if (x.ext === id && live.has(id)) bar.push(extButton(key));
+    }
+    fill(top, [...[...panes.keys()].map(paneButton), ...(on.activity.length ? [activitySep] : []), ...on.activity]);
+    fill(topbarEl, on.top);
+    if (topbarEl) topbarEl.hidden = !on.top.length;
   }
 
   // The open screen's icon in its header, kept per screen for the same reason as the bar's.
@@ -651,6 +704,27 @@ const ExtensionHost = (() => {
           paintActivity();
         },
       },
+      // Buttons that run something, on the extension's bar (left or top, see barOf):
+      // add({ icon, title, run }). icon: an image file of the extension, SVG markup or an emoji;
+      // title: a text or a function (shown on hover). refresh() repaints the titles.
+      buttons: {
+        add: (def) =>
+          own(
+            contribute(entry, 'buttons', () => {
+              const key = `${id}#${++buttonKeys}`;
+              extButtons.set(key, { ext: id, def });
+              paintActivity();
+              return () => {
+                extButtons.delete(key);
+                activityButtons.delete(`button:${key}`);
+                paintActivity();
+              };
+            }),
+          ),
+        refresh: () => paintActivity(),
+        // Where the buttons are now: 'activity' (the bar on the left) or 'top'.
+        bar: () => barOf(id),
+      },
       // Its own side bar, shown in the app's side bar (with scroll) while its screen is open.
       // Comes with the screen, so it follows the "side bar" place.
       side: {
@@ -886,6 +960,7 @@ const ExtensionHost = (() => {
       entry.info = want.get(id);
       for (const c of entry.contribs) applyContrib(entry, c);
     }
+    paintActivity(); // the bar of the icons may have changed
     for (const [id, info] of want) if (!live.has(id)) await load(info);
     paintSettings();
   }

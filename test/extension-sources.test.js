@@ -84,20 +84,35 @@ test('findExtensions: one at the root, or one per folder (also under extensions/
   assert.deepEqual(findExtensions(multi).map((x) => x.subdir), ['a-ext', 'b-ext', 'extensions/c-ext']);
 });
 
-test('official repo: installs everything, updates what changed, keeps uninstalled ones out', async () => {
+test('official repo: recommends everything, installs on request, updates what changed', async () => {
   const repos = fs.mkdtempSync(path.join(os.tmpdir(), 'mo-repos-'));
   const official = makeRepo(repos, 'official', (d) => {
     writeExt(path.join(d, 'notes'), 'notes');
     writeExt(path.join(d, 'tasks'), 'tasks');
+    fs.writeFileSync(path.join(d, 'tasks', 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    const m = JSON.parse(fs.readFileSync(path.join(d, 'tasks', 'extension.json')));
+    fs.writeFileSync(path.join(d, 'tasks', 'extension.json'), JSON.stringify({ ...m, icon: 'icon.svg', description: { en: 'Board', 'pt-BR': 'Quadro' } }));
   });
   const { host, sources, make, data } = setup(official);
   await host.start();
 
+  // Nothing is installed by itself: they show as recommended.
   const first = await sources.refresh();
-  assert.deepEqual(first.installed.sort(), ['notes', 'tasks']);
-  assert.deepEqual(first.errors, []);
+  assert.deepEqual([first.installed, first.errors], [[], []]);
+  assert.equal(host.get('notes'), undefined);
+  const recs = sources.recommended();
+  assert.deepEqual(recs.map((x) => x.id), ['notes', 'tasks']);
+  const tasks = recs.find((x) => x.id === 'tasks');
+  assert.equal(tasks.description, 'Board');
+  assert.match(tasks.iconData, /^data:image\/svg\+xml;base64,/);
+  assert.deepEqual(sources.status().recommended.map((x) => x.id), ['notes', 'tasks']);
+
+  // Install one: it leaves Recommended and comes from the official repo.
+  assert.deepEqual(await sources.installRecommended('notes'), { id: 'notes' });
   assert.equal(sources.info('notes').official, true);
   assert.ok(fs.existsSync(path.join(data, 'extensions', 'notes', 'extension.json')));
+  assert.deepEqual(sources.recommended().map((x) => x.id), ['tasks']);
+  assert.equal((await sources.installRecommended('nope')).error, 'notFromRepo');
 
   // Nothing changed: nothing to do.
   const again = await sources.refresh();
@@ -112,18 +127,34 @@ test('official repo: installs everything, updates what changed, keeps uninstalle
   assert.equal(notes.version, '1.1.0');
   assert.equal(notes.enabled, false);
 
-  // Uninstalled: does not come back, even after the app opens again.
+  // A new one in the repo is only recommended, also after the app opens again.
+  commit(official, (d) => writeExt(path.join(d, 'new-one'), 'new-one'));
+  const later = make();
+  assert.deepEqual((await later.refresh()).installed, []);
+  assert.deepEqual(later.recommended().map((x) => x.id), ['new-one', 'tasks']);
+
+  // Uninstalled: back to Recommended right away.
+  await host.uninstall('notes');
+  later.forget('notes');
+  assert.deepEqual(later.recommended().map((x) => x.id), ['new-one', 'notes', 'tasks']);
+});
+
+test('autoInstall (smoke test): installs every official one, keeps uninstalled ones out', async () => {
+  const repos = fs.mkdtempSync(path.join(os.tmpdir(), 'mo-repos-'));
+  const official = makeRepo(repos, 'official', (d) => {
+    writeExt(path.join(d, 'notes'), 'notes');
+    writeExt(path.join(d, 'tasks'), 'tasks');
+  });
+  const { host, data } = setup(official);
+  const make = () => createExtensionSources({ host, cacheDir: path.join(data, 'extension-repos'), stateFile: path.join(data, 'extension-sources.json'), officialRepo: official, autoInstall: true });
+  await host.start();
+  const sources = make();
+  assert.deepEqual((await sources.refresh()).installed.sort(), ['notes', 'tasks']);
+  assert.deepEqual(sources.recommended(), []);
   await host.uninstall('tasks');
   sources.forget('tasks');
-  commit(official, (d) => writeExt(path.join(d, 'new-one'), 'new-one'));
-  const later = await make().refresh();
-  assert.deepEqual(later.installed, ['new-one']);
+  assert.deepEqual((await make().refresh()).installed, []);
   assert.equal(host.get('tasks'), undefined);
-
-  // Installing it again by hand from the official repo brings it back for good.
-  const res = await sources.install(official, ['tasks']);
-  assert.deepEqual(res.installed, ['tasks']);
-  assert.equal(sources.info('tasks').official, true);
 });
 
 test('an extension installed from elsewhere is not replaced by the official one', async () => {

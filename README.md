@@ -284,35 +284,39 @@ Each agent has its own port. The agent, the setup script and the run script get 
 Extensions add features without rebuilding the app. The **activity bar**, the thin bar on the left
 edge of the window, works like VS Code's. Its first two icons pick what the side bar shows:
 **Employees** (the list of agents, as always) or **Extensions**. Clicking an icon only goes to its
-item, and clicking the selected one again changes nothing. Below them comes one icon per active extension with a screen, and the Settings gear is
-at the bottom.
+item, and clicking the selected one again changes nothing. Below them comes one icon per active extension with a screen (plus any buttons the
+extension adds), and the Settings gear is at the bottom. An extension can put its icons on the top
+bar instead, to the right of the search (`"bar": "top"` in its `extension.json`, like Open project);
+**Icons on** in its details moves them between the two bars.
 
 With **Extensions** selected, the side bar lists the extensions: a search field and the groups
 **Installed**, **Disabled** and **Problems**, and on top buttons to install from a git repo, install
 from a folder (copied to `<data>/extensions/<id>`), open the extensions folder and look for updates.
 Clicking an extension opens its details in the center: icon, author, version, **Update** when there
 is one, **Enable**/**Disable**, **Uninstall**, **Reload** after editing its files, **Show folder**,
-**Show in**, its README.md, where it came from, folder and status. All of this works with the app
+**Show in**, **Icons on**, its README.md, where it came from, folder and status. All of this works with the app
 open.
 
 The conversation shows only with **Employees** selected. Clicking an extension's icon opens its own
 screen, which takes the whole width, with its own side bar if it has one; a screen without one hides
 the side bar, so it never shows another item's list. × or Esc closes the screen and the employees and
 the conversation come back. Opening an agent (from the list, the search, a notification) also goes back to Employees. Extensions never go inside the office panel. **Show in**
-picks where each extension appears: the side bar, the palette (⌘P) or the agent page, next to the
-agent's name. Extensions run with the same access as the app, so only install ones you
+picks where each extension appears: its screen, its buttons, the palette (⌘P) or the agent page,
+next to the agent's name. Extensions run with the same access as the app, so only install ones you
 trust.
 
 ### Where extensions come from
 
 The app has no extensions of its own. The official ones (Tasks, Notes, Artifacts, Workflows, Office
-map, Employee of the month) live in their own repo, [mini-office-extensions](https://github.com/leandrocoder/mini-office-extensions). The first time the app opens it clones
-that repo (`git clone --depth 1`, so git must be installed) and installs every extension in it, in
-the background; the list shows "Downloading the official extensions…" meanwhile. Then it checks the
-repo when it opens and every 6 hours, and an official extension whose folder changed is updated by
-itself (a turned-off one stays off). An uninstalled official extension does not come back until you
-install it again (**Install from a git repo** > **See the official extensions**), and an extension
-installed from a folder or another repo with the same id is never replaced.
+map, Employee of the month) live in their own repo, [mini-office-extensions](https://github.com/leandrocoder/mini-office-extensions). None of them
+is installed by default. The app clones that repo in the background (`git clone --depth 1`, so git
+must be installed) and the Extensions list shows the ones you don't have under **Recommended**, each
+with an **Install** button (icon, name and description come from the clone). It checks the repo when
+it opens and every 6 hours: a new extension in the repo shows up under Recommended, and an installed
+official extension whose folder changed is updated by itself (a turned-off one stays off). An
+uninstalled official extension goes back to Recommended, and an extension installed from a folder
+or another repo with the same id is never replaced. Installs made before this change stay
+installed.
 
 **Install from a git repo** takes `owner/repo` (GitHub), a git URL (https, ssh, GitLab...) or a
 local folder, and a **Branch** field for a branch or tag (empty = the repo's default branch;
@@ -343,8 +347,8 @@ The host is `src/extensions.js` (main process: discovery, on/off state in `data/
 `data/extension-repos/`, where each extension came from in `data/extension-sources.json`, official
 installs and updates) and `src/renderer/extensions.js` (window: loads `renderer.js` and `style.css`
 from `mo-ext://<id>/` and the `ext` API). The services extensions get (`ctx.shell.run`,
-`ctx.agents.ask`...) are in `src/main.js`. The smoke test of `npm run package` waits for the
-official extensions to install, then checks that Workflows runs a workflow and the other screens
+`ctx.agents.ask`...) are in `src/main.js`. The smoke test of `npm run package` installs all
+the official extensions (`autoInstall`), waits for them, then checks that Workflows runs a workflow and the other screens
 open.
 
 ### Workflows (official extension)
@@ -645,7 +649,7 @@ data/
   personas/<agentId>.md       "Other CLI" persona
   worktrees/                  agent worktrees
   extensions/<id>/            installed extensions (the official ones too)
-  extensions.json             extensions turned off and places hidden
+  extensions.json             extensions turned off, places hidden and the bar of their icons
   extension-sources.json      the repo each extension came from, pending updates
   extension-repos/            clones of those repos
   extension-data/<id>/        what each extension saves (the workflows, the task boards in
@@ -995,7 +999,7 @@ Initial setting values (applies to whatever wasn't changed on the settings scree
 - `src/tokens.js`, `src/checkpoints.js`, `src/triggers.js`, `src/search.js`: usage, checkpoints, GitHub triggers and history search
 - `src/runs.js`: tracked runs (card status and the `send_task` reply)
 - `src/extensions.js` and `src/renderer/extensions.js`: extension host (see [Extensions](#extensions))
-- `src/extension-sources.js`: installs extensions from git repos and keeps the official ones up to date
+- `src/extension-sources.js`: installs extensions from git repos, lists the official ones as recommended and keeps the installed ones up to date
 - `src/extension-deps.js`: installs an extension's npm packages into its own folder
 - `src/worktrees.js`: per-agent worktree, diff, commit, push, PR and merge
 - `src/screens.js` and `src/menu.js`: copy of each terminal's screen and reading of the open options menu

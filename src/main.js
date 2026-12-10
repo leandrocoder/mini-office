@@ -1891,7 +1891,8 @@ const extensionsChanged = () => {
 
 // The app has no extensions of its own: the official ones come from their repo
 // (MINI_OFFICE_EXTENSIONS_REPO points somewhere else, e.g. a local clone while developing them).
-// They are installed in <data>/extensions like any other, the first time in the background.
+// They show as recommended and the user installs the ones they want, in <data>/extensions like any
+// other. The smoke test installs them all.
 async function startExtensions() {
   legacyTasks.jiraFile = path.join(dataDir, 'jira.json');
   extensionHost = createExtensionHost({
@@ -1909,6 +1910,7 @@ async function startExtensions() {
     cacheDir: path.join(dataDir, 'extension-repos'),
     stateFile: path.join(dataDir, 'extension-sources.json'),
     officialRepo: process.env.MINI_OFFICE_EXTENSIONS_REPO || OFFICIAL_REPO,
+    autoInstall: !!SMOKE,
     env: () => toolEnv(),
     lang: () => i18n.current(),
     onChange: () => send('ext:changed'),
@@ -1944,6 +1946,7 @@ ipcMain.handle('ext:status', () => extensionSources?.status() || {});
 ipcMain.handle('ext:repoPreview', (_e, input, branch) => extensionSources.preview(input, branch || ''));
 ipcMain.handle('ext:repoInstall', (_e, input, subdirs, branch) => extensionSources.install(input, subdirs, branch || ''));
 ipcMain.handle('ext:update', (_e, id) => extensionSources.update(id));
+ipcMain.handle('ext:installRecommended', (_e, id) => extensionSources.installRecommended(String(id)));
 ipcMain.handle('ext:branches', (_e, id) => extensionSources.branches(String(id)));
 ipcMain.handle('ext:switchBranch', (_e, id, branch) => extensionSources.switchRef(String(id), String(branch || '')));
 ipcMain.handle('ext:checkUpdates', () => extensionSources.refresh());
@@ -1954,6 +1957,7 @@ ipcMain.handle('ext:invoke', (_e, id, channel, args) => extensionHost.invoke(id,
 ipcMain.handle('ext:call', (_e, id, name, args) => extensionHost.callExposed(String(id), String(name), args));
 ipcMain.handle('ext:setEnabled', (_e, id, on) => extensionHost.setEnabled(id, !!on));
 ipcMain.handle('ext:setOption', (_e, id, place, on) => extensionHost.setOption(id, place, !!on));
+ipcMain.handle('ext:setBar', (_e, id, bar) => extensionHost.setBar(id, String(bar)));
 ipcMain.handle('ext:reload', (_e, id) => extensionHost.reload(id));
 ipcMain.handle('ext:uninstall', async (_e, id) => {
   const res = await extensionHost.uninstall(id);
@@ -3695,6 +3699,21 @@ function runSmoke() {
           const off = (await window.api.extensions.list()).find((e) => e.id === 'workflows').options.agentBar === false;
           await window.api.extensions.setOption('workflows', 'agentBar', true);
           if (!off) return 'option not saved';
+          // Open project ("bar": "top"): its buttons on the top bar, and Icons on moves them left.
+          if (list.some((e) => e.id === 'open-project' && e.active)) {
+            const wait = async (fn) => {
+              for (let i = 0; i < 25 && !fn(); i++) await new Promise((r) => setTimeout(r, 200));
+              return fn();
+            };
+            const onTop = () => document.querySelectorAll('#topbar-ext .activity-btn').length === 2;
+            if (!(await wait(onTop))) return 'open-project buttons not on the top bar';
+            if (document.getElementById('topbar-ext').hidden) return 'top bar icons hidden';
+            await window.api.extensions.setBar('open-project', 'activity');
+            const onLeft = () => !document.querySelector('#topbar-ext .activity-btn') && document.getElementById('topbar-ext').hidden;
+            if (!(await wait(onLeft))) return 'open-project buttons did not leave the top bar';
+            await window.api.extensions.setBar('open-project', 'top');
+            if (!(await wait(onTop))) return 'open-project buttons did not come back to the top bar';
+          }
           // The side bar: Extensions shows the list there; a click opens the details in the center.
           await new Promise((r) => setTimeout(r, 500));
           const paneBtn = (title) => [...document.querySelectorAll('#activity-bar .activity-top .activity-btn')].find((b) => b.title === title);

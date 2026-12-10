@@ -1,4 +1,5 @@
-// Extensions from git repositories: the official one (installed and kept up to date by itself) and
+// Extensions from git repositories: the official one (recommended, and kept up to date by itself once
+// installed) and
 // any other repo the user installs from. A repo holds one extension (extension.json at its root) or
 // several (one per folder: <name>/extension.json, or extensions/<name>/extension.json).
 //
@@ -7,9 +8,10 @@
 // stateFile: origins[id] = { url, ref, subdir, tree, official }. tree is the git hash of the
 // extension's folder, so an update is a change in that folder; a commit elsewhere in the repo is not.
 //
-// Official extensions: every extension of the official repo is installed unless one with the same id
-// is already there (installed from a folder or another repo) or the user uninstalled it (skipped).
-// They update by themselves. Extensions from other repos only show that an update is available;
+// Official extensions: nothing is installed by itself. The ones of the official repo that are not
+// installed show as recommended (recommended(), with a data URL of their icon), and the user installs
+// them with one click (installRecommended). Once installed they update by themselves. autoInstall
+// (the smoke test) installs them all instead, unless the user uninstalled one (skipped). Extensions from other repos only show that an update is available;
 // the user installs it (their code runs with full access).
 //
 // No Electron here, so it can be tested.
@@ -24,6 +26,7 @@ const OFFICIAL_REPO = 'https://github.com/leandrocoder/mini-office-extensions.gi
 const MANIFEST = 'extension.json';
 const REF_RE = /^[\w][\w./-]{0,99}$/;
 const GIT_TIMEOUT_MS = 3 * 60 * 1000;
+const ICON_TYPES = { svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
 
 // Runs git. Rejects with err.code = 'noGit' when git is not installed.
 function runGit(args, { cwd, env } = {}) {
@@ -91,15 +94,16 @@ const repoKey = (spec) => crypto.createHash('sha1').update(`${spec.url}#${spec.r
 
 // host: the extension host (install, uninstall, get, list). env() -> env for git (PATH, no prompts).
 // onChange() -> origins, updates or the status changed (to tell the window).
-function createExtensionSources({ host, cacheDir, stateFile, officialRepo = OFFICIAL_REPO, env = () => process.env, git = runGit, lang = () => 'en', onChange = () => {} }) {
+function createExtensionSources({ host, cacheDir, stateFile, officialRepo = OFFICIAL_REPO, autoInstall = false, env = () => process.env, git = runGit, lang = () => 'en', onChange = () => {} }) {
   const official = parseRepo(officialRepo) || { url: officialRepo, ref: '' };
-  let state = { origins: {}, updates: {}, skipped: [] };
+  let state = { origins: {}, updates: {}, skipped: [], recommended: [] };
   try {
     const raw = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
     if (raw && typeof raw === 'object') {
       state.origins = raw.origins && typeof raw.origins === 'object' ? raw.origins : {};
       state.updates = raw.updates && typeof raw.updates === 'object' ? raw.updates : {};
       state.skipped = Array.isArray(raw.skipped) ? raw.skipped.filter((id) => typeof id === 'string') : [];
+      state.recommended = Array.isArray(raw.recommended) ? raw.recommended.filter((x) => x && typeof x.id === 'string') : [];
     }
   } catch {}
   const save = () => {
@@ -332,22 +336,25 @@ function createExtensionSources({ host, cacheDir, stateFile, officialRepo = OFFI
       const result = { installed: [], updated: [], available: [], errors: [] };
       try {
         const dir = await fetchRepo(official);
+        const recommended = [];
         for (const x of findExtensions(dir)) {
           const id = x.manifest?.id;
           if (!id) continue;
           const origin = state.origins[id];
           const here = host.get(id);
+          recommended.push(recommendation(dir, x)); // shown while it is not installed
           if (origin?.official && here?.manifest) {
             const tree = await treeOf(dir, x.subdir).catch(() => '');
             if (tree && tree === origin.tree && origin.subdir === x.subdir) continue;
             const enabled = host.list().find((e) => e.id === id)?.enabled !== false;
             const res = await installOne(official, dir, x.subdir, { isOfficial: true, enable: enabled });
             (res.error ? result.errors : result.updated).push(res.error ? { id, ...res } : id);
-          } else if (!here && !state.skipped.includes(id)) {
+          } else if (!here && autoInstall && !state.skipped.includes(id)) {
             const res = await installOne(official, dir, x.subdir, { isOfficial: true });
             (res.error ? result.errors : result.installed).push(res.error ? { id, ...res } : id);
           }
         }
+        state.recommended = recommended;
         lastError = null;
       } catch (err) {
         lastError = failure(err);
@@ -380,6 +387,40 @@ function createExtensionSources({ host, cacheDir, stateFile, officialRepo = OFFI
       return result;
   }
 
+  // What the window needs to show an official extension that is not installed. The icon goes as a
+  // data URL: the clone is not served over mo-ext://.
+  function recommendation(dir, x) {
+    const m = x.manifest;
+    let iconData = null;
+    const type = m.iconFile && ICON_TYPES[path.extname(m.iconFile).slice(1).toLowerCase()];
+    if (type) {
+      try {
+        const data = fs.readFileSync(path.join(dir, x.subdir, m.iconFile));
+        if (data.length <= 64 * 1024) iconData = `data:${type};base64,${data.toString('base64')}`;
+      } catch {}
+    }
+    return { id: m.id, subdir: x.subdir, name: m.name, description: m.description || '', version: m.version || '', author: m.author || '', icon: m.icon || null, iconData };
+  }
+
+  // The official extensions that are not installed (state.recommended has all of them, so one that is
+  // uninstalled shows up again right away), in the app's language.
+  function recommended() {
+    return state.recommended
+      .filter((x) => !host.get(x.id))
+      .map((x) => ({ ...x, name: localized(x.name, lang()) || x.id, description: localized(x.description, lang()) }));
+  }
+
+  // Installs one recommended extension from the official repo.
+  async function installRecommended(id) {
+    const item = state.recommended.find((x) => x.id === id);
+    if (!item) return { error: 'notFromRepo' };
+    const res = await install(official.url, [item.subdir], official.ref);
+    if (res.error) return res;
+    if (res.errors.length) return res.errors[0];
+    onChange();
+    return { id };
+  }
+
   // Where an extension came from, for the window: null when it was not installed from a repo.
   function info(id) {
     const origin = state.origins[id];
@@ -387,9 +428,9 @@ function createExtensionSources({ host, cacheDir, stateFile, officialRepo = OFFI
     return { url: origin.url, ref: origin.ref || '', subdir: origin.subdir, official: !!origin.official, update: !!state.updates[id] };
   }
 
-  const status = () => ({ busy, error: lastError, checkedAt, official: official.url });
+  const status = () => ({ busy, error: lastError, checkedAt, official: official.url, recommended: recommended() });
 
-  return { preview, install, update, switchRef, branches, forget, refresh, info, status, official: official.url };
+  return { preview, install, update, switchRef, branches, forget, refresh, info, status, recommended, installRecommended, official: official.url };
 }
 
 module.exports = { createExtensionSources, parseRepo, findExtensions, runGit, OFFICIAL_REPO };

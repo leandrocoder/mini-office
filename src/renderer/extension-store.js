@@ -1,6 +1,7 @@
 // Extensions, like VS Code's: the Extensions icon on the activity bar turns the side bar into the
 // list of extensions (search, Installed, Disabled, Problems); clicking one opens its details in the
-// center (icon, buttons, where it shows up, README). The list header installs from a git repo (one
+// center (icon, buttons, where it shows up, README). Official extensions that are not installed show
+// under Recommended, with an Install button (nothing is installed by itself). The list header installs from a git repo (one
 // extension or a repo with several; the official one is a click away) or from a folder, opens the
 // extensions folder and looks for updates. Replaced the old Settings > Extensions tab.
 //
@@ -26,6 +27,7 @@ const ExtensionStore = (() => {
   // The branch picker on an installed extension's page: { [id]: { branches, defaultBranch } }.
   const branchLists = {};
   let branchBusy = null; // id switching branch right now
+  let installing = null; // recommended extension being installed right now
 
   // Three squares and a loose one, like VS Code's extensions icon.
   const ICON_SVG =
@@ -205,16 +207,66 @@ const ExtensionStore = (() => {
     return box;
   }
 
+  // An official extension that is not installed: its icon, name, description and Install.
+  function recommendedItem(rec) {
+    const item = el('div', 'store-item store-rec');
+    const icon = el('span', 'store-item-icon');
+    if (rec.iconData) {
+      const img = el('img');
+      img.src = rec.iconData;
+      img.alt = '';
+      img.draggable = false;
+      icon.append(img);
+    } else icon.append(el('span', '', rec.icon || '🧩'));
+    const text = el('span', 'store-item-text');
+    const top = el('span', 'store-item-top');
+    top.append(el('span', 'store-item-name', rec.name));
+    if (rec.version) top.append(el('span', 'store-item-version', rec.version));
+    const meta = el('span', 'store-item-meta');
+    meta.append(el('span', '', rec.author || 'Mini Office'), el('span', 'store-tag', t('store.official')));
+    const go = button('store-btn primary store-rec-btn', installing === rec.id ? t('store.installing') : t('store.install'), () => installRecommended(rec));
+    go.disabled = !!installing;
+    meta.append(go);
+    text.append(top, el('span', 'store-item-desc', rec.description), meta);
+    item.append(icon, text);
+    return item;
+  }
+
+  async function installRecommended(rec) {
+    if (installing) return;
+    installing = rec.id;
+    flash('');
+    repaintSide();
+    const res = await window.api.extensions.installRecommended(rec.id);
+    installing = null;
+    if (res?.error) {
+      flash(ExtensionHost.errorText(res), true);
+      return repaintSide();
+    }
+    await ExtensionHost.sync();
+    await readStatus();
+    flash(t('extensions.installed', { name: rec.name }));
+    openDetails(rec.id);
+  }
+
   function paintList(listBox) {
     const all = ExtensionHost.list().filter(matches);
+    const recommended = (status.recommended || []).filter(matches);
     const installed = all.filter((e) => e.valid && e.enabled);
     const disabled = all.filter((e) => e.valid && !e.enabled);
     const broken = all.filter((e) => !e.valid);
     const groups = [];
-    if (installed.length || !all.length) groups.push(group(t('store.installed'), installed));
+    if (installed.length || (!all.length && !recommended.length)) groups.push(group(t('store.installed'), installed));
     if (disabled.length) groups.push(group(t('store.disabled'), disabled));
     if (broken.length) groups.push(group(t('store.problems'), broken));
-    if (!all.length) groups.push(el('p', 'hint store-none', query ? t('store.noMatch') : status.busy === 'official' ? t('store.status.official') : t('extensions.empty')));
+    if (recommended.length) {
+      const box = el('section', 'store-group');
+      const head = el('h4', 'store-group-head');
+      head.append(el('span', '', t('store.recommended')), el('span', 'store-count', String(recommended.length)));
+      box.append(head, ...recommended.map(recommendedItem));
+      groups.push(box);
+    }
+    if (!all.length && !recommended.length) groups.push(el('p', 'hint store-none', query ? t('store.noMatch') : status.busy === 'official' ? t('store.status.official') : t('extensions.empty')));
     listBox.replaceChildren(...groups);
   }
 
@@ -307,6 +359,23 @@ const ExtensionStore = (() => {
         places.append(label);
       }
       box.append(places);
+    }
+
+    // Which bar its icons (screen and buttons) go on: the left one or the top one.
+    if (ext.active && (used.includes('view') || used.includes('buttons'))) {
+      const bars = el('div', 'store-places');
+      bars.append(el('h3', '', t('extensions.barTitle')));
+      for (const bar of ['activity', 'top']) {
+        const label = el('label', 'check');
+        const input = el('input');
+        input.type = 'radio';
+        input.name = `store-bar-${ext.id}`;
+        input.checked = (ext.bar || 'activity') === bar;
+        input.addEventListener('change', () => input.checked && act(() => window.api.extensions.setBar(ext.id, bar)));
+        label.append(input, el('span', '', t(`extensions.bar.${bar}`)));
+        bars.append(label);
+      }
+      box.append(bars);
     }
 
     const readme = el('div', 'store-readme');

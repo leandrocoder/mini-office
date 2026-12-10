@@ -188,6 +188,36 @@ test('places can be hidden per extension and the choice is kept', async () => {
   assert.deepEqual(host.list()[0].options, {});
 });
 
+test('the bar of the icons comes from the manifest and the user can change it', async () => {
+  const { dirs, host } = setup();
+  writeExt(path.join(dirs.bundledDir, 'left'), { id: 'left' }, {});
+  writeExt(path.join(dirs.bundledDir, 'top'), { id: 'top', bar: 'top' }, {});
+  writeExt(path.join(dirs.bundledDir, 'bad'), { id: 'bad', bar: 'bottom' }, {});
+  await host.start();
+  const byId = () => Object.fromEntries(host.list().map((e) => [e.id, e]));
+  assert.equal(byId().left.bar, 'activity');
+  assert.equal(byId().top.bar, 'top');
+  assert.equal(byId().top.defaultBar, 'top');
+  assert.equal(byId().bad, undefined); // a bad bar makes the manifest invalid
+
+  assert.deepEqual(host.setBar('left', 'top'), { ok: true });
+  assert.equal(byId().left.bar, 'top');
+  assert.deepEqual(byId().left.options, { bar: 'top' });
+  assert.equal(host.setBar('left', 'bottom').error, 'notFound');
+  assert.equal(host.setBar('ghost', 'top').error, 'notFound');
+
+  const again = createExtensionHost({ ...dirs });
+  await again.start();
+  assert.equal(again.list().find((e) => e.id === 'left').bar, 'top');
+
+  // Back to the manifest's bar: nothing is kept.
+  host.setBar('left', 'activity');
+  assert.deepEqual(byId().left.options, {});
+  host.setBar('top', 'activity');
+  assert.equal(byId().top.bar, 'activity');
+  assert.deepEqual(byId().top.options, { bar: 'activity' });
+});
+
 test('icon is a short text or an image file inside the folder', () => {
   const dir = tmp();
   writeExt(dir, { id: 'a', icon: '⚡' });

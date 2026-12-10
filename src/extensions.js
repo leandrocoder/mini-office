@@ -1,7 +1,9 @@
 // Extensions: folders with an extension.json that add features to the app without rebuilding it.
 //
 // <dir>/
-//   extension.json   { id, name, version, description, main?, renderer?, style?, phone?, phoneStyle? }
+//   extension.json   { id, name, version, description, main?, renderer?, style?, phone?, phoneStyle?, bar? }
+//                    bar: where its icons go in the window, 'activity' (the bar on the left, the
+//                    default) or 'top' (the top bar). The user can change it (setBar).
 //   main.js          runs in the main process: module.exports = { activate(ctx), deactivate?() }
 //   renderer.js      runs in the window (loaded from mo-ext://<id>/renderer.js)
 //   style.css        loaded in the window next to renderer.js
@@ -28,6 +30,9 @@ const FALLBACK_LANG = 'en';
 const PLACE_RE = /^[a-zA-Z]{1,30}$/;
 const README_MAX = 200000;
 const ICON_FILE_RE = /\.(svg|png|jpe?g|gif|webp)$/i;
+// Where an extension's icons go in the window: the activity bar on the left or the top bar.
+const BARS = ['activity', 'top'];
+const DEFAULT_BAR = 'activity';
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const inside = (file, dir) => file === dir || file.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
@@ -74,6 +79,10 @@ function readManifest(dir) {
       if (!inside(file, path.resolve(dir)) || !fs.existsSync(file)) return { error: 'missingFile', detail: icon };
       manifest.iconFile = path.relative(path.resolve(dir), file).split(path.sep).join('/');
     } else manifest.icon = [...icon].slice(0, 4).join('');
+  }
+  if (raw.bar !== undefined) {
+    if (!BARS.includes(raw.bar)) return { error: 'badManifest' };
+    manifest.bar = raw.bar;
   }
   return { manifest };
 }
@@ -138,8 +147,9 @@ function createStorage(file) {
 function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, services = () => ({}), lang = () => FALLBACK_LANG, onChange = () => {}, prepare = async () => null }) {
   const loaded = new Map(); // id -> { dir, builtIn, manifest, catalogs, active, error, handlers, disposers, module, rev }
   let revs = 0; // each (re)load gets a new number: the window loads its part again when it changes
-  // disabled: ids turned off. options: { [id]: { [place]: false } }, places where an extension
-  // was hidden in Settings (view, palette, agentBar). A place not listed is shown.
+  // disabled: ids turned off. options: { [id]: { [place]: false, bar? } }, places where an extension
+  // was hidden in Settings (view, palette, agentBar, buttons). A place not listed is shown. bar: the
+  // bar its icons go on, when the user picked another one than its manifest's.
   let state = { disabled: [], options: {} };
   try {
     const raw = readJson(stateFile);
@@ -371,6 +381,21 @@ function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, servi
     return { ok: true };
   }
 
+  // Puts the extension's icons (its screen, its buttons) on the left bar ('activity') or the top
+  // bar ('top'). Only the window reads it. The manifest's bar is kept as the default.
+  function setBar(id, bar) {
+    const ext = loaded.get(id);
+    if (!ext?.manifest || !BARS.includes(bar)) return { error: 'notFound' };
+    const opts = { ...state.options[id] };
+    if (bar === (ext.manifest.bar || DEFAULT_BAR)) delete opts.bar;
+    else opts.bar = bar;
+    if (Object.keys(opts).length) state.options[id] = opts;
+    else delete state.options[id];
+    saveState();
+    onChange();
+    return { ok: true };
+  }
+
   async function invoke(id, channel, args) {
     const ext = loaded.get(id);
     const fn = ext?.active && ext.handlers.get(String(channel));
@@ -431,6 +456,8 @@ function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, servi
       active: ext.active,
       error: ext.error,
       options: { ...state.options[ext.id] },
+      bar: (BARS.includes(state.options[ext.id]?.bar) && state.options[ext.id].bar) || ext.manifest?.bar || DEFAULT_BAR,
+      defaultBar: ext.manifest?.bar || DEFAULT_BAR,
       icon: ext.manifest?.icon || null,
       iconFile: ext.manifest?.iconFile || null,
       renderer: ext.manifest?.renderer || null,
@@ -461,7 +488,7 @@ function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, servi
     }
   }
 
-  return { start, reload, setEnabled, setOption, install, uninstall, invoke, callExposed, fileFor, phoneFiles, readme, list, strings, emit, get: (id) => loaded.get(id) };
+  return { start, reload, setEnabled, setOption, setBar, install, uninstall, invoke, callExposed, fileFor, phoneFiles, readme, list, strings, emit, get: (id) => loaded.get(id) };
 }
 
-module.exports = { createExtensionHost, readManifest, localized, createStorage, ID_RE };
+module.exports = { createExtensionHost, readManifest, localized, createStorage, ID_RE, BARS };
