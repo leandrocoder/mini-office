@@ -783,5 +783,13 @@
   "store.branch.done": "\"{name}\" agora vem de {branch}.",
   "extensions.error.badBranch": "Esse não é um nome válido de branch ou tag.",
   "extensions.error.notInBranch": "Esta extensão não está em {detail}.",
-  "toast.close": "Fechar"
+  "toast.close": "Fechar",
+  "restore.waiting": "Reabrindo…",
+  "restore.waitingButton": "Na fila para reabrir. Continuar agora",
+  "away.newSession": "Começar uma sessão nova",
+  "settings.restore": "Conversas que reabrem com o app",
+  "settings.restoreAll": "Todas que estavam abertas",
+  "settings.restoreOffice": "Só as do escritório atual",
+  "settings.restoreActive": "Só a que estava na tela",
+  "settings.restoreHint": "Elas reabrem poucas por vez, a da tela primeiro, para o app não travar. As outras ficam pausadas: abra o funcionário e continue de onde parou."
 }

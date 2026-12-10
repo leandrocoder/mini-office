@@ -99,6 +99,9 @@ const SETTINGS_DEFAULTS = {
   codexCommand: 'codex {args}',
   customCommand: 'gemini -m {model}', // comando padrão de "Outra CLI"; cada agente pode ter o seu
   agentVisibility: 'all', // 'all' = todos os agentes do app; 'office' = só os da mesma pasta
+  // Which conversations come back when the app opens: 'all', 'office' (the office picked last
+  // time) or 'active' (only the one that was on screen). The rest stay paused.
+  restoreSessions: 'all',
   defaultProvider: 'claude',
   defaultCwd: '~',
   defaultModel: '',
@@ -122,6 +125,7 @@ const SETTINGS_DEFAULTS = {
 };
 
 const VISIBILITIES = ['all', 'office'];
+const RESTORES = ['all', 'office', 'active'];
 // Do mais fechado ao mais aberto: só as notas que o agente criou; todas as do escritório
 // dele; também as de outros escritórios. ('team' era um nível antigo e vira 'project'.)
 const NOTES_ACCESS = ['self', 'project', 'all'];
@@ -143,6 +147,7 @@ function cleanSettings(raw, base) {
   str('defaultCwd');
   str('fontFamily');
   if (VISIBILITIES.includes(raw.agentVisibility)) out.agentVisibility = raw.agentVisibility;
+  if (RESTORES.includes(raw.restoreSessions)) out.restoreSessions = raw.restoreSessions;
   // Legacy: the Notes extension reads it once and keeps its own copy (ctx.legacy).
   if (NOTES_ACCESS.includes(raw.notesAccess)) out.notesAccess = raw.notesAccess;
   else if (raw.notesAccess === 'team') out.notesAccess = 'project';
@@ -1248,6 +1253,25 @@ function waitUntilReady(id) {
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The window reopens conversations a few at a time (restore queue): it waits for each one to be
+// ready, to stop, or for ms to pass. Resolves true when it is ready.
+ipcMain.handle('agents:waitReady', async (_e, id, ms) => {
+  const limit = Math.min(60000, Math.max(1000, Number(ms) || 10000));
+  if (readyAgents.has(id)) return true;
+  let poll;
+  const gone = new Promise((resolve) => {
+    const started = Date.now();
+    poll = setInterval(() => {
+      if (!running.has(id) || Date.now() - started > limit) resolve(false);
+    }, 300);
+  });
+  try {
+    return await Promise.race([waitUntilReady(id), gone]);
+  } finally {
+    clearInterval(poll);
+  }
+});
 
 // O texto vai como colagem. Tira os caracteres de controle para ele não conseguir
 // encerrar a colagem e virar comando no terminal.

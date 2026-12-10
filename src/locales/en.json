@@ -783,5 +783,13 @@
   "store.branch.done": "\"{name}\" now comes from {branch}.",
   "extensions.error.badBranch": "That is not a valid branch or tag name.",
   "extensions.error.notInBranch": "This extension is not in {detail}.",
-  "toast.close": "Close"
+  "toast.close": "Close",
+  "restore.waiting": "Reopening…",
+  "restore.waitingButton": "In line to reopen. Continue now",
+  "away.newSession": "Start a new session",
+  "settings.restore": "Conversations that reopen with the app",
+  "settings.restoreAll": "All that were open",
+  "settings.restoreOffice": "Only the ones in the current office",
+  "settings.restoreActive": "Only the one on screen",
+  "settings.restoreHint": "They reopen a few at a time, the one on screen first, so the app doesnt freeze. The others stay paused: open the agent and continue where it left off."
 }

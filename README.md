@@ -13,9 +13,9 @@ Agents and offices are saved in `~/Library/Application Support/mini-office/data/
 when the app reopens (see [Where the data lives](#where-the-data-lives)). The instructions go to
 Claude via `--append-system-prompt`, together with the name and job title.
 
-**Start working** always starts a new conversation. Below it, the link **Continue the last
-session where it left off** resumes the previous conversation (`--resume`); it only shows up if
-that conversation still exists. The app saves the ID of the agent's current session on every hook
+When the agent has a previous conversation that still exists, the main button is **Continue the
+last session where it left off** (`--resume`), and the link below it, **Start a new session**,
+starts a new conversation. Without one, the button is **Start working** (new conversation). The app saves the ID of the agent's current session on every hook
 event (`session_id`). So when the agent starts, resumes, compacts or runs `/clear` (which creates
 a new session), "continue" points to the right session. The restart after editing the agent also
 continues the conversation.
@@ -888,8 +888,9 @@ None of this makes the code impossible to read, only expensive. The real protect
   edits the agent
 - `⌘,`: settings
 - `⌘K` or `Ctrl+K`: search for an agent; `⌘[` / `⌘]`: back and forward between agents
-- An off-duty agent shows "is not in the office", the **Start working** button (new conversation)
-  and the **Continue the last session** link; Claude only starts when you click one of them
+- An off-duty agent shows "is not in the office", the **Continue the last session** button and the
+  **Start a new session** link (only **Start working** when there is no previous session); Claude
+  only starts when you click one of them
 - Dragging files into the terminal: pastes the escaped path
 - `Shift+Enter`: new line in the Claude Code prompt
 
@@ -940,8 +941,16 @@ hand. You can also run `./update.sh` yourself from the repo folder.
 
 The app reopens the conversations that were open when it closed, so after an update (or a normal
 quit, or a crash) you continue where you stopped. The main process keeps the list of agents with a
-running session in `ui.json` (`openSessions`), and on launch the interface starts each of them again
-with `--resume`. An agent you sent home before closing stays out.
+running session in `ui.json` (`openSessions`), and on launch the interface starts them again with
+`--resume`. An agent you sent home before closing stays out.
+
+They come back in a queue, two at a time: the conversation on screen first, then its office, then
+the other offices. The next one starts when the previous is ready (its `SessionStart` hook) or after
+12 seconds. Each one starts Claude Code, reads its whole history and opens its MCP servers, and
+starting them all at once froze slower machines. Agents waiting in line show **Reopening…** in the
+list; opening one puts it first in line. **Settings → Agents → Conversations that reopen with the
+app** picks all of them (default), only the ones in the current office or only the one on screen.
+The others stay paused and continue where they left off when you open them.
 
 To test the flow, push any commit to main and wait for the Pages workflow to finish. "Check now" in
 Settings → About picks it up right away.

@@ -783,5 +783,13 @@
   "store.branch.done": "\"{name}\" ahora viene de {branch}.",
   "extensions.error.badBranch": "Ese no es un nombre válido de rama o tag.",
   "extensions.error.notInBranch": "Esta extensión no está en {detail}.",
-  "toast.close": "Cerrar"
+  "toast.close": "Cerrar",
+  "restore.waiting": "Reabriendo…",
+  "restore.waitingButton": "En la fila para reabrir. Continuar ahora",
+  "away.newSession": "Empezar una sesión nueva",
+  "settings.restore": "Conversaciones que se reabren con la app",
+  "settings.restoreAll": "Todas las que estaban abiertas",
+  "settings.restoreOffice": "Solo las de la oficina actual",
+  "settings.restoreActive": "Solo la que estaba en pantalla",
+  "settings.restoreHint": "Se reabren de a pocas, primero la de la pantalla, para que la app no se trabe. Las demás quedan en pausa: abre el agente y continúa donde quedó."
 }

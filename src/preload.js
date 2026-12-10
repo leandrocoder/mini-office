@@ -103,6 +103,7 @@ contextBridge.exposeInMainWorld('api', {
   onMemoryChanged: (cb) => ipcRenderer.on('memory:changed', (_e, cwd) => cb(cwd)),
   onNotesChanged: (cb) => ipcRenderer.on('notes:changed', (_e, target, text) => cb(target, text)),
   startAgent: (id, cols, rows, resume) => ipcRenderer.invoke('agents:start', id, cols, rows, resume),
+  waitReady: (id, ms) => ipcRenderer.invoke('agents:waitReady', id, ms),
   lastSession: (id) => ipcRenderer.invoke('agents:lastSession', id),
   agentUsage: (id) => ipcRenderer.invoke('agents:usage', id),
   searchHistory: (query) => ipcRenderer.invoke('search:history', query),

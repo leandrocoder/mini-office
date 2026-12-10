@@ -5636,3 +5636,18 @@ canvas.confetti {
     transition: none;
   }
 }
+
+/* In line to reopen when the app opens (restore queue). */
+.agent .restore-tag {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.agent .restore-tag[hidden] {
+  display: none;
+}

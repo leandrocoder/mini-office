@@ -156,7 +156,7 @@ function renderItem(agent) {
     item.innerHTML = `
       <span class="avatar"><img alt="" draggable="false" /><span class="coffee" data-i18n-title="agent.idle">${COFFEE_SVG}</span></span>
       <div class="info">
-        <div class="name-row"><span class="name"></span><span class="provider-tag" hidden>Codex</span><span class="bg-tasks" hidden></span><span class="stuck-tag" hidden>⚠️</span></div>
+        <div class="name-row"><span class="name"></span><span class="provider-tag" hidden>Codex</span><span class="bg-tasks" hidden></span><span class="stuck-tag" hidden>⚠️</span><span class="restore-tag" hidden></span></div>
         <div class="profession"><span class="level"></span><span class="role"></span></div>
         <div class="activity"></div>
         <a class="task-tag" hidden></a>
@@ -210,6 +210,11 @@ function renderItem(agent) {
   item.classList.toggle('running', agent.running);
   item.classList.toggle('attention', !!agent.attention);
   paintNews(item.querySelector('.news'), agent.attention);
+  const restoreTag = item.querySelector('.restore-tag');
+  const queued = !agent.running && isQueued(def.id);
+  restoreTag.hidden = !queued;
+  restoreTag.textContent = queued ? t('restore.waiting') : '';
+  item.classList.toggle('restoring', queued);
   const stuckTag = item.querySelector('.stuck-tag');
   stuckTag.hidden = !(agent.running && agent.stuck);
   stuckTag.title = agent.stuck ? t(`stuck.title.${agent.stuck}`) : '';
@@ -1089,6 +1094,7 @@ async function activate(id, { reveal = true } = {}) {
   }
   activeId = id;
   convoOpen = true;
+  restoreFirst(id);
   followOffice(agent.def.cwd);
   pushNav(id);
   try {
@@ -1220,19 +1226,28 @@ const awayResume = document.getElementById('away-resume');
 
 async function loadAwayResume(agent) {
   const id = agent.def.id;
-  awayResume.hidden = true;
+  // Before the answer comes, an agent in line to reopen counts as having a session to continue.
+  const paint = (last) => {
+    const resume = !!last || (last === null && isQueued(id));
+    awayStart.dataset.resume = resume ? '1' : '';
+    const when = last ? whenLabel(last.at) : '';
+    awayStart.textContent = !resume ? t('away.start') : when ? t('away.resumeWhen', { when }) : t('away.resume');
+    awayResume.hidden = !resume || missingFolders.has(agent.def.cwd);
+    awayResume.textContent = t('away.newSession');
+    // In line to reopen: the button says so (clicking it starts now).
+    if (isQueued(id)) awayStart.textContent = t('restore.waitingButton');
+  };
+  paint(null);
   const last = await window.api.lastSession(id);
   if (activeId !== id || agent.running) return;
-  awayResume.hidden = !last || missingFolders.has(agent.def.cwd);
-  if (awayResume.hidden) return;
-  const when = whenLabel(last.at);
-  awayResume.textContent = when ? t('away.resumeWhen', { when }) : t('away.resume');
+  paint(last);
 }
 
 // resume = true continua a última conversa; senão o agente começa uma sessão nova.
 async function startWork(id, resume = false) {
   const agent = agents.get(id);
   if (!agent || agent.running || missingFolders.has(agent.def.cwd)) return;
+  restoreQueue = restoreQueue.filter((x) => x !== id); // started by hand: out of the line
   ensureTerminal(agent);
   agent.term.reset();
   agent.running = true;
@@ -1267,21 +1282,70 @@ async function autoStart(id, resume) {
 }
 
 // Reopens the conversations that were open when the app last closed (quit, update or crash).
+// They come back a few at a time, not all at once: each one starts Claude Code, reads its whole
+// history and opens its MCP servers, and dozens of those starting together freeze the machine.
+// Order: the one on screen, then its office, then the other offices. Opening an agent that is
+// still in line puts it first. settings.restoreSessions picks which ones come back at all
+// ('all', 'office' or 'active'); the rest stay paused, one click away.
+const RESTORE_AT_ONCE = 2;
+const RESTORE_WAIT_MS = 12000; // an agent that doesnt say it is ready doesnt hold the line longer
+let restoreQueue = []; // agent ids waiting to reopen, in order
+let restoreBusy = 0;
+
 function restoreOpenSessions() {
   let ids = [];
   try {
     ids = window.api.ui.get(OPEN_SESSIONS_KEY) || [];
   } catch {}
   if (!Array.isArray(ids)) return;
-  for (const id of ids) {
+  const mode = settings?.restoreSessions || 'all';
+  const office = activeId ? agents.get(activeId)?.def.cwd : currentOfficeCwd();
+  const wanted = ids.filter((id) => {
     const agent = agents.get(id);
-    if (agent && !missingFolders.has(agent.def.cwd)) autoStart(id, true);
+    if (!agent || missingFolders.has(agent.def.cwd)) return false;
+    if (mode === 'active') return id === activeId;
+    if (mode === 'office') return agent.def.cwd === office;
+    return true;
+  });
+  const rank = (id) => (id === activeId ? 0 : agents.get(id).def.cwd === office ? 1 : 2);
+  restoreQueue = wanted.map((id, i) => [id, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([id]) => id);
+  for (const id of restoreQueue) renderItem(agents.get(id));
+  pumpRestore();
+}
+
+const isQueued = (id) => restoreQueue.includes(id);
+
+// The agent you opened jumps the line.
+function restoreFirst(id) {
+  if (!isQueued(id) || restoreQueue[0] === id) return;
+  restoreQueue = [id, ...restoreQueue.filter((x) => x !== id)];
+  pumpRestore();
+}
+
+function pumpRestore() {
+  while (restoreBusy < RESTORE_AT_ONCE && restoreQueue.length) {
+    const id = restoreQueue.shift();
+    const agent = agents.get(id);
+    if (!agent || agent.running) continue;
+    restoreBusy++;
+    (async () => {
+      try {
+        await autoStart(id, true);
+        if (agents.get(id)?.running) await window.api.waitReady(id, RESTORE_WAIT_MS);
+      } catch (err) {
+        console.warn('[restore]', id, err);
+      } finally {
+        restoreBusy--;
+        pumpRestore();
+      }
+    })();
   }
 }
 
-awayStart.addEventListener('click', () => startWork(activeId));
+// The main button continues the last session when there is one; the link under it starts a new one.
+awayStart.addEventListener('click', () => startWork(activeId, awayStart.dataset.resume === '1'));
 awayRelink.addEventListener('click', () => pickRenamedFolder(agents.get(activeId).def.cwd));
-awayResume.addEventListener('click', () => startWork(activeId, true));
+awayResume.addEventListener('click', () => startWork(activeId, false));
 
 async function restart(id) {
   const agent = agents.get(id);
@@ -2593,6 +2657,7 @@ const sEffort = document.getElementById('s-effort');
 const sFont = document.getElementById('s-font');
 const sSize = document.getElementById('s-size');
 const sScrollback = document.getElementById('s-scrollback');
+const sRestore = document.getElementById('s-restore');
 const sBlink = document.getElementById('s-blink');
 const sBadge = document.getElementById('s-badge');
 const sBounce = document.getElementById('s-bounce');
@@ -2636,6 +2701,7 @@ function fillSettingsForm(s) {
   sCustomCommand.value = s.customCommand;
   sProvider.value = s.defaultProvider;
   sVisibility.value = s.agentVisibility;
+  sRestore.value = s.restoreSessions || 'all';
   draftCwd = s.defaultCwd;
   sCwd.textContent = s.defaultCwd.startsWith('~') ? s.defaultCwd : tildify(s.defaultCwd);
   sCwd.title = s.defaultCwdPath || s.defaultCwd;
@@ -2703,6 +2769,7 @@ settingsForm.addEventListener('submit', async (ev) => {
       customCommand: sCustomCommand.value,
       defaultProvider: sProvider.value,
       agentVisibility: sVisibility.value,
+      restoreSessions: sRestore.value,
       defaultCwd: draftCwd,
       defaultModel: sModel.value,
       defaultEffort: sEffort.value,
