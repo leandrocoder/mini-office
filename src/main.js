@@ -1122,9 +1122,11 @@ function trackTeamState(id, event) {
     case 'UserPromptSubmit': {
       openTurns.set(id, Date.now());
       waitingForUser.delete(id);
-      const prompt = String(event.prompt || '');
-      if (prompt.includes(DELEGATION_MARK)) delegatedNow.add(id);
-      else if (!prompt.trimStart().startsWith('<')) delegatedNow.delete(id); // pedido seu
+      // Só conta como tarefa de outro agente o que começa com a marca (é assim que sendTask manda).
+      // Um aviso que só cita a marca no meio, como o da Central listando cards, conta como pedido seu.
+      const prompt = String(event.prompt || '').trimStart();
+      if (prompt.startsWith(DELEGATION_MARK)) delegatedNow.add(id);
+      else if (!prompt.startsWith('<')) delegatedNow.delete(id); // pedido seu
       break;
     }
     case 'Notification':
