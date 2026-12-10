@@ -62,7 +62,7 @@ function handleEvent(event, payload) {
     if (route.name === 'card') loadCard(); // the agent's activity is the card's progress
   } else if (event === 'screen' && route.name === 'agent' && payload?.id === route.id) loadDetail();
   else if (event === 'screen') stateSoon(); // um menu pode ter aberto na tela de alguém
-  else if (event === 'boards' && (isTab('board') || payload?.toggled)) loadBoards();
+  else if (event === 'boards' && isTab('board')) loadBoards();
   else if (event === 'boards' && route.name === 'card') loadCard();
   else if (event === 'notes' && isTab('notes') && payload?.cwd === route.cwd) loadNotes();
 }
@@ -76,10 +76,18 @@ const needsYou = (a) => a.running && (a.waiting || a.menu || a.attention === 'ap
 let lastWaiting = new Set();
 let primed = false; // a primeira leitura só registra quem já estava esperando
 
+// Tabs whose extension is off in the app (Tasks: the board, Notes: the notes) dont show here.
+function paintHiddenTabs() {
+  const hidden = new Set(state?.hiddenTabs || []);
+  for (const b of tabsEl.querySelectorAll('button')) b.hidden = hidden.has(b.dataset.tab);
+  if (route.name === 'office' && hidden.has(route.tab)) go({ ...route, tab: 'agents' }, { replace: true });
+}
+
 async function loadState() {
   const next = await api('/api/state');
   if (next.error) return;
   state = next;
+  paintHiddenTabs();
   // Alguém começou a esperar você: vibra e avisa (com a página aberta).
   const waiting = new Set(state.agents.filter(needsYou).map((a) => a.id));
   const fresh = [...waiting].filter((id) => !lastWaiting.has(id));
@@ -141,16 +149,12 @@ async function loadBoards() {
   const next = await api('/api/boards');
   if (next.error) return;
   boards = next;
-  // The Tasks extension is off in the app: no board here either.
-  const boardTab = tabsEl.querySelector('[data-tab="board"]');
-  if (boardTab) boardTab.hidden = !!next.off;
-  if (next.off && isTab('board')) return go({ ...route, tab: 'agents' }, { replace: true });
   if (isTab('board')) renderBoard();
 }
 
 function refreshAll() {
   loadState();
-  loadBoards(); // also tells whether there is a board at all (the Tasks extension)
+  if (isTab('board')) loadBoards();
   if (route.name === 'card') loadCard();
   if (isTab('artifacts')) loadArtifacts();
   if (isTab('notes')) loadNotes();

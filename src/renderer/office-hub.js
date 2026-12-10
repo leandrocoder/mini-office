@@ -2,11 +2,10 @@
 // Roda depois do renderer.js e usa as funções e o estado dele (agents, officeOf, t...).
 //
 // - Painel: clique no nome do escritório abre uma página com tudo dele num lugar só
-//   (equipe, tarefas, notas, artefatos, PRs, memória, ajustes). A conversa fica na direita.
+//   (team, PRs, memory, settings and what extensions add). The conversation stays on the right.
 // - Reunião: um recado para todos que estão no escritório de uma vez.
 // - Recado rápido: fala com um funcionário sem abrir a conversa dele.
 // - Resumo do dia: texto pronto para colar no daily.
-// - Funcionário do mês: ranking por tarefas concluídas e horas trabalhadas.
 // - Relógio de ponto: quanto tempo cada um trabalhou hoje.
 // - Som quando alguém termina ou chama você.
 // - Confete (extensions call it, e.g. when a card goes to Done).
@@ -217,36 +216,6 @@ const OfficeHub = (() => {
     paintQuiet();
   }, 30000);
 
-  // ---------- Funcionário do mês ----------
-
-  function ranking(cwd) {
-    const month = monthKey();
-    return officeAgents(cwd)
-      .map((agent) => {
-        const id = agent.def.id;
-        const done = ext()?.hubScore(cwd, id, month) || 0; // tasks done this month (Tasks extension)
-        const ms = workedInMonth(id, month);
-        const points = done * 10 + Math.floor(ms / 900000); // 10 por tarefa, 1 a cada 15 min
-        return { agent, done, ms, points };
-      })
-      .sort((a, b) => b.points - a.points || b.ms - a.ms);
-  }
-
-  // Coroa ao lado do nome do primeiro do mês de cada escritório (só se pontuou).
-  function paintCrowns() {
-    const stars = new Set();
-    for (const cwd of officeEls.keys()) {
-      const top = ranking(cwd)[0];
-      if (top?.points > 0) stars.add(top.agent.def.id);
-    }
-    for (const agent of agents.values()) {
-      const on = stars.has(agent.def.id);
-      agent.item?.classList.toggle('month-star', on);
-      const name = agent.item?.querySelector('.name');
-      if (name) name.dataset.star = on ? t('hub.rank.crownTitle') : '';
-    }
-  }
-
   // ---------- O painel ----------
 
   const hubEl = el('div', 'hidden');
@@ -300,12 +269,10 @@ const OfficeHub = (() => {
   hubEl.querySelector('.hub-close').addEventListener('click', () => close());
 
   let hubCwd = null;
-  const TABS = ['overview', 'notes', 'artifacts', 'ranking'];
+  const TABS = ['overview'];
   const extCommands = new Set(); // functions from extensions that return palette items
-  // Abas que mostram uma parte do renderer (as notas, os artefatos).
-  const PARTS = { notes: mountNotes, artifacts: mountArtifacts };
   let hubTab = store.get(HUB_TAB_KEY, 'overview');
-  // The day summary and the timeline left; the board is the Tasks extension's screen now.
+  // The day summary and the timeline left; the board and the notes are extension screens now.
   if (!TABS.includes(hubTab)) hubTab = 'overview';
   let prsFor = null;
   let prs = null; // null = carregando
@@ -348,7 +315,6 @@ const OfficeHub = (() => {
   function close({ focus = true } = {}) {
     if (!hubCwd) return;
     hubCwd = null;
-    unmountHubParts();
     bodyEl.replaceChildren();
     hubEl.classList.add('hidden');
     paintLayout();
@@ -441,6 +407,7 @@ const OfficeHub = (() => {
         return b;
       }),
     );
+    tabsEl.hidden = TABS.length < 2; // only the overview left: no tab bar
     renderTab();
   }
 
@@ -481,20 +448,11 @@ const OfficeHub = (() => {
   function renderTab() {
     if (!hubCwd) return;
     hubEl.dataset.tab = hubTab;
-    if (PARTS[hubTab]) {
-      // Só a parte da aba fica no corpo; as outras voltam para a gaveta.
-      if (hubTab !== 'notes') closeNotes();
-      if (hubTab !== 'artifacts') closeArtifacts();
-      PARTS[hubTab](bodyEl, hubCwd);
-      return;
-    }
-    if (notesCwdOpen || artifactsCwd) unmountHubParts();
     const scroll = bodyEl.scrollTop;
     const keep = document.activeElement && bodyEl.contains(document.activeElement) && document.activeElement.matches('input, textarea');
     if (keep) return; // não apaga um recado no meio da digitação
     bodyEl.replaceChildren();
-    if (hubTab === 'ranking') renderRanking();
-    else renderOverview();
+    renderOverview();
     bodyEl.scrollTop = scroll;
   }
 
@@ -654,38 +612,9 @@ const OfficeHub = (() => {
     }
     left.append(team);
 
-    right.append(...(ext()?.hubSections(cwd) || []), notesBox(cwd), prsBox());
+    right.append(...(ext()?.hubSections(cwd) || []), prsBox());
     grid.append(left, right);
     bodyEl.append(grid);
-  }
-
-  function notesBox(cwd) {
-    const box = section(`📝 ${t('hub.notes.title')}`, button('link', t('hub.notes.open'), () => open(cwd, 'notes')));
-    const list = [...(projectNotes[cwd] || [])].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
-    if (!list.length) {
-      box.append(el('p', 'hint', t('hub.notes.empty')));
-      return box;
-    }
-    const ul = el('ul', 'hub-cards hub-note-list');
-    for (const note of list.slice(0, 5)) {
-      const li = el('li');
-      const who = noteAuthor(note);
-      const img = el('img', 'hub-note-avatar');
-      img.alt = '';
-      img.src = who.avatar;
-      img.title = who.name;
-      img.hidden = !who.avatar;
-      li.append(img, el('span', 'hub-card-title', noteTitle(note)), el('span', 'hub-card-col', whenLabel(note.updatedAt)));
-      li.title = `${noteTitle(note)}\n${who.name}`;
-      li.addEventListener('click', () => {
-        notesSelected = note.id;
-        open(cwd, 'notes');
-      });
-      ul.append(li);
-    }
-    if (list.length > 5) ul.append(el('li', 'hint', t('hub.notes.more', { n: list.length - 5 })));
-    box.append(ul);
-    return box;
   }
 
   function prsBox() {
@@ -704,55 +633,6 @@ const OfficeHub = (() => {
       box.append(ul);
     }
     return box;
-  }
-
-  // ---------- Ranking ----------
-
-  function renderRanking() {
-    const rows = ranking(hubCwd);
-    const month = new Date().toLocaleDateString(i18n.locale, { month: 'long', year: 'numeric' });
-    const box = section(`🏆 ${t('hub.rank.title', { month })}`);
-    const scored = !!ext()?.hasScores(); // tasks count only with an extension that scores them (Tasks)
-    box.append(el('p', 'hint', t(scored ? 'hub.rank.how' : 'hub.rank.howTime')));
-    if (!rows.length) {
-      box.append(el('p', 'hint', t('hub.noTeam')));
-      bodyEl.append(box);
-      return;
-    }
-    const podium = el('div', 'hub-podium');
-    const medals = ['🥇', '🥈', '🥉'];
-    const order = [1, 0, 2]; // segundo, primeiro, terceiro: o primeiro fica no meio e mais alto
-    for (const i of order) {
-      const r = rows[i];
-      if (!r) continue;
-      const spot = el('div', `hub-spot place-${i + 1}`);
-      const img = el('img', 'hub-spot-avatar');
-      img.src = avatarOf(r.agent);
-      img.alt = '';
-      spot.append(
-        el('div', 'hub-medal', medals[i]),
-        img,
-        el('div', 'hub-spot-name', r.agent.def.name),
-        el('div', 'hub-spot-points', t('hub.rank.points', { n: r.points })),
-        el('div', 'hub-step', String(i + 1)),
-      );
-      podium.append(spot);
-    }
-    box.append(podium);
-    const table = el('ol', 'hub-rank-list');
-    for (const r of rows) {
-      const li = el('li');
-      li.append(
-        el('span', 'hub-rank-name', r.agent.def.name),
-        ...(scored ? [el('span', 'hub-rank-stat', t('hub.rank.done', { n: r.done }))] : []),
-        el('span', 'hub-rank-stat', `⏱ ${duration(r.ms)}`),
-        el('span', 'hub-rank-points', t('hub.rank.points', { n: r.points })),
-      );
-      table.append(li);
-    }
-    box.append(table);
-    if (rows[0].points === 0) box.append(el('p', 'hint', t('hub.rank.nobody')));
-    bodyEl.append(box);
   }
 
   // ---------- Eventos dos agentes ----------
@@ -796,9 +676,6 @@ const OfficeHub = (() => {
     for (const cwd of officeEls.keys()) {
       const name = officeOf(cwd).name;
       add('🏢', t('palette.hub', { office: name }), () => open(cwd, 'overview'));
-      add('📝', t('palette.notes', { office: name }), () => open(cwd, 'notes'));
-      add('🖼', t('palette.artifacts', { office: name }), () => open(cwd, 'artifacts'));
-      add('🏆', t('palette.ranking', { office: name }), () => open(cwd, 'ranking'));
       add('◫', t('palette.memory', { office: name }), () => {
         close({ focus: false });
         openMemory(cwd);
@@ -970,14 +847,16 @@ const OfficeHub = (() => {
     current: () => hubCwd,
     refresh: () => {
       paintSidebarMark();
-      paintCrowns();
+      ext()?.paintMarks();
       render();
     },
     relabel: () => {
       paintQuiet();
-      paintCrowns();
+      ext()?.paintMarks();
       render();
     },
+    // Milliseconds the agent worked in the month ('YYYY-MM'), from the time clock.
+    workedInMonth,
     openPalette,
     refreshPrs,
     // For extensions (see extensions.js in the renderer).

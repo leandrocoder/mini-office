@@ -128,15 +128,6 @@ contextBridge.exposeInMainWorld('api', {
 
   openExternal: (url) => ipcRenderer.send('open:external', url),
 
-  openPage: (id, file) => ipcRenderer.invoke('page:openFile', id, file),
-  closePage: (id) => ipcRenderer.send('page:close', id),
-  revealPage: (url) => ipcRenderer.send('page:reveal', url),
-  officeArtifacts: (cwd) => ipcRenderer.invoke('artifacts:office', cwd),
-  assignArtifact: (key, patch) => ipcRenderer.invoke('artifacts:assign', key, patch),
-  revealArtifactFile: (key) => ipcRenderer.send('artifacts:revealFile', key),
-  onPageOpen: (cb) => ipcRenderer.on('page:open', (_e, id, page) => cb(id, page)),
-  onPageChanged: (cb) => ipcRenderer.on('page:changed', (_e, id) => cb(id)),
-
   getChanges: (id, root) => ipcRenderer.invoke('changes:get', id, root || null),
   runChanges: (id, action, arg, root) => ipcRenderer.invoke('changes:run', id, action, arg, root || null),
   listPrs: (id, force) => ipcRenderer.invoke('prs:list', id, force),

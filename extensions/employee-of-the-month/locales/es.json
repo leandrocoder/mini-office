@@ -1,0 +1,19 @@
+{
+  "title": "Empleado del mes",
+  "noOffice": "Todavía no hay oficinas. Crea una en la barra lateral de Empleados.",
+  "hub.open": "Ver ranking",
+  "hub.leader": "{name} lidera con {points}",
+  "month.prev": "Mes anterior",
+  "month.next": "Mes siguiente",
+  "month.partial": "La app guarda las horas solo de los últimos 70 días, así que los meses antiguos pueden estar incompletos.",
+  "heading": "Empleado del mes · {month}",
+  "how": "10 puntos por tarea terminada en el tablero, 1 punto cada 15 minutos de trabajo.",
+  "howTime": "1 punto por cada 15 minutos de trabajo.",
+  "points": "{n} pts",
+  "done": "{n} terminadas",
+  "nobody": "Nadie puntuó este mes todavía. La corona está libre.",
+  "crown": "Empleado del mes",
+  "palette": "Empleado del mes: {office}",
+  "noTeam": "Nadie contratado en esta oficina todavía.",
+  "hub.title": "Empleado del mes"
+}

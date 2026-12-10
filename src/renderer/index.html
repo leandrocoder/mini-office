@@ -136,63 +136,6 @@
             </section>
           </div>
         </div>
-        <!-- Parts the office panel shows in its Notes and Artifacts tabs. -->
-        <div id="hub-parts" hidden>
-          <div id="notes" class="hidden">
-            <aside class="notes-side">
-              <div class="notes-side-head">
-                <button id="notes-new" type="button" class="primary"></button>
-              </div>
-              <div id="notes-authors"></div>
-              <ul id="notes-list"></ul>
-              <p id="notes-none" class="hint" hidden></p>
-            </aside>
-            <section class="notes-main">
-              <div class="notes-head">
-                <img id="notes-avatar" alt="" draggable="false" hidden />
-                <div class="notes-heading">
-                  <h2 id="notes-title"></h2>
-                  <div class="notes-sub-row">
-                    <label for="notes-owner" data-i18n="notes.owner"></label>
-                    <select id="notes-owner" data-i18n-title="notes.ownerChange"></select>
-                    <span id="notes-sub"></span>
-                  </div>
-                </div>
-                <span class="spacer"></span>
-                <span class="notes-autosave" data-i18n="notes.autosave"></span>
-                <button id="notes-delete" type="button" data-i18n-title="notes.delete" data-i18n-aria-label="notes.delete">🗑</button>
-              </div>
-              <div id="notes-text"></div>
-              <p id="notes-pick" class="hint" data-i18n="notes.pick" hidden></p>
-            </section>
-          </div>
-          <div id="artifacts" class="hidden">
-            <div id="page-empty">
-              <div class="artifacts-head">
-                <h3 id="artifacts-title"></h3>
-                <div id="artifacts-filter" role="group" data-i18n-aria-label="artifacts.filter">
-                  <button type="button" class="artifacts-kind" data-kind="all" aria-pressed="true" data-i18n="artifacts.all"></button>
-                  <button type="button" class="artifacts-kind" data-kind="online" aria-pressed="false" data-i18n="artifacts.online"></button>
-                  <button type="button" class="artifacts-kind" data-kind="local" aria-pressed="false" data-i18n="artifacts.local"></button>
-                </div>
-              </div>
-              <div id="artifacts-list"></div>
-              <p id="artifacts-none" class="hint" data-i18n="page.empty"></p>
-            </div>
-            <div id="page-view" hidden>
-              <div class="viewer-head">
-                <button id="page-back" type="button" data-i18n-title="page.back" data-i18n-aria-label="page.back">‹</button>
-                <img id="page-avatar" alt="" draggable="false" />
-                <span id="page-name"></span>
-                <span class="spacer"></span>
-                <button id="page-reload" type="button" data-i18n-title="page.reload" data-i18n-aria-label="page.reload">↻</button>
-                <button id="page-browser" type="button" data-i18n-title="page.openBrowser" data-i18n-aria-label="page.openBrowser">↗</button>
-                <button id="page-close" type="button" data-i18n-title="page.close" data-i18n-aria-label="page.close">×</button>
-              </div>
-              <iframe id="page-frame" sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-popups" referrerpolicy="no-referrer"></iframe>
-            </div>
-          </div>
-        </div>
         <div id="hub-resizer" data-i18n-title="hub.resize"></div>
       </main>
 
@@ -377,7 +320,7 @@
     <div id="agent-menu" class="menu hidden" role="menu">
       <button type="button" role="menuitem" data-action="edit" data-i18n="menu.edit"></button>
       <button type="button" role="menuitem" data-action="task" data-i18n="menu.task"></button>
-      <button type="button" role="menuitem" data-action="notes" data-i18n="menu.notes"></button>
+      <div class="menu-ext"></div>
       <button type="button" role="menuitem" data-action="changes" data-i18n="menu.changes"></button>
       <button type="button" role="menuitem" data-action="run" data-i18n="menu.run"></button>
       <button type="button" role="menuitem" data-action="stop" data-i18n="menu.stop"></button>
@@ -556,14 +499,6 @@
             <option value="office" data-i18n="settings.visibilityOffice"></option>
           </select>
           <p class="hint" data-i18n="settings.visibilityHint"></p>
-
-          <label for="s-notes-access" data-i18n="settings.notesAccess"></label>
-          <select id="s-notes-access">
-            <option value="self" data-i18n="settings.notesAccessSelf"></option>
-            <option value="project" data-i18n="settings.notesAccessProject"></option>
-            <option value="all" data-i18n="settings.notesAccessAll"></option>
-          </select>
-          <p class="hint" data-i18n="settings.notesAccessHint"></p>
 
           <label data-i18n="settings.defaultCwd"></label>
           <div class="folder-row">

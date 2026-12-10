@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { parseTranscript, createArtifactIndex } = require('../src/artifacts');
+const { parseTranscript, createArtifactIndex } = require('../extensions/artifacts/artifact-index');
 
 const line = (o) => JSON.stringify(o);
 const use = (id, input) => line({ message: { content: [{ type: 'tool_use', id, name: 'Artifact', input }] } });

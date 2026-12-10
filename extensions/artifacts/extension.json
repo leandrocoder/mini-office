@@ -1,0 +1,15 @@
+{
+  "id": "artifacts",
+  "name": "Artifacts",
+  "version": "1.0.0",
+  "author": "Mini Office",
+  "description": {
+    "en": "The HTML pages of each office in one place: the ones the employees make in their artifacts folder, the ones sent from the phone and the ones published on claude.ai. Local pages open right in the app and reload when the file changes, and the agents open a page for you with the open_page tool. The artifacts are on the phone too.",
+    "pt-BR": "As páginas HTML de cada escritório num lugar só: as que os funcionários fazem na pasta de artefatos, as mandadas pelo celular e as publicadas no claude.ai. As páginas locais abrem no próprio app e recarregam quando o arquivo muda, e os agentes abrem uma página para você com a ferramenta open_page. Os artefatos aparecem no celular também.",
+    "es": "Las páginas HTML de cada oficina en un solo lugar: las que los empleados hacen en su carpeta de artefactos, las enviadas desde el celular y las publicadas en claude.ai. Las páginas locales se abren en la propia app y se recargan cuando el archivo cambia, y los agentes te abren una página con la herramienta open_page. Los artefactos también están en el celular."
+  },
+  "main": "main.js",
+  "renderer": "renderer.js",
+  "style": "style.css",
+  "icon": "icon.svg"
+}

@@ -1,8 +1,8 @@
-// Artefatos dos escritórios, num lugar só: as páginas HTML locais (a pasta de artefatos de
-// cada agente) e as publicadas no claude.ai (achadas nas sessões dos agentes, nas chamadas à
-// ferramenta Artifact). O índice guarda em artifacts.json o escritório e o agente de cada
-// artefato: começa com o agente que criou e o escritório dele, e a pessoa pode trocar os dois.
-// Um artefato online fica no índice mesmo que a sessão que o criou suma.
+// The offices' artifacts in one place: the local HTML pages (each agent's artifacts folder) and
+// the ones published on claude.ai (found in the agents' sessions, in the calls to the Artifact
+// tool). The index keeps the office and the agent of each artifact: it starts with the agent who
+// made it and their office, and the person can change both. An online artifact stays in the index
+// even if the session that made it goes away.
 
 const fs = require('fs');
 const path = require('path');

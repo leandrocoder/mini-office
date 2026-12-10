@@ -35,8 +35,9 @@ built by `npm run build:avatar` (runs on its own before `npm start`).
 ## Office panel
 
 Clicking the office name in the side list opens its panel in the center (the ▾ arrow still
-collapses the office). Everything about the office lives there: notes, artifacts, Claude
-memory, settings and "hire", plus what extensions add (the Tasks extension's board summary). Esc or × closes the panel.
+collapses the office). Everything about the office lives there: Claude
+memory, settings and "hire", plus what extensions add (the Tasks board summary, the latest notes,
+the latest artifacts). Esc or × closes the panel.
 
 The center is one main stage: it shows one thing at a time, the conversation, the office panel, the
 office map or an extension's screen. Opening the panel or the map puts the conversation away, and
@@ -52,23 +53,17 @@ and a × that closes the conversation.
   tokens. Extensions add their own: the Tasks extension shows open tasks and tasks done today.
 - **Overview**: one card per employee with status, what they are doing, hours today and tokens.
   **Message** sends a text straight to them without opening the conversation (it arrives as a
-  request from you). Next to it, the boxes extensions add (the board summary, with Tasks on), the
-  latest notes and the PRs. **Changes**
-  opens the employee's diff.
-- **Notes**: the office's note list (see [Notes](#notes)).
-- **Artifacts**: the HTML pages from every employee in the office, with the avatar of who made it.
-  Click opens the page right there; 📁 opens the folder. When an employee uses `open_page`, the
-  panel opens on this tab.
-- **Employee of the month**: podium and ranking for the month (1 point per 15 min worked, and with
-  the Tasks extension on, 10 points per finished card). The first in each office gets a 👑 in the side list.
+  request from you). Next to it, the boxes extensions add (the board summary with Tasks on, the
+  latest notes with Notes on, the latest artifacts with Artifacts on, who leads the month with
+  Employee of the month on) and the PRs. **Changes** opens the employee's diff.
 
 The time clock counts 10 s for every 10 s the employee is working (same rule as the map) and keeps
 70 days in `data/ui.json`.
 
 Other features tied to the panel:
 
-- **Command palette (⌘P)**: opens the panel, board, notes, ranking or memory of any
-  office, talks to or starts an employee, turns on focus mode, sound and more.
+- **Command palette (⌘P)**: opens the panel or memory of any office (and what extensions add: board,
+  notes, artifacts, ranking), talks to or starts an employee, turns on focus mode, sound and more.
 - **Focus mode**: the 🌙 in the bottom bar silences the Dock bounce and notifications for 30 min,
   1 h or 2 h (each click steps forward). The dot in the list and the Dock number stay.
 - **Sound**: a short chime when someone finishes or calls you (Settings > Alerts, or from the
@@ -519,7 +514,7 @@ agent is stuck on an approval or a question for you. Moving the card to another 
 button again, and moving to **Done** stays manual.
 
 If the agent is fired, its tasks go back to **To do**. An office with no agents stays in the list as
-long as it has a pending task (any card outside **Done**) or project notes. In place of the agents it
+long as it has a pending task (any card outside **Done**) or notes (Notes extension). In place of the agents it
 shows **Pending Tasks**, **Notes** or both: with tasks, clicking opens the board; with only notes, it
 opens the notes. When nothing is left, it leaves the list. Done cards stay saved and show up again if
 an agent joins that folder. The board is saved in `data/extension-data/tasks/boards/`, one file per
@@ -584,18 +579,19 @@ data/
   settings.json               settings
   app.json                    your profile and the order of agents and offices
   agents/<id>.json            one agent
-  offices/<hash>/office.json  office name, description and notes
+  offices/<hash>/office.json  office name and description
   ui.json                     panel: hours worked, widths, open tab
   usage.json                  account usage
   remote.json                 phone access token
-  artifacts/<agentId>/        pages the agents generate
+  artifacts/<agentId>/        pages the agents generate (shown by the Artifacts extension)
   uploads/<agentId>/          files sent from the phone
   personas/<agentId>.md       "Other CLI" persona
   worktrees/                  agent worktrees
   extensions/<id>/            installed extensions
   extensions.json             extensions turned off and places hidden
   extension-data/<id>/        what each extension saves (the workflows, the task boards in
-                              tasks/boards/ with the long text of each card in tasks/details/)
+                              tasks/boards/ with the long text of each card in tasks/details/,
+                              the notes in notes/notes/, the artifacts index in artifacts/)
   corrupt/                    files that could not be read
 ```
 
@@ -612,17 +608,53 @@ warns you and loads everything else. On first launch, the old `agents.json` is c
 `agents.json.v1.bak`. If the conversion fails, the app keeps using `agents.json` and tries again on
 the next launch.
 
-## Notes
+## Notes (bundled extension)
 
-Each office has a list of notes, in the **Notes** tab of the office panel. Each note shows the avatar
-of who wrote it (you or an employee); the first line becomes the title. **+ New note** creates a note
-of yours, and a new note left empty disappears. The dots above the list filter by author. `⋯` →
-**Notes…** on the employee's card opens the list already filtered to their notes. It saves on its
-own while you type.
+The notes are an extension, `extensions/notes/`. Turned off (Extensions > Notes), they leave the
+whole app: the screen, the `read_notes`/`edit_notes` tools, the box on the office panel, the item in
+the agent's menu and the tab on the phone. Turned on again, everything is back.
 
-Notes live in the office's `office.json`, follow the folder if it is renamed and stay there if the
-author is fired. The old notes (one text per project and one per agent) become list notes on first
-launch, with the right author.
+Its icon on the activity bar opens the notes screen: the offices on the side bar (with how many
+notes each has), the notes of the selected one in the center. Each note shows the avatar of who wrote
+it (you or an employee); the first line becomes the title. A note opens rendered (headings, tables,
+task lists, code, links); **Edit** or a double click shows the Markdown in the editor, and **View**
+or Esc goes back. **+ New note** creates a note of yours, opened in the editor, and a new note left
+empty disappears. The dots above the list filter by author. `⋯` → **Notes…** on
+the employee's card opens the list already filtered to their notes; the palette (⌘P) has **Notes:
+office**. It saves on its own while you type. At the bottom of the side bar you pick which notes the
+agents can read and edit.
+
+An office with notes stays in the side list even without agents, with a **Notes** link. Notes are
+saved in `data/extension-data/notes/notes/`, one file per office, follow the folder if it is renamed
+and stay there if the author is fired. Older versions kept them in the office's `office.json` and the
+access in the settings; the extension moves both on the first launch.
+
+## Artifacts (bundled extension)
+
+The artifacts are an extension, `extensions/artifacts/`. Turned off (Extensions > Artifacts), they
+leave the whole app: the screen, the `open_page` tool, the box on the office panel and the tab on
+the phone. Turned on again, everything is back.
+
+Its icon on the activity bar opens the screen: the offices on the side bar, the HTML pages of the
+selected one in the center, with the avatar of who made each. It lists the pages the employees save
+in their artifacts folder, the HTML pages sent from the phone and the artifacts published on
+claude.ai (found in the Claude sessions). Click opens a local page right there, and it reloads when
+the file changes; 📁 opens the folder; `⇄` changes the agent or the office. When an employee uses
+`open_page` while you are looking at them, the screen opens on that page. A local `.html` path
+clicked in the terminal opens there too. The palette (⌘P) has **Artifacts: office**.
+
+The pages stay in `data/artifacts/<agentId>`. The index (office and agent of each artifact) is in
+`data/extension-data/artifacts/`; older versions kept it in `data/artifacts.json`, and the extension
+moves it on the first launch.
+
+## Employee of the month (bundled extension)
+
+The ranking is an extension, `extensions/employee-of-the-month/`. Its icon on the activity bar opens
+the screen: the offices on the side bar (with who leads each one), the podium and the table of the
+selected office, and `‹`/`›` to see other months. Points: 1 for each 15 minutes worked (the time
+clock) plus what other extensions give (Tasks: 10 per card finished). The leader of each office gets
+a 👑 after their name in the side list, and the office panel has a box with who leads. Turned off, the
+screen, the box and the crowns leave the app. It saves nothing of its own.
 
 ## Claude memory
 
@@ -663,15 +695,15 @@ Each agent gets these Mini Office tools (MCP, no approval needed):
 - `delete_task`: deletes a card and its details;
 - `read_notes` / `edit_notes`: read and write the office notes (or another office's, by folder).
   Without `note_id`, `edit_notes` creates a new note with the agent as author; with `note_id` it
-  replaces the whole text, appends to the end or deletes (empty text). In Settings → Agents you pick
-  whether the agent edits only the notes it wrote, all notes in its office or the ones in any office.
+  replaces the whole text, appends to the end or deletes (empty text). With the Notes extension on;
+  on its screen you pick whether the agent edits only the notes it wrote, all notes in its office or
+  the ones in any office.
 - `set_current_task`: sets the current task (short text + optional link) shown below an agent's
   name. Without `agent_id` it is the agent's own; with the id, a coworker's. Empty text and link
   clear it.
 
 In **Settings → Agents** you pick whether each agent sees every agent or only the ones in the same
-folder, and which notes it can read and edit: only its own; its own and the project's (default); also
-the other project agents' notes; or also the ones from other projects and their agents. Agents that
+folder (which notes it can read and edit is on the Notes screen). Agents that
 were already running when these tools came in need to restart to get them.
 
 To avoid a chain, an agent whose last request came from another agent can't pass the task along.

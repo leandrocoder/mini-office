@@ -46,7 +46,6 @@ const { createPush } = require('./push');
 const { createUpdateChecker } = require('./updates');
 const QRCode = require('qrcode');
 const pages = require('./pages');
-const { htmlFiles, createArtifactIndex } = require('./artifacts');
 
 // O protocolo das páginas locais precisa ser registrado antes do app ficar pronto.
 pages.registerScheme(protocol);
@@ -62,7 +61,9 @@ let agents = []; // definições persistidas
 let offices = {}; // cwd -> { name, description, collapsed }: cada pasta é um escritório
 let officeOrder = []; // ordem dos escritórios na lista (cwds)
 let me = {}; // a pessoa que usa o app: { name, appearance }; vale para todos os escritórios
-let projectNotes = {}; // cwd -> [{ id, author ('me' ou id do agente), authorName, text, createdAt, updatedAt }]
+// Notes from before the Notes extension: kept as they are on disk until the extension copies
+// them to its own folder (ctx.legacy), then emptied. The app doesnt use them otherwise.
+let projectNotes = {};
 // Boards from before the Tasks extension: kept as they are on disk until the extension copies
 // them to its own folder (ctx.legacy), then emptied. The app doesnt use them otherwise.
 let boards = {};
@@ -96,7 +97,6 @@ const SETTINGS_DEFAULTS = {
   codexCommand: 'codex {args}',
   customCommand: 'gemini -m {model}', // comando padrão de "Outra CLI"; cada agente pode ter o seu
   agentVisibility: 'all', // 'all' = todos os agentes do app; 'office' = só os da mesma pasta
-  notesAccess: 'project', // notas que um agente pode ler e editar pelo MCP, ver NOTES_ACCESS
   defaultProvider: 'claude',
   defaultCwd: '~',
   defaultModel: '',
@@ -141,6 +141,7 @@ function cleanSettings(raw, base) {
   str('defaultCwd');
   str('fontFamily');
   if (VISIBILITIES.includes(raw.agentVisibility)) out.agentVisibility = raw.agentVisibility;
+  // Legacy: the Notes extension reads it once and keeps its own copy (ctx.legacy).
   if (NOTES_ACCESS.includes(raw.notesAccess)) out.notesAccess = raw.notesAccess;
   else if (raw.notesAccess === 'team') out.notesAccess = 'project';
   if (PROVIDERS.includes(raw.defaultProvider)) out.defaultProvider = raw.defaultProvider;
@@ -1628,6 +1629,21 @@ const legacyTasks = {
   },
 };
 
+// Notes the app kept before the Notes extension: it copies them, then the app lets go.
+const legacyNotes = {
+  notes: () => projectNotes,
+  access: () => settings.notesAccess,
+  finish: () => {
+    projectNotes = {};
+    saveAgents();
+    if ('notesAccess' in settings) {
+      delete settings.notesAccess;
+      saveSettings();
+    }
+  },
+};
+const LEGACY = { tasks: legacyTasks, notes: legacyNotes, artifacts: { indexFile: () => path.join(dataDir, 'artifacts.json') } };
+
 // What every extension gets in ctx besides the basics from extensions.js.
 function extensionServices(ext) {
   return {
@@ -1658,6 +1674,25 @@ function extensionServices(ext) {
       },
       // A task passed between agents (send_task): return meta to follow its run, or null.
       onDelegate: (fn) => register(ext, delegateHooks, { ext: ext.id, fn }),
+      // The agent's folder for the pages it makes (in its session's extra folders), and the
+      // folder of the files sent from the phone.
+      artifactsDir: (id) => ensureArtifactsDir({ id: String(id) }),
+      artifactsRoot: () => path.join(dataDir, 'artifacts'),
+      uploadsDir: (id) => path.join(dataDir, 'uploads', String(id)),
+      // The agent's Claude Code session files (.jsonl), oldest session first.
+      claudeSessionFiles: (id) => {
+        const a = findAgent(id);
+        return a && providerOf(a) === 'claude' ? agentSessionFiles(a) : [];
+      },
+    },
+    // Local HTML pages shown in the window (artifact://, see pages.js): resolve the path an agent
+    // gave, let the app serve it, and watch it (one file per key) to reload when it changes.
+    pages: {
+      resolve: (input, cwd) => pages.resolvePage(input, cwd, os.homedir()),
+      allow: (file) => pages.allow(file),
+      watch: (key, file, fn) => pages.watch(String(key), file, fn),
+      unwatch: (key) => pages.unwatch(String(key)),
+      fromUrl: (url) => pages.fromUrl(url),
     },
     me: () => ({ name: me.name || '' }),
     // Tools the agents get in the Mini Office MCP server. run(caller, args): caller is
@@ -1689,12 +1724,16 @@ function extensionServices(ext) {
     },
     // Environment for command line tools (PATH with gh, git...), like the agents get.
     toolEnv: () => toolEnv(),
-    ...(ext.id === 'tasks' ? { legacy: legacyTasks } : {}),
+    ...(LEGACY[ext.id] ? { legacy: LEGACY[ext.id] } : {}),
     offices: {
       list: () => [...new Set([...officeOrder, ...agents.map((a) => a.cwd)])].map(officeInfo),
       get: officeInfo,
     },
-    shell: { run: runCommand },
+    shell: {
+      run: runCommand,
+      reveal: (file) => shell.showItemInFolder(String(file)),
+      openPath: (file) => shell.openPath(String(file)),
+    },
     // System notification, only when the window is not in front (the window shows it already).
     notify: (title, body) => {
       if (win && !win.isDestroyed() && win.isFocused()) return;
@@ -1706,7 +1745,7 @@ function extensionServices(ext) {
 let extensionHost = null;
 const extensionsChanged = () => {
   send('ext:changed');
-  remoteHub?.broadcast('boards', { toggled: true }); // the phone shows the board only with Tasks on
+  remoteHub?.broadcast('agents'); // the phone reads the state again: its tabs follow Tasks and Notes
 };
 
 function startExtensions() {
@@ -1804,20 +1843,6 @@ function teamTools(me) {
       run: ({ agent_id, task, reply }) => sendTask(me, agent_id, task, reply !== false),
     },
     {
-      name: 'read_notes',
-      description:
-        "Read the notes of your office in Mini Office. Each office has a list of notes, each one written by someone (you, another agent or the user). With no arguments it returns all notes of your office with their ids and authors. Pass note_id to read only one, or folder to read another office (if the user allows it in the settings).",
-      inputSchema: notesSchema(false),
-      run: (args) => readNotes(me, args),
-    },
-    {
-      name: 'edit_notes',
-      description:
-        "Write notes in your office in Mini Office. Without note_id it creates a new note, with you as the author (the first line works as the title). With note_id (from read_notes) it changes that note: mode \"append\" adds to the end without touching the rest, \"replace\" writes the whole text, and an empty text with \"replace\" deletes the note. Prefer a new note for a new subject. Only change notes written by someone else, or notes of another office (passing its exact folder), when the user clearly asked for it. What you can edit depends on the user's settings: if it is not allowed, the call fails and you should tell the user.",
-      inputSchema: notesSchema(true),
-      run: (args) => editNotes(me, args),
-    },
-    {
       name: 'set_current_task',
       description:
         "Set the current task tag of an agent: the short label (and optional link) shown under the agent's name in Mini Office, telling the user what it is working on. With no agent_id it sets your own. Pass text and/or url; both empty clears the tag. This only changes the label, it does not send or start anything. Only set another agent's tag when the user asked for it.",
@@ -1832,111 +1857,15 @@ function teamTools(me) {
       },
       run: (args) => setCurrentTask(me, args),
     },
-    {
-      name: 'open_page',
-      description:
-        `Open a local HTML file in the Artifacts panel on the right side of your terminal in Mini Office, so the user can see it next to your session. Use it for small HTML pages you made to report on a task (a summary, a table, a chart). Save the pages you make in your artifacts folder, ${ensureArtifactsDir(me)}, never in a temp folder: the user finds them there later in the Artifacts panel. The panel reloads by itself when the file or the files next to it change, so you can keep updating it. Scripts and styles work, links to the web open in the browser. Relative paths are resolved from your project folder.`,
-      inputSchema: {
-        type: 'object',
-        properties: {
-          path: { type: 'string', description: 'Path of the .html file (absolute, relative to your project folder, or ~/...).' },
-        },
-        required: ['path'],
-        additionalProperties: false,
-      },
-      run: ({ path: file }) => openPage(me, file),
-    },
     // Tools from extensions (the Tasks extension adds the board tools).
     ...mcpExtTools.map((tool) => ({
       name: tool.name,
-      description: tool.description,
+      description: typeof tool.description === 'function' ? tool.description({ id: me.id, name: me.name, cwd: me.cwd }) : tool.description,
       inputSchema: tool.inputSchema,
       run: (args) => tool.run({ id: me.id, name: me.name, cwd: me.cwd }, args || {}),
     })),
   ];
 }
-
-// ---------- Páginas no painel da direita ----------
-
-function openPage(agent, input) {
-  const file = pages.resolvePage(input, agent.cwd, os.homedir());
-  const url = pages.allow(file);
-  pages.watch(agent.id, file, (id) => send('page:changed', id));
-  try {
-    artifactsHub().noteOpened({ file, name: path.basename(file), agentId: agent.id, office: agent.cwd });
-  } catch {}
-  send('page:open', agent.id, { url, file, name: path.basename(file) });
-  return `Opened ${file} in the page panel.`;
-}
-
-ipcMain.handle('page:openFile', (_e, id, input) => {
-  const agent = agents.find((a) => a.id === id);
-  if (!agent) return { error: 'agent not found' };
-  try {
-    return { message: openPage(agent, input) };
-  } catch (err) {
-    return { error: err.message };
-  }
-});
-
-ipcMain.on('page:close', (_e, id) => pages.unwatch(id));
-
-// Artefatos do escritório: as páginas locais das pastas de artefatos e as publicadas no
-// claude.ai pelas sessões dos agentes, juntas no índice (ver artifacts.js).
-let artifactIndex = null;
-const ARTIFACT_PHONE_MAX = 3 * 1024 * 1024; // the phone gets the whole page in one message
-const isPhoneUpload = (file) => typeof file === 'string' && file.startsWith(path.join(dataDir, 'uploads') + path.sep);
-const artifactsHub = () => (artifactIndex ||= createArtifactIndex(path.join(dataDir, 'artifacts.json')));
-
-async function officeArtifacts(cwd) {
-  const root = path.join(dataDir, 'artifacts');
-  const locals = [];
-  let folders = [];
-  try {
-    folders = fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory());
-  } catch {}
-  for (const folder of folders) {
-    const owner = agents.find((a) => a.id === folder.name);
-    for (const f of htmlFiles(path.join(root, folder.name))) locals.push({ ...f, agentId: folder.name, office: owner?.cwd });
-  }
-  // HTML pages sent from the phone (the uploads folder of each agent) are artifacts too.
-  for (const a of agents) {
-    for (const f of htmlFiles(path.join(dataDir, 'uploads', a.id))) locals.push({ ...f, agentId: a.id, office: a.cwd });
-  }
-  const sessions = agents
-    .filter((a) => providerOf(a) === 'claude')
-    .flatMap((a) => agentSessionFiles(a).map((file) => ({ file, agentId: a.id, office: a.cwd })));
-  const index = artifactsHub();
-  await index.refresh({ locals, sessions });
-  return index.list(cwd);
-}
-
-ipcMain.handle('artifacts:office', async (_e, cwd) => {
-  try {
-    return { items: await officeArtifacts(cwd) };
-  } catch (err) {
-    return { items: [], error: err.message };
-  }
-});
-
-ipcMain.handle('artifacts:assign', (_e, key, patch) => {
-  const office = patch?.office;
-  const agentId = patch?.agentId;
-  if (agentId && !agents.some((a) => a.id === agentId)) return { error: 'agent not found' };
-  return { item: artifactsHub().assign(key, { office, agentId }) };
-});
-
-ipcMain.on('artifacts:revealFile', (_e, key) => {
-  const item = artifactsHub().get(key);
-  if (item?.kind === 'local' && fs.existsSync(item.file)) shell.showItemInFolder(item.file);
-});
-
-ipcMain.on('page:reveal', (_e, url) => {
-  try {
-    const file = pages.fromUrl(url);
-    if (file && /\.html?$/i.test(file)) shell.openPath(file);
-  } catch {}
-});
 
 function setCurrentTask(caller, { agent_id, text, url }) {
   const id = String(agent_id || '').trim();
@@ -1951,134 +1880,14 @@ function setCurrentTask(caller, { agent_id, text, url }) {
   return `Set ${who} current task to "${task.text}"${task.url ? ` (${task.url})` : ''}.`;
 }
 
-// ---------- Notas pelo MCP ----------
+// ---------- Old notes (only to convert them, see migrateNotes) ----------
 
 const NOTES_MAX = 100000;
 const cleanNotes = (text) => String(text || '').replace(/\r\n/g, '\n').slice(0, NOTES_MAX).trimEnd();
 
-function notesSchema(edit) {
-  return {
-    type: 'object',
-    properties: {
-      note_id: {
-        type: 'string',
-        description: edit ? 'The note to change, from read_notes. Leave it out to create a new note.' : 'Read only this note.',
-      },
-      folder: {
-        type: 'string',
-        description: 'The exact office folder (the "folder" field of list_agents). Leave it out for your own office.',
-      },
-      ...(edit
-        ? {
-            text: { type: 'string', description: 'The text, in Markdown. The first line works as the title.' },
-            mode: { type: 'string', enum: ['replace', 'append'], description: 'Only with note_id. Default "replace".' },
-          }
-        : {}),
-    },
-    required: edit ? ['text'] : [],
-    additionalProperties: false,
-  };
-}
-
-const knownProjects = () => new Set([...Object.keys(offices), ...Object.keys(projectNotes), ...agents.map((a) => a.cwd)]);
-
 function newNote(author, text) {
   const now = new Date().toISOString();
   return { id: crypto.randomUUID().slice(0, 8), author: author.author, authorName: author.authorName, text, createdAt: now, updatedAt: now };
-}
-
-const officeNotes = (cwd) => projectNotes[cwd] || [];
-
-// Grava a lista do escritório e avisa a tela (e o celular).
-function notesChanged(cwd) {
-  if (!projectNotes[cwd]?.length) delete projectNotes[cwd];
-  saveAgents();
-  send('notes:changed', { cwd }, officeNotes(cwd));
-}
-
-function noteAuthorName(note) {
-  if (note.author === 'me') return me.name || 'the user';
-  return findAgent(note.author)?.name || note.authorName || 'someone';
-}
-
-// O que um agente pode fazer com o nível de acesso atual, em palavras para ele.
-function notesRules() {
-  return {
-    self: 'You can read and edit only the notes you wrote, in your own office.',
-    project: 'You can read and edit all notes of your own office.',
-    all: 'You can read and edit the notes of any office.',
-  }[settings.notesAccess];
-}
-
-function notesDenied(what) {
-  return new Error(`You are not allowed to access ${what}. ${notesRules()} The user can change this in Settings > Agents. Tell the user.`);
-}
-
-// Resolve o escritório e confere a permissão de chegar nele.
-function notesOffice(caller, folder) {
-  const cwd = folder === undefined || folder === '' ? caller.cwd : expandHome(String(folder).trim()).replace(/\/+$/, '') || '/';
-  if (!knownProjects().has(cwd)) throw new Error(`No office with folder "${folder}". Use the exact "folder" of an agent from list_agents.`);
-  if (cwd !== caller.cwd && settings.notesAccess !== 'all') throw notesDenied(`the notes of the ${officeName(cwd)} office`);
-  return cwd;
-}
-
-const canTouchNote = (caller, note) => settings.notesAccess !== 'self' || note.author === caller.id;
-
-function findNote(cwd, id) {
-  const note = officeNotes(cwd).find((n) => n.id === String(id || '').trim());
-  if (!note) throw new Error(`No note with id "${id}" in the ${officeName(cwd)} office. Use read_notes to get the ids.`);
-  return note;
-}
-
-function noteBlock(note) {
-  return `--- note ${note.id} by ${noteAuthorName(note)}${note.author === 'me' ? ' (the user)' : ''}, updated ${note.updatedAt.slice(0, 16).replace('T', ' ')} ---\n${note.text}`;
-}
-
-function readNotes(caller, { note_id, folder } = {}) {
-  const cwd = notesOffice(caller, folder);
-  if (note_id) {
-    const note = findNote(cwd, note_id);
-    if (!canTouchNote(caller, note)) throw notesDenied(`the notes of ${noteAuthorName(note)}`);
-    return `${noteBlock(note)}\n\n(${notesRules()})`;
-  }
-  const list = officeNotes(cwd).filter((n) => canTouchNote(caller, n));
-  if (!list.length) return `The ${officeName(cwd)} office has no notes you can read yet.\n\n(${notesRules()})`;
-  // Muitas notas grandes: o texto inteiro vai até um limite, o resto só com a primeira linha.
-  let room = 60000;
-  const parts = list.map((n) => {
-    if (n.text.length <= room) {
-      room -= n.text.length;
-      return noteBlock(n);
-    }
-    return `--- note ${n.id} by ${noteAuthorName(n)} (too long to show here, pass note_id to read it) ---\n${n.text.split('\n')[0].slice(0, 200)}`;
-  });
-  return `Notes of the ${officeName(cwd)} office (${list.length}):\n\n${parts.join('\n\n')}\n\n(${notesRules()})`;
-}
-
-function editNotes(caller, { text, mode = 'replace', note_id, folder }) {
-  if (typeof text !== 'string') throw new Error('Pass the text.');
-  if (mode !== 'replace' && mode !== 'append') throw new Error('mode must be "replace" or "append".');
-  const cwd = notesOffice(caller, folder);
-  if (!note_id) {
-    const clean = cleanNotes(text);
-    if (!clean.trim()) throw new Error('The new note is empty. Pass some text.');
-    const note = newNote({ author: caller.id, authorName: caller.name }, clean);
-    (projectNotes[cwd] ||= []).unshift(note);
-    notesChanged(cwd);
-    return `Created note ${note.id} in the ${officeName(cwd)} office (${clean.length} characters).`;
-  }
-  const note = findNote(cwd, note_id);
-  if (!canTouchNote(caller, note)) throw notesDenied(`the notes of ${noteAuthorName(note)}`);
-  const next = cleanNotes(mode === 'append' ? [note.text.trimEnd(), text.trim()].filter(Boolean).join('\n\n') : text);
-  if (!next.trim()) {
-    projectNotes[cwd] = officeNotes(cwd).filter((n) => n !== note);
-    notesChanged(cwd);
-    return `Deleted note ${note.id}.`;
-  }
-  note.text = next;
-  note.updatedAt = new Date().toISOString();
-  notesChanged(cwd);
-  return `Saved note ${note.id} (${next.length} characters).`;
 }
 
 function handleMcpRequest(req, res, agentId) {
@@ -2448,7 +2257,7 @@ ipcMain.handle('dialog:pickFolder', async (_e, defaultPath, title) => {
 
 ipcMain.handle('agents:list', () => agents.map(publicAgent));
 
-ipcMain.handle('offices:list', () => ({ offices, order: officeOrder, notes: projectNotes, }));
+ipcMain.handle('offices:list', () => ({ offices, order: officeOrder }));
 
 // Atualiza só os campos enviados (nome, descrição, recolhido).
 ipcMain.handle('offices:update', (_e, cwd, patch) => {
@@ -2540,15 +2349,10 @@ ipcMain.handle('offices:relink', (_e, from, to) => {
   officeOrder = officeOrder.includes(to)
     ? officeOrder.filter((c) => c !== from)
     : officeOrder.map((c) => (c === from ? to : c));
-  if (projectNotes[from]) {
-    projectNotes[to] = [...(projectNotes[to] || []), ...projectNotes[from]];
-    delete projectNotes[from];
-  }
-
   saveAgents();
   extensionHost?.emit('officeRelinked', from, to);
   checkFolders();
-  return { agents: moved.map(publicAgent), offices, order: officeOrder, notes: projectNotes };
+  return { agents: moved.map(publicAgent), offices, order: officeOrder };
 });
 
 ipcMain.handle('offices:reorder', (_e, cwds) => {
@@ -2942,54 +2746,6 @@ ipcMain.handle('memory:list', (_e, cwd) => {
 });
 
 ipcMain.handle('memory:watch', (_e, cwd) => watchMemory(cwd ? String(cwd) : null));
-
-// ---------- Notas (texto livre, por projeto e por agente) ----------
-
-// A tela cria, edita e apaga notas. Quem cria pela tela é você ('me').
-ipcMain.handle('notes:create', (_e, cwd, text) => {
-  cwd = String(cwd || '');
-  if (!cwd) return null;
-  const note = newNote({ author: 'me', authorName: me.name }, cleanNotes(text));
-  (projectNotes[cwd] ||= []).unshift(note);
-  saveAgents();
-  remoteNotify('notes:changed', [{ cwd }]);
-  return note;
-});
-
-ipcMain.handle('notes:update', (_e, cwd, id, text) => {
-  const note = officeNotes(cwd).find((n) => n.id === id);
-  if (!note) return null;
-  note.text = cleanNotes(text);
-  note.updatedAt = new Date().toISOString();
-  saveAgents();
-  remoteNotify('notes:changed', [{ cwd }]);
-  return note;
-});
-
-// Troca quem é o responsável pela nota: você ('me') ou um agente que existe.
-ipcMain.handle('notes:setAuthor', (_e, cwd, id, author) => {
-  const note = officeNotes(cwd).find((n) => n.id === id);
-  if (!note) return null;
-  author = String(author || '');
-  if (author === 'me') note.authorName = me.name;
-  else {
-    const agent = findAgent(author);
-    if (!agent) return null;
-    note.authorName = agent.name;
-  }
-  note.author = author;
-  saveAgents();
-  remoteNotify('notes:changed', [{ cwd }]);
-  return note;
-});
-
-ipcMain.handle('notes:delete', (_e, cwd, id) => {
-  if (!projectNotes[cwd]) return;
-  projectNotes[cwd] = projectNotes[cwd].filter((n) => n.id !== id);
-  if (!projectNotes[cwd].length) delete projectNotes[cwd];
-  saveAgents();
-  remoteNotify('notes:changed', [{ cwd }]);
-});
 
 const deliveringTo = new Set(); // agents getting a request from an extension right now (a card)
 
@@ -3401,9 +3157,6 @@ function remoteNotify(channel, args) {
     case 'agent:background':
     case 'pty:exit':
       return remoteAgentsChanged();
-    case 'notes:changed':
-      if (args[0]?.cwd) remoteHub.broadcast('notes', { cwd: args[0].cwd });
-      return;
   }
 }
 
@@ -3511,6 +3264,8 @@ function remoteApi() {
       offices: officeOrder,
       officeNames: Object.fromEntries([...new Set([...officeOrder, ...agents.map((a) => a.cwd)])].map((cwd) => [cwd, officeName(cwd)])),
       agents: agents.map(remoteAgent),
+      // Tabs that come from extensions turned off (Tasks: the board, Notes: the notes).
+      hiddenTabs: [['boards', 'board'], ['notes', 'notes'], ['artifacts', 'artifacts']].filter(([h]) => !remoteExtHandlers.has(h)).map(([, tab]) => tab),
     }),
 
     async agent(id) {
@@ -3642,32 +3397,10 @@ function remoteApi() {
     // The board on the phone comes from the Tasks extension; with it off there is none.
     boards: async () => (await callRemoteExt('boards', phoneOffices())) || { offices: [], off: true },
 
-    // Notas do escritório (as mesmas do painel de notas do app).
-    notes(cwd) {
-      if (!offices[cwd]) return null;
-      return { cwd, notes: officeNotes(cwd).map((n) => ({ ...n, authorName: noteAuthorName(n) })) };
-    },
-
-    // Sem id cria uma nota sua; com id troca o texto (texto vazio apaga).
-    setNote(cwd, id, rawText) {
-      if (!offices[cwd]) return null;
-      const text = cleanNotes(rawText);
-      if (!id) {
-        if (!text.trim()) return { ok: true };
-        const note = newNote({ author: 'me', authorName: me.name }, text);
-        (projectNotes[cwd] ||= []).unshift(note);
-        notesChanged(cwd);
-        return { ok: true, id: note.id };
-      }
-      const note = officeNotes(cwd).find((n) => n.id === id);
-      if (!note) return null;
-      if (text.trim()) {
-        note.text = text;
-        note.updatedAt = new Date().toISOString();
-      } else projectNotes[cwd] = officeNotes(cwd).filter((n) => n !== note);
-      notesChanged(cwd);
-      return { ok: true, id: note.id };
-    },
+    // Notes of the office: the Notes extension answers. known: an office the phone shows, so it
+    // can get its first note.
+    notes: (cwd) => callRemoteExt('notes', cwd, !!offices[cwd]),
+    setNote: (cwd, id, text) => callRemoteExt('setNote', cwd, id, text, !!offices[cwd]),
 
     // Cards: the Tasks extension answers (null when it is off or the card is gone).
     startCard: (cwd, id) => callRemoteExt('startCard', cwd, id),
@@ -3696,50 +3429,17 @@ function remoteApi() {
     moveCard: (cwd, id, column) => callRemoteExt('moveCard', cwd, id, column),
     deleteCard: (cwd, id) => callRemoteExt('deleteCard', cwd, id),
 
-    // Artifacts of the office, like the Artifacts panel: local HTML pages and the ones
-    // published on claude.ai.
-    async artifacts(cwd) {
-      if (!phoneOffices().includes(cwd)) return null;
-      const items = await officeArtifacts(cwd);
-      return {
-        items: items.map((a) => ({
-          key: a.key,
-          kind: a.kind,
-          name: a.name,
-          at: a.at || null,
-          url: a.kind === 'online' ? a.url : null,
-          agentId: a.agentId || null,
-          agentName: findAgent(a.agentId)?.name || '',
-          fromPhone: a.kind === 'local' && isPhoneUpload(a.file),
-        })),
-      };
-    },
-
-    // The HTML of a local artifact, for the phone to show. Only files the index knows.
-    async artifactHtml(key) {
-      const item = artifactsHub().get(key);
-      if (!item || item.kind !== 'local') return null;
-      try {
-        const st = await fs.promises.stat(item.file);
-        if (st.size > ARTIFACT_PHONE_MAX) return { error: 'tooBig' };
-        return { name: item.name, html: await fs.promises.readFile(item.file, 'utf8') };
-      } catch {
-        return { error: 'notFound' };
-      }
-    },
-
-    // "New artifact" on the phone: a request to the agent, who makes the page (local HTML in
-    // its artifacts folder, or published on claude.ai) and it shows up in the list.
+    // The office's artifacts (Artifacts extension).
+    artifacts: (cwd) => callRemoteExt('artifacts', cwd, phoneOffices().includes(cwd)),
+    artifactHtml: (key) => callRemoteExt('artifactHtml', key),
+    // "New artifact" on the phone: a request to the agent, who makes the page and it shows up in
+    // the list. The extension writes the request.
     async createArtifact({ agentId, kind, text }) {
-      const agent = findAgent(String(agentId || ''));
-      if (!agent) return null;
       const what = cleanTask(String(text || ''));
       if (!what) return { error: 'empty' };
-      const how =
-        kind === 'online'
-          ? t('artifacts.phoneOnline')
-          : t('artifacts.phoneLocal', { dir: ensureArtifactsDir(agent) });
-      return this.message(agent.id, `${what}\n\n${how}`);
+      const req = await callRemoteExt('artifactRequest', String(agentId || ''), kind, what);
+      if (!req?.text) return req?.error ? req : null;
+      return this.message(String(agentId), req.text);
     },
   };
 }
@@ -3851,12 +3551,40 @@ function runSmoke() {
           const hits = await window.api.searchHistory('smoke card');
           if (!hits.some((h) => h.ext === 'tasks' && h.cardId === card.id)) return 'card not found by the search';
           await window.api.extensions.invoke('tasks', 'delete', [cwd, card.id]);
+          // Notes is an extension too: a note shows on its screen and keeps the office listed.
+          const notesExt = (await window.api.extensions.list()).find((e) => e.id === 'notes');
+          if (!notesExt?.active || notesExt.error) return 'notes not active ' + (notesExt?.error || '');
+          const note = await window.api.extensions.invoke('notes', 'create', [cwd, '# smoke note']);
+          await new Promise((r) => setTimeout(r, 300));
+          if (ExtensionHost.keepers(cwd).length < 1) return 'office with a note not kept';
+          paneBtn('Notes').click();
+          await new Promise((r) => setTimeout(r, 300));
+          if (sidebar.dataset.pane !== 'ext') return 'notes side bar not shown';
+          if (!document.querySelector('#ext-view #notes-list .note-row')) return 'note not listed';
+          if (!document.querySelector('#ext-view #notes-text .cm-editor')) return 'no editor';
+          if (!ExtensionHost.agentMenuItems || !document.querySelector('#agent-menu .menu-ext')) return 'no extension items in the agent menu';
+          await window.api.extensions.invoke('notes', 'delete', [cwd, note.id]);
+          // Artifacts is an extension too: its screen lists the office's pages.
+          const artExt = (await window.api.extensions.list()).find((e) => e.id === 'artifacts');
+          if (!artExt?.active || artExt.error) return 'artifacts not active ' + (artExt?.error || '');
+          paneBtn('Artifacts').click();
+          await new Promise((r) => setTimeout(r, 500));
+          // (the smoke office has no employees: the screen says there is no office to show)
+          if (document.querySelector('#ext-view:not(.hidden) .ext-view-title')?.textContent !== 'Artifacts') return 'artifacts screen not shown';
+          const listed = await window.api.extensions.invoke('artifacts', 'list', [cwd]);
+          if (!Array.isArray(listed?.items)) return 'artifacts list failed ' + JSON.stringify(listed);
+          // Employee of the month is an extension too (window part only).
+          const eom = (await window.api.extensions.list()).find((e) => e.id === 'employee-of-the-month');
+          if (!eom?.active || eom.error) return 'employee of the month not active ' + (eom?.error || '');
+          paneBtn('Employee of the month').click();
+          await new Promise((r) => setTimeout(r, 300));
+          if (document.querySelector('#ext-view:not(.hidden) .ext-view-title')?.textContent !== 'Employee of the month') return 'ranking screen not shown';
           paneBtn('Employees').click();
           return 'OK';
         })()`);
         if (ext !== 'OK') return finish(`FAIL extensions: ${ext}`);
-        if (!['add_task', 'list_tasks', 'update_task', 'move_task', 'delete_task'].every((name) => mcpExtTools.some((tool) => tool.name === name))) {
-          return finish('FAIL extensions: task tools not in the MCP server');
+        if (!['add_task', 'list_tasks', 'update_task', 'move_task', 'delete_task', 'read_notes', 'edit_notes', 'open_page'].every((name) => mcpExtTools.some((tool) => tool.name === name))) {
+          return finish('FAIL extensions: task or notes tools not in the MCP server');
         }
         openRemoteWindow();
         watch(remoteWin.webContents, 'remote');

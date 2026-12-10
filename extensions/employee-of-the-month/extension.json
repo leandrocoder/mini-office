@@ -1,0 +1,14 @@
+{
+  "id": "employee-of-the-month",
+  "name": "Employee of the month",
+  "version": "1.0.0",
+  "author": "Mini Office",
+  "description": {
+    "en": "A monthly ranking per office, with a podium: 1 point for each 15 minutes of work, plus the points other extensions give (Tasks: 10 per card done). The leader of each office gets a 👑 next to their name.",
+    "pt-BR": "Um ranking mensal por escritório, com pódio: 1 ponto a cada 15 minutos de trabalho, mais os pontos que outras extensões dão (Tarefas: 10 por card concluído). O líder de cada escritório ganha uma 👑 ao lado do nome.",
+    "es": "Un ranking mensual por oficina, con podio: 1 punto por cada 15 minutos de trabajo, más los puntos que dan otras extensiones (Tareas: 10 por tarjeta terminada). El líder de cada oficina gana una 👑 junto a su nombre."
+  },
+  "renderer": "renderer.js",
+  "style": "style.css",
+  "icon": "icon.svg"
+}

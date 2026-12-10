@@ -1,0 +1,144 @@
+/* Employee of the month extension: the podium and the table. */
+
+.eom {
+  max-width: 820px;
+}
+
+.hub-rank-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.hub-podium {
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 14px;
+  margin: 18px 0 16px;
+}
+
+.hub-spot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 130px;
+}
+
+.hub-medal {
+  font-size: 22px;
+}
+
+.hub-spot-avatar {
+  width: 56px;
+  height: 56px;
+  image-rendering: pixelated;
+  object-fit: contain;
+}
+
+.place-1 .hub-spot-avatar {
+  width: 72px;
+  height: 72px;
+  filter: drop-shadow(0 0 10px rgba(232, 197, 71, 0.45));
+}
+
+.hub-spot-name {
+  font-weight: 600;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hub-spot-points {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.hub-step {
+  width: 100%;
+  display: grid;
+  place-items: center;
+  margin-top: 4px;
+  border-radius: 8px 8px 0 0;
+  font-size: 18px;
+  font-weight: 800;
+  color: rgba(0, 0, 0, 0.45);
+}
+
+.place-1 .hub-step {
+  height: 74px;
+  background: linear-gradient(#e8c547, #b8962a);
+}
+
+.place-2 .hub-step {
+  height: 52px;
+  background: linear-gradient(#c9ccd3, #8f939c);
+}
+
+.place-3 .hub-step {
+  height: 38px;
+  background: linear-gradient(#d39a6a, #9c6a42);
+}
+
+.hub-rank-list {
+  counter-reset: rank;
+  border-top: 1px solid var(--border);
+}
+
+.hub-rank-list li {
+  counter-increment: rank;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.hub-rank-list li::before {
+  content: counter(rank);
+  width: 18px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.hub-rank-name {
+  flex: 1;
+  font-weight: 600;
+}
+
+.hub-rank-stat {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.hub-rank-points {
+  min-width: 56px;
+  text-align: right;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.eom-side-icon {
+  width: 16px;
+  text-align: center;
+}
+
+.eom-leader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.eom-leader img {
+  width: 36px;
+  height: 36px;
+  border-radius: 7px;
+  background: #23252b;
+  image-rendering: pixelated;
+}
+
+.eom-leader-name {
+  font-weight: 600;
+}

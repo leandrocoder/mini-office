@@ -1,0 +1,19 @@
+{
+  "title": "Funcionário do mês",
+  "noOffice": "Nenhum escritório ainda. Crie um na barra lateral de Funcionários.",
+  "hub.open": "Ver ranking",
+  "hub.leader": "{name} lidera com {points}",
+  "month.prev": "Mês anterior",
+  "month.next": "Próximo mês",
+  "month.partial": "O app guarda as horas só dos últimos 70 dias, então meses antigos podem estar incompletos.",
+  "heading": "Funcionário do mês · {month}",
+  "how": "10 pontos por tarefa concluída no quadro, 1 ponto a cada 15 minutos de trabalho.",
+  "howTime": "1 ponto a cada 15 minutos de trabalho.",
+  "points": "{n} pts",
+  "done": "{n} concluídas",
+  "nobody": "Ninguém pontuou este mês ainda. A coroa está livre.",
+  "crown": "Funcionário do mês",
+  "palette": "Funcionário do mês: {office}",
+  "noTeam": "Ninguém contratado neste escritório ainda.",
+  "hub.title": "Funcionário do mês"
+}

@@ -92,13 +92,22 @@ module.exports = {
 - `me()`: `{ name }` of the person using the app.
 - `mcp.tool({ name, description, inputSchema, run(caller, args) })`: a tool every agent gets in
   the Mini Office MCP server. `caller` is `{ id, name, cwd }` of the agent; return the text of the
-  answer, or throw an `Error` with the message the agent should see.
+  answer, or throw an `Error` with the message the agent should see. `description` can also be a function
+  `(caller) => text`, for a text that changes per agent.
+- `agents.artifactsDir(id)` (the agent's folder for the pages it makes, created on demand),
+  `agents.artifactsRoot()`, `agents.uploadsDir(id)` (files sent from the phone) and
+  `agents.claudeSessionFiles(id)` (the `.jsonl` of its Claude Code sessions).
+- `pages.resolve(input, cwd)`, `pages.allow(file)` (returns the `artifact://` URL the window can
+  show in a frame), `pages.watch(key, file, fn)`, `pages.unwatch(key)`, `pages.fromUrl(url)`: local
+  HTML pages shown in the window (the Artifacts extension uses them).
+- `shell.reveal(file)` shows a file in its folder; `shell.openPath(file)` opens it with the default app.
 - `search.provide((query, limit) => hits)`: results for the history search in the top bar. A hit
   is `{ icon, title, meta, snippet, at, ...anything }`; clicking it calls the window's
   `search.onOpen`. `search.fold(text)` and `search.snippet(text, query)` help matching.
 - `remote.handle(name, fn)`, `remote.broadcast(topic, payload)`: the phone. Today the app asks the
   Tasks extension for the board (`boards`, `card`, `startCard`, `addCard`, `editCard`, `moveCard`,
-  `deleteCard`).
+  `deleteCard`) and the Notes extension for the notes (`notes`, `setNote`). The Artifacts extension answers `artifacts`, `artifactHtml` and
+  `artifactRequest`. Without them the phone hides that tab.
 - `power.keepAwake(on)`: keeps the computer awake while true (only with "Keep the computer awake"
   on in Settings).
 - `secrets.available()`, `secrets.encrypt(text)`, `secrets.decrypt(b64)`: text encrypted by the
@@ -192,19 +201,31 @@ and a `side-item-label` and `side-item-count` inside.
   `DESKS_PER_ROW`). `art.avatar`: the pixel avatars of the employees (`normalizeAppearance`,
   `bustCanvas` and the sprite parts). The Office map extension is built on both.
 - `offices.keep(cwds, { label, open })`: offices the side list keeps even without agents (Tasks
-  keeps the ones with open cards). In an empty office the list shows `label`, a link that calls
-  `open(cwd)`. Call it again with the new list when it changes.
+  keeps the ones with open cards, Notes the ones with notes). In an empty office the list shows
+  `label`, a link that calls `open(cwd)`, one per extension. Call it again with the new list when it changes.
 - `hub.tile(fn)`, `hub.section(fn)`, `hub.score(fn)`, `hub.refresh()`: parts of the office panel.
   `fn(cwd)` returns null to show nothing there. A tile is `{ icon, value, label, sub, open }`; a
   section is a node for the overview (use `ui.section`); `score(cwd, agentId, month)` returns how
   many tasks the agent finished that month ('YYYY-MM'), 10 points each in the ranking. Call
-  `hub.refresh()` when what they return changes.
+  `hub.refresh()` when what they return changes. To read the points: `hub.scoreOf(cwd, agentId,
+  month)` (the sum of every extension's score) and `hub.hasScores()`. `hub.onRefresh(fn)`: told when
+  an extension called `hub.refresh()`.
+- `clock.workedInMonth(agentId, month?)`: milliseconds the agent worked in the month, from the app's
+  time clock (it keeps 70 days).
+- `agentMarks.add((agent) => ({ text, title }) | null)`: a mark after the agent's name in the side
+  list (Employee of the month puts the 👑). `agentMarks.refresh()` when what it returns changes.
 - `search.onOpen(fn)`: a hit from this extension's `search.provide` was clicked.
+- `agentMenu.add((agent) => [{ label, run(agentId) }])`: items in the agent's `⋯` menu in the
+  employees list (Notes adds **Notes…**).
 - `me()`: `{ name, avatar }` of the person using the app.
 - `ui.el(tag, className, text)`, `ui.button(className, text, onClick, title)`,
   `ui.section(title, extraNode)`, `ui.chime('reply' | 'call')`, `ui.confirm(text)`,
   `ui.confetti()`, `ui.openExternal(url)`, `ui.when(iso)` ("3 min ago"), `ui.tokens(n)` ("12k"),
-  `ui.tildify(path)`: helpers that match the app's look. Classes like `hub-action`, `hub-flash` and `hint` are available, and
+  `ui.tildify(path)`, `ui.markdownEditor(node, { onChange })` (the app's Markdown editor, with
+  `value`, `setValue`, `setPlaceholder`, `focus`, `toEnd`, `scrollTop`), `ui.markdown(text)`
+  (Markdown, GitHub flavor, to HTML: text is escaped and raw HTML shows as text, so it can go in
+  `innerHTML`; links keep only http(s) and mailto): helpers that match the
+  app's look. Classes like `hub-action`, `hub-flash` and `hint` are available, and
   the CSS variables (`--bg`, `--border`, `--text`, `--muted`, `--accent`, `--ok`).
 - `onDispose(fn)`
 

@@ -57,6 +57,39 @@ const ExtensionHost = (() => {
   const hubScores = new Map(); // fn(cwd, agentId, month) -> number of tasks done
   const keeps = new Map(); // ext id -> { cwds: Set, label, open(cwd) }
   const hitOpeners = new Map(); // ext id -> fn(hit)
+  const agentMenus = new Map(); // fn(agent) -> [{ label, run }]   (fn -> ext id)
+  const agentMarks = new Map(); // fn(agent) -> { text, title } | null, shown after the name
+  const hubListeners = new Set(); // told when the office panel parts change (e.g. a score)
+
+  // The marks after the agents' names in the side list (e.g. the crown of the employee of the month).
+  function paintMarks() {
+    for (const agent of agents.values()) {
+      const name = agent.item?.querySelector('.name');
+      if (!name) continue;
+      const marks = [];
+      for (const [fn, extId] of agentMarks) {
+        try {
+          const m = fn(agentInfo(agent));
+          if (m?.text) marks.push(m);
+        } catch (err) {
+          console.warn(`[ext:${extId}] agents.mark`, err);
+        }
+      }
+      const text = marks.map((m) => m.text).join(' ');
+      let node = name.querySelector('.ext-mark');
+      if (!text) {
+        node?.remove();
+        continue;
+      }
+      if (!node) {
+        node = document.createElement('span');
+        node.className = 'ext-mark';
+        name.append(node);
+      }
+      node.textContent = ` ${text}`;
+      node.title = marks.map((m) => m.title).filter(Boolean).join('\n');
+    }
+  }
 
   function collect(map, cwd, what) {
     const out = [];
@@ -83,7 +116,16 @@ const ExtensionHost = (() => {
     return n;
   }
 
-  const repaintHub = () => typeof OfficeHub !== 'undefined' && OfficeHub.refresh();
+  const repaintHub = () => {
+    if (typeof OfficeHub !== 'undefined') OfficeHub.refresh();
+    for (const fn of hubListeners) {
+      try {
+        fn();
+      } catch (err) {
+        console.warn('[ext] hub.onRefresh', err);
+      }
+    }
+  };
   const relayoutOffices = () => typeof layoutSidebar === 'function' && layoutSidebar();
 
   // ---------- Places ----------
@@ -284,17 +326,47 @@ const ExtensionHost = (() => {
   new MutationObserver(() => paintActivity()).observe(sidebar, { attributes: true, attributeFilter: ['class'] });
   sidebar.dataset.pane = pane;
 
-  function paneButton(id) {
-    const def = panes.get(id);
-    const on = id === pane && !sideHidden() && !(id === 'agents' && openId);
+  // The bar's buttons are made once and kept: rebuilt on every switch, their icon images would load
+  // again and the bar would blink. A button is made again only when its item changed (an extension
+  // reloaded). key -> { owner, button }.
+  const activityButtons = new Map();
+  const activitySep = Object.assign(document.createElement('span'), { className: 'activity-sep' });
+
+  function activityButton(key, owner, icon, onClick) {
+    const kept = activityButtons.get(key);
+    if (kept?.owner === owner) return kept.button;
     const b = document.createElement('button');
     b.type = 'button';
+    b.append(icon());
+    b.addEventListener('click', onClick);
+    activityButtons.set(key, { owner, button: b });
+    return b;
+  }
+
+  function setButtonState(b, { on, title, badge }) {
     b.className = `activity-btn${on ? ' on' : ''}`;
-    b.title = def.title();
-    b.setAttribute('aria-label', b.title);
+    if (b.title !== title) {
+      b.title = title;
+      b.setAttribute('aria-label', title);
+    }
     b.setAttribute('aria-pressed', String(on));
-    b.append(def.icon());
-    b.addEventListener('click', () => showPane(id));
+    const text = badge ? String(badge) : '';
+    let el = b.querySelector('.activity-badge');
+    if (!text) return el?.remove();
+    if (!el) b.append((el = Object.assign(document.createElement('span'), { className: 'activity-badge' })));
+    if (el.textContent !== text) el.textContent = text;
+  }
+
+  function paneButton(id) {
+    const def = panes.get(id);
+    const b = activityButton(`pane:${id}`, def, () => def.icon(), () => showPane(id));
+    setButtonState(b, { on: id === pane && !sideHidden() && !(id === 'agents' && openId), title: def.title() });
+    return b;
+  }
+
+  function viewButton(id) {
+    const b = activityButton(`view:${id}`, views.get(id), () => viewIcon(id), () => openView(id)); // already open: stays
+    setButtonState(b, { on: id === openId, title: viewTitle(id), badge: badges.get(id) });
     return b;
   }
 
@@ -303,28 +375,20 @@ const ExtensionHost = (() => {
     if (!top) return;
     const ids = [...views.keys()].filter((id) => !views.get(id).hidden && (views.get(id).builtIn || live.has(id)));
     ids.sort((a, b) => Number(!!views.get(b).builtIn) - Number(!!views.get(a).builtIn));
-    top.replaceChildren(
-      ...[...panes.keys()].map(paneButton),
-      ...(ids.length ? [Object.assign(document.createElement('span'), { className: 'activity-sep' })] : []),
-      ...ids.map((id) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = `activity-btn${id === openId ? ' on' : ''}`;
-        b.title = viewTitle(id);
-        b.setAttribute('aria-label', b.title);
-        b.setAttribute('aria-pressed', String(id === openId));
-        b.append(viewIcon(id));
-        const badge = badges.get(id);
-        if (badge) b.append(Object.assign(document.createElement('span'), { className: 'activity-badge', textContent: String(badge) }));
-        b.addEventListener('click', () => openView(id)); // already open: stays
-        return b;
-      }),
-    );
+    const nodes = [...[...panes.keys()].map(paneButton), ...(ids.length ? [activitySep] : []), ...ids.map(viewButton)];
+    // Only when the items changed: moving nodes around is cheap, but there is no need.
+    if (nodes.length !== top.children.length || nodes.some((n, i) => top.children[i] !== n)) top.replaceChildren(...nodes);
   }
+
+  // The open screen's icon in its header, kept per screen for the same reason as the bar's.
+  const headIcons = new Map(); // id -> { owner, node }
 
   function paintViewHead() {
     if (!openId) return;
-    viewEl.querySelector('.ext-view-icon').replaceChildren(viewIcon(openId));
+    let head = headIcons.get(openId);
+    if (head?.owner !== views.get(openId)) headIcons.set(openId, (head = { owner: views.get(openId), node: viewIcon(openId) }));
+    const iconBox = viewEl.querySelector('.ext-view-icon');
+    if (iconBox.firstChild !== head.node || iconBox.childNodes.length !== 1) iconBox.replaceChildren(head.node);
     viewEl.querySelector('.ext-view-title').textContent = viewTitle(openId);
     const close = viewEl.querySelector('.ext-view-close');
     close.title = t('hub.close');
@@ -671,6 +735,20 @@ const ExtensionHost = (() => {
           return own(() => hubScores.delete(fn) && repaintHub());
         },
         refresh: () => repaintHub(),
+        // Reading the points: what every extension's score gives the agent in the month, and
+        // whether any extension scores at all.
+        scoreOf: (cwd, agentId, month) => hubScore(cwd, agentId, month),
+        hasScores: () => hubScores.size > 0,
+        // fn() when a part of the panel changed (an extension called refresh, a score changed).
+        onRefresh: (fn) => {
+          hubListeners.add(fn);
+          return own(() => hubListeners.delete(fn));
+        },
+      },
+      // The time clock: milliseconds the agent worked in the month ('YYYY-MM', default this
+      // month). The app keeps 70 days.
+      clock: {
+        workedInMonth: (agentId, month) => (typeof OfficeHub !== 'undefined' ? OfficeHub.workedInMonth(agentId, month) : 0),
       },
       agents: {
         list: (cwd) => [...agents.values()].filter((a) => !cwd || a.def.cwd === cwd).map(agentInfo),
@@ -683,6 +761,23 @@ const ExtensionHost = (() => {
         onChange: (fn) => {
           agentListeners.add(fn);
           return own(() => agentListeners.delete(fn));
+        },
+      },
+      // The agent's ⋯ menu (in the employees list): fn(agent) -> [{ label, run(agentId) }].
+      // A mark after the agent's name in the side list: fn(agent) -> { text, title } | null.
+      // Call refreshMarks() when what it returns changes.
+      agentMarks: {
+        add: (fn) => {
+          agentMarks.set(fn, id);
+          paintMarks();
+          return own(() => agentMarks.delete(fn) && paintMarks());
+        },
+        refresh: () => paintMarks(),
+      },
+      agentMenu: {
+        add: (fn) => {
+          agentMenus.set(fn, id);
+          return own(() => agentMenus.delete(fn));
         },
       },
       // The history search: hits the extension's main part returned are opened here.
@@ -706,6 +801,12 @@ const ExtensionHost = (() => {
         when: (iso) => whenLabel(iso),
         tokens: (n) => shortTokens(n),
         tildify: (p) => tildify(p),
+        // The app's Markdown editor (colored source): { value, setValue(text),
+        // setPlaceholder(text), focus(), toEnd(), scrollTop }. opts: { onChange }.
+        markdownEditor: (node, opts) => NotesEditor.create(node, opts),
+        // Markdown -> HTML (GitHub flavor). Text is escaped and raw HTML shows as text, so the
+        // result can go in innerHTML; links keep only http(s) and mailto.
+        markdown: (text) => NotesEditor.render(text),
       },
     };
   }
@@ -868,8 +969,22 @@ const ExtensionHost = (() => {
     hubSections: (cwd) => collect(hubSections, cwd, 'section'),
     hubScore,
     hasScores: () => hubScores.size > 0,
+    paintMarks,
     keptOffices: () => [...new Set([...keeps.values()].flatMap((k) => [...k.cwds]))],
-    keeper: (cwd) => [...keeps.values()].find((k) => k.cwds.has(cwd)) || null,
+    keepers: (cwd) => [...keeps.values()].filter((k) => k.cwds.has(cwd)),
+    // Items of the agent's ⋯ menu from extensions: [{ label, run(agentId) }].
+    agentMenuItems: (agentId) => {
+      const agent = agents.get(agentId);
+      if (!agent) return [];
+      return [...agentMenus].flatMap(([fn, extId]) => {
+        try {
+          return (fn(agentInfo(agent)) || []).map((item) => ({ label: item.label, run: () => item.run(agentId) }));
+        } catch (err) {
+          console.warn(`[ext:${extId}] agentMenu`, err);
+          return [];
+        }
+      });
+    },
     openHit: (hit) => {
       const fn = hitOpeners.get(hit.ext);
       if (fn) fn(hit);

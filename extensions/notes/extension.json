@@ -1,0 +1,15 @@
+{
+  "id": "notes",
+  "name": "Notes",
+  "version": "1.0.0",
+  "author": "Mini Office",
+  "description": {
+    "en": "A list of notes per office, each one with who wrote it: you or an agent. Markdown editor that saves by itself, filter by author, and the agents read and write notes with the read_notes and edit_notes tools, limited by the access you pick. The notes are on the phone too.",
+    "pt-BR": "Uma lista de notas por escritório, cada uma com quem escreveu: você ou um agente. Editor de Markdown que salva sozinho, filtro por autor, e os agentes leem e escrevem notas com as ferramentas read_notes e edit_notes, limitados pelo acesso que você escolher. As notas aparecem no celular também.",
+    "es": "Una lista de notas por oficina, cada una con quién la escribió: tú o un agente. Editor de Markdown que guarda solo, filtro por autor, y los agentes leen y escriben notas con las herramientas read_notes y edit_notes, limitados por el acceso que elijas. Las notas también están en el celular."
+  },
+  "main": "main.js",
+  "renderer": "renderer.js",
+  "style": "style.css",
+  "icon": "icon.svg"
+}

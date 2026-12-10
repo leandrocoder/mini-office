@@ -1,5 +1,5 @@
-// Editor das notas: CodeMirror 6 com Markdown, as marcas (#, **, `, -, >, [](...)) coloridas.
-// Vira src/renderer/vendor/notes-editor.js pelo `npm run build:editor` (global NotesEditor).
+// Notes editor: CodeMirror 6 with Markdown, the marks (#, **, `, -, >, [](...)) colored.
+// Built into src/renderer/vendor/notes-editor.js by `npm run build:editor` (global NotesEditor).
 import { EditorState, Compartment } from '@codemirror/state';
 import { EditorView, keymap, placeholder, drawSelection } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
@@ -8,7 +8,7 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { tags } from '@lezer/highlight';
 
 const colors = {
-  mark: '#7d818c', // as marcas em si (#, **, `, -, >)
+  mark: '#7d818c', // the marks themselves (#, **, `, -, >)
   heading: '#e8a07f',
   strong: '#f0f1f4',
   emphasis: '#c9b6ff',
@@ -78,7 +78,7 @@ export function create(parent, { onChange } = {}) {
     get value() {
       return view.state.doc.toString();
     },
-    // Troca o texto todo sem avisar o onChange (abrir notas, edição vinda de um agente).
+    // Replaces the whole text without calling onChange (opening a note, an edit from an agent).
     setValue(text) {
       silent = true;
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text || '' } });
@@ -101,3 +101,6 @@ export function create(parent, { onChange } = {}) {
     },
   };
 }
+
+// render(text) -> safe HTML of the note, for showing it rendered.
+export { render } from './render.js';

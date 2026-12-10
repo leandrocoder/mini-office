@@ -1,0 +1,19 @@
+{
+  "title": "Employee of the month",
+  "noOffice": "No office yet. Create one on the Employees side bar.",
+  "hub.open": "See ranking",
+  "hub.leader": "{name} leads with {points}",
+  "month.prev": "Previous month",
+  "month.next": "Next month",
+  "month.partial": "The app keeps the hours of the last 70 days only, so older months can be incomplete.",
+  "heading": "Employee of the month · {month}",
+  "how": "10 points per task finished on the board, 1 point for each 15 minutes of work.",
+  "howTime": "1 point for each 15 minutes of work.",
+  "points": "{n} pts",
+  "done": "{n} done",
+  "nobody": "Nobody scored this month yet. The crown is up for grabs.",
+  "crown": "Employee of the month",
+  "palette": "Employee of the month: {office}",
+  "noTeam": "Nobody hired in this office yet.",
+  "hub.title": "Employee of the month"
+}

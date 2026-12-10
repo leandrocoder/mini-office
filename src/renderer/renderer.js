@@ -5,7 +5,6 @@ const Avatar = HabblaudAvatar;
 // id -> { def, running, term?, fit?, el?, item }
 const agents = new Map();
 let offices = {}; // cwd -> { name, description, collapsed }
-let projectNotes = {}; // cwd -> lista de notas [{ id, author, authorName, text, createdAt, updatedAt }]
 let officeOrder = []; // ordem dos escritórios (cwds)
 let missingFolders = new Set(); // cwds que não existem mais: os agentes deles não iniciam
 let activeId = null;
@@ -273,16 +272,15 @@ function officeOf(cwd) {
   return offices[cwd] || { name: basename(cwd), description: '' };
 }
 
-const hasProjectNotes = (cwd) => !!projectNotes[cwd]?.length;
-// Offices an extension keeps in the side list even without agents (the Tasks extension: open
-// tasks), with the link it shows there. ExtensionHost loads after this file.
-const extKeeper = (cwd) => (typeof ExtensionHost !== 'undefined' ? ExtensionHost.keeper(cwd) : null);
+// Offices extensions keep in the side list even without agents (Tasks: open tasks, Notes: notes),
+// each with the link it shows there. ExtensionHost loads after this file.
+const extKeepers = (cwd) => (typeof ExtensionHost !== 'undefined' ? ExtensionHost.keepers(cwd) : []);
 const extKeptOffices = () => (typeof ExtensionHost !== 'undefined' ? ExtensionHost.keptOffices() : []);
 
-// Sem agentes, o escritório fica enquanto uma extensão pedir (tarefa pendente) ou tiver nota. O que está
+// Without agents, an office stays while an extension keeps it (open tasks, notes). O que está
 // aberto também fica, para não sumir na sua frente: ele sai ao fechar, se não sobrar nada.
 function keepsEmptyOffice(cwd) {
-  return !!extKeeper(cwd) || hasProjectNotes(cwd) || notesCwdOpen === cwd || OfficeHubOpenCwd() === cwd;
+  return extKeepers(cwd).length > 0 || OfficeHubOpenCwd() === cwd;
 }
 
 // Escritórios na ordem em que apareceram, cada um com seus agentes.
@@ -294,7 +292,7 @@ function groupedAgents() {
     if (!groups.has(cwd)) groups.set(cwd, []);
     groups.get(cwd).push(agent);
   }
-  for (const cwd of [...extKeptOffices(), ...Object.keys(projectNotes), notesCwdOpen, OfficeHubOpenCwd()]) {
+  for (const cwd of [...extKeptOffices(), OfficeHubOpenCwd()]) {
     if (cwd && !groups.has(cwd)) groups.set(cwd, []);
   }
   for (const [cwd, list] of groups) if (!list.length && !keepsEmptyOffice(cwd)) groups.delete(cwd);
@@ -319,21 +317,19 @@ function paintOfficeLights() {
   }
 }
 
-// What shows in place of the agents in an empty office: the extension's link (e.g. open tasks)
-// and the notes.
+// What shows in place of the agents in an empty office: one link per extension that keeps it
+// (e.g. Pending Tasks, Notes).
 function renderOfficeLeftovers(cwd) {
-  const keeper = extKeeper(cwd);
-  const notes = hasProjectNotes(cwd);
-  if (!keeper && !notes) return [];
-  const label = keeper ? [keeper.label, notes && t('office.leftoverNotes')].filter(Boolean).join(' · ') : t('office.leftoverNotes');
-  const row = document.createElement('li');
-  const link = document.createElement('button');
-  link.type = 'button';
-  link.className = 'office-leftovers';
-  link.textContent = label;
-  link.addEventListener('click', () => (keeper ? keeper.open(cwd) : openNotes({ cwd })));
-  row.append(link);
-  return [row];
+  return extKeepers(cwd).map((keeper) => {
+    const row = document.createElement('li');
+    const link = document.createElement('button');
+    link.type = 'button';
+    link.className = 'office-leftovers';
+    link.textContent = keeper.label;
+    link.addEventListener('click', () => keeper.open(cwd));
+    row.append(link);
+    return row;
+  });
 }
 
 function layoutSidebar() {
@@ -359,7 +355,6 @@ function layoutSidebar() {
           </div>
           <div class="office-actions">
           <button class="o-memory" data-i18n-title="office.memory"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.5h6M5 13.5h6M3.5 4.5h9v7h-9zM6 4.5v7M10 4.5v7" /></svg></button>
-          <button class="o-notes" data-i18n-title="office.notes"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h9v11h-9zM5.75 5.5h4.5M5.75 8h4.5M5.75 10.5h2.5" /></svg></button>
           <button class="o-add" data-i18n-title="office.addAgent">+</button>
           <button class="o-edit" data-i18n-title="office.edit">✎</button>
           </div>
@@ -369,10 +364,6 @@ function layoutSidebar() {
       section.querySelector('.o-add').addEventListener('click', (ev) => {
         ev.stopPropagation();
         openForm(null, cwd);
-      });
-      section.querySelector('.o-notes').addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        openNotes({ cwd });
       });
       section.querySelector('.o-memory').addEventListener('click', (ev) => {
         ev.stopPropagation();
@@ -410,7 +401,6 @@ function layoutSidebar() {
     listEl.appendChild(section); // mantém a ordem dos escritórios
   }
   paintOfficeLights();
-  refreshNotes();
   if (typeof OfficeHub !== 'undefined') OfficeHub.refresh();
 }
 
@@ -445,7 +435,7 @@ async function relinkFolder(cwd, picked) {
     setMissingFolders(await window.api.missingFolders());
     return result;
   }
-  ({ offices, order: officeOrder, notes: projectNotes } = result);
+  ({ offices, order: officeOrder } = result);
   if (lastCwd === cwd) lastCwd = picked;
   for (const def of result.agents) {
     const agent = agents.get(def.id);
@@ -624,14 +614,15 @@ function ensureTerminal(agent) {
   Object.assign(agent, { term, fit, el });
 }
 
-// Link clicado no terminal: HTML local abre no painel de páginas, web vai para o navegador.
+// A link clicked in the terminal: local HTML opens on the Artifacts screen, the web in the browser.
 function openUri(agent, uri) {
   if (/^file:\/\//i.test(uri) && HTML_PATH_RE.test(uri)) return openPageFile(agent, uri);
   if (/^https?:\/\//i.test(uri)) window.api.openExternal(uri);
 }
 
+// The Artifacts extension shows the page; without it, the link does nothing.
 async function openPageFile(agent, file) {
-  const res = await window.api.openPage(agent.def.id, file);
+  const res = await window.api.extensions.invoke('artifacts', 'open', [agent.def.id, file]).catch(() => null);
   if (res?.error) console.warn('page:', res.error);
 }
 
@@ -783,14 +774,6 @@ document.getElementById('hub-resizer').addEventListener('pointerdown', (ev) => {
   handle.addEventListener('pointerup', up);
 });
 
-// Partes do painel (quadro, notas, artefatos): ficam guardadas aqui quando a aba não está aberta.
-const hubPartsEl = document.getElementById('hub-parts');
-
-function unmountHubParts() {
-  closeNotes();
-  closeArtifacts();
-}
-
 // ---------- Mapa dos escritórios ----------
 
 
@@ -814,252 +797,6 @@ async function answerApproval(id, allow) {
   const { error } = await window.api.answerApproval(id, allow).catch(() => ({ error: 'failed' }));
   return error ? t(`approve.error.${error === 'notRunning' ? 'notRunning' : error === 'noMenu' ? 'noMenu' : 'failed'}`) : null;
 }
-
-// ---------- Artefatos: as páginas HTML que os funcionários do escritório salvaram ----------
-// Aba do painel do escritório. Um clique abre a página ali mesmo; o funcionário também abre
-// uma página com a ferramenta open_page.
-
-const artifactsEl = document.getElementById('artifacts');
-const pageFrame = document.getElementById('page-frame');
-const pageView = document.getElementById('page-view');
-const pageEmpty = document.getElementById('page-empty');
-let artifactsCwd = null; // escritório com a aba aberta
-let pageAgent = null; // funcionário cuja página está na tela
-let artifactsLoad = 0;
-
-function mountArtifacts(container, cwd) {
-  if (artifactsEl.parentElement !== container) container.replaceChildren(artifactsEl);
-  artifactsEl.classList.remove('hidden');
-  if (artifactsCwd === cwd) return;
-  if (pageAgent && agents.get(pageAgent)?.def.cwd !== cwd) pageAgent = null;
-  artifactsCwd = cwd;
-  renderPage(true);
-}
-
-function closeArtifacts() {
-  if (!artifactsCwd) return;
-  artifactsCwd = null;
-  artifactsEl.classList.add('hidden');
-  hubPartsEl.append(artifactsEl);
-}
-
-function renderPage(reload = false) {
-  if (!artifactsCwd) return;
-  const agent = agents.get(pageAgent);
-  const page = agent?.page || null;
-  pageView.hidden = !page;
-  pageEmpty.hidden = !!page;
-  if (!page) {
-    if (pageFrame.hasAttribute('src')) pageFrame.removeAttribute('src');
-    return loadArtifacts();
-  }
-  const avatar = document.getElementById('page-avatar');
-  avatar.src = agent.item.querySelector('.avatar img').src;
-  avatar.title = agent.def.name;
-  document.getElementById('page-name').textContent = page.name;
-  document.getElementById('page-name').title = page.file;
-  if (reload || pageFrame.getAttribute('src') !== page.url) pageFrame.src = page.url;
-}
-
-// Um agente abriu uma página: se ele está na tela (ou a página dele já estava aberta),
-// o painel do escritório abre nela.
-window.api.onPageOpen((id, page) => {
-  const agent = agents.get(id);
-  if (!agent) return;
-  agent.page = page;
-  if (id !== activeId && id !== pageAgent) return;
-  const clicked = pageOpening;
-  pageOpening = false;
-  pageAgent = id;
-  if (artifactsCwd === agent.def.cwd || (clicked && artifactsCwd)) renderPage(true);
-  else OfficeHub.open(agent.def.cwd, 'artifacts');
-});
-
-window.api.onPageChanged((id) => {
-  if (id === pageAgent && artifactsCwd && agents.get(id)?.page) renderPage(true);
-});
-
-// Filtro da lista: todos, só os publicados no claude.ai ou só os locais.
-let artifactsKind = 'all';
-let artifactsEditing = null; // chave do artefato com os seletores de agente e escritório abertos
-let pageOpening = false; // a pessoa clicou numa página da lista: ela abre aqui, mesmo de agente de outro escritório
-
-for (const button of document.querySelectorAll('#artifacts-filter .artifacts-kind')) {
-  button.addEventListener('click', () => {
-    artifactsKind = button.dataset.kind;
-    for (const b of document.querySelectorAll('#artifacts-filter .artifacts-kind')) {
-      b.setAttribute('aria-pressed', String(b === button));
-    }
-    loadArtifacts();
-  });
-}
-
-function artifactOption(value, label) {
-  const o = document.createElement('option');
-  o.value = value;
-  o.textContent = label;
-  return o;
-}
-
-// Seletores para trocar o agente e o escritório de um artefato.
-function artifactEditor(item, cwd) {
-  const box = document.createElement('div');
-  box.className = 'artifact-edit';
-  box.addEventListener('click', (ev) => ev.stopPropagation());
-
-  const agentLabel = document.createElement('label');
-  agentLabel.textContent = t('artifacts.agent');
-  const agentSelect = document.createElement('select');
-  agentSelect.title = t('artifacts.agentChange');
-  for (const [office, team] of groupedAgents()) {
-    if (!team.length) continue;
-    const group = document.createElement('optgroup');
-    group.label = officeOf(office).name;
-    group.append(...team.map((a) => artifactOption(a.def.id, a.def.name)));
-    if (office === cwd) agentSelect.prepend(group);
-    else agentSelect.append(group);
-  }
-  if (!agents.has(item.agentId)) agentSelect.prepend(artifactOption(item.agentId || '', t('artifacts.unknownAgent')));
-  agentSelect.value = item.agentId || '';
-  agentSelect.addEventListener('change', async () => {
-    await window.api.assignArtifact(item.key, { agentId: agentSelect.value });
-    loadArtifacts();
-  });
-
-  const officeLabel = document.createElement('label');
-  officeLabel.textContent = t('artifacts.office');
-  const officeSelect = document.createElement('select');
-  officeSelect.title = t('artifacts.officeChange');
-  officeSelect.append(...[...groupedAgents().keys()].map((office) => artifactOption(office, officeOf(office).name)));
-  officeSelect.value = cwd;
-  officeSelect.addEventListener('change', async () => {
-    await window.api.assignArtifact(item.key, { office: officeSelect.value });
-    artifactsEditing = null;
-    loadArtifacts();
-  });
-
-  agentLabel.append(agentSelect);
-  officeLabel.append(officeSelect);
-  box.append(agentLabel, officeLabel);
-  return box;
-}
-
-async function loadArtifacts() {
-  const cwd = artifactsCwd;
-  const list = document.getElementById('artifacts-list');
-  const none = document.getElementById('artifacts-none');
-  document.getElementById('artifacts-title').textContent = t('artifacts.officeTitle', { office: officeOf(cwd).name });
-  const seq = ++artifactsLoad;
-  const res = await window.api.officeArtifacts(cwd).catch(() => null);
-  if (seq !== artifactsLoad || artifactsCwd !== cwd || pageView.hidden === false) return;
-  const all = res?.items || [];
-  const items = all.filter((item) => artifactsKind === 'all' || item.kind === artifactsKind);
-  none.hidden = items.length > 0;
-  none.textContent = all.length ? t('artifacts.noneOfKind') : t('page.empty');
-  list.replaceChildren(
-    ...items.map((item) => {
-      const agent = agents.get(item.agentId);
-      const online = item.kind === 'online';
-      const wrap = document.createElement('div');
-      wrap.className = 'artifact-wrap';
-      const row = document.createElement('div');
-      row.className = `artifact-item ${item.kind}`;
-      row.title = online ? item.url : item.file;
-
-      const badge = document.createElement('span');
-      badge.className = `artifact-kind ${item.kind}`;
-      badge.textContent = online ? t('artifacts.online') : t('artifacts.local');
-      badge.title = online ? t('artifacts.onlineHint') : t('artifacts.localHint');
-
-      const owner = document.createElement('span');
-      owner.className = 'artifact-owner';
-      if (agent) {
-        const img = document.createElement('img');
-        img.className = 'artifact-avatar';
-        img.alt = '';
-        img.draggable = false;
-        img.src = agent.item.querySelector('.avatar img').src;
-        owner.append(img);
-      }
-      const ownerName = document.createElement('span');
-      ownerName.className = 'artifact-agent';
-      ownerName.textContent = agent ? agent.def.name : t('artifacts.unknownAgent');
-      owner.append(ownerName);
-      owner.title = t('artifacts.createdBy', { name: ownerName.textContent });
-
-      const name = document.createElement('span');
-      name.className = 'artifact-name';
-      name.textContent = item.name;
-      const when = document.createElement('span');
-      when.className = 'artifact-when';
-      when.textContent = item.at ? whenLabel(new Date(item.at).toISOString()) : '';
-
-      const edit = document.createElement('button');
-      edit.type = 'button';
-      edit.className = 'artifact-action';
-      edit.textContent = '⇄';
-      edit.title = t('artifacts.edit');
-      edit.setAttribute('aria-label', edit.title);
-      edit.setAttribute('aria-expanded', String(artifactsEditing === item.key));
-      edit.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        artifactsEditing = artifactsEditing === item.key ? null : item.key;
-        loadArtifacts();
-      });
-      row.append(badge, name, owner, when, edit);
-
-      if (!online) {
-        const folder = document.createElement('button');
-        folder.type = 'button';
-        folder.className = 'artifact-action';
-        folder.textContent = '📁';
-        folder.title = t('artifacts.openFolder');
-        folder.setAttribute('aria-label', folder.title);
-        folder.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          window.api.revealArtifactFile(item.key);
-        });
-        row.append(folder);
-      }
-
-      row.addEventListener('click', async () => {
-        if (online) return window.api.openExternal(item.url);
-        const opener = agent || groupedAgents().get(cwd)?.[0];
-        if (!opener) return;
-        pageAgent = opener.def.id;
-        pageOpening = true;
-        const opened = await window.api.openPage(opener.def.id, item.file);
-        if (opened?.error) {
-          pageAgent = null;
-          pageOpening = false;
-          loadArtifacts();
-        }
-      });
-      wrap.append(row);
-      if (artifactsEditing === item.key) wrap.append(artifactEditor(item, cwd));
-      return wrap;
-    }),
-  );
-}
-
-document.getElementById('page-back').addEventListener('click', () => {
-  pageAgent = null;
-  renderPage();
-});
-document.getElementById('page-reload').addEventListener('click', () => renderPage(true));
-document.getElementById('page-browser').addEventListener('click', () => {
-  const page = agents.get(pageAgent)?.page;
-  if (page) window.api.revealPage(page.url);
-});
-document.getElementById('page-close').addEventListener('click', () => {
-  const agent = agents.get(pageAgent);
-  if (agent?.page) {
-    delete agent.page;
-    window.api.closePage(agent.def.id);
-  }
-  pageAgent = null;
-  renderPage();
-});
 
 function terminalOptions() {
   return {
@@ -1413,6 +1150,18 @@ function toggleMenu(id, anchor) {
   stop.title = agent.running ? '' : t('menu.stopDisabled');
   const run = menuEl.querySelector('[data-action="run"]');
   run.hidden = !officeOf(agent.def.cwd).runScript;
+  // Items from extensions (Notes: "Notes…"), after "Current task".
+  const extItems = typeof ExtensionHost !== 'undefined' ? ExtensionHost.agentMenuItems(id) : [];
+  menuEl.querySelector('.menu-ext').replaceChildren(
+    ...extItems.map((item) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.setAttribute('role', 'menuitem');
+      b.textContent = item.label;
+      b._extRun = item.run;
+      return b;
+    }),
+  );
 
   menuEl.classList.remove('hidden');
   const r = anchor.getBoundingClientRect();
@@ -1436,7 +1185,7 @@ menuEl.addEventListener('click', (ev) => {
   closeMenu();
   if (btn.dataset.action === 'edit') openForm(id);
   else if (btn.dataset.action === 'task') openTaskForm(id);
-  else if (btn.dataset.action === 'notes') openNotes({ agentId: id });
+  else if (btn._extRun) btn._extRun(id);
   else if (btn.dataset.action === 'changes') openChanges(id);
   else if (btn.dataset.action === 'run') runAgentApp(id);
   else if (btn.dataset.action === 'stop') endShift(id);
@@ -1954,7 +1703,6 @@ form.addEventListener('submit', async (ev) => {
     def.appearance = Avatar.normalizeAppearance(def.appearance);
     agent.def = def;
     renderItem(agent);
-    refreshNotes();
     if (id === activeId) updateAway();
     closeForm();
     if (worktreeError) alert(t(`form.worktreeError.${worktreeError}`));
@@ -2611,7 +2359,6 @@ const sBounce = document.getElementById('s-bounce');
 const sNotify = document.getElementById('s-notify');
 const sLanguage = document.getElementById('s-language');
 const sVisibility = document.getElementById('s-visibility');
-const sNotesAccess = document.getElementById('s-notes-access');
 const sKeepAwake = document.getElementById('s-keep-awake');
 const sUpdateCheck = document.getElementById('s-update-check');
 const sWorktreeDefault = document.getElementById('s-worktree-default');
@@ -2649,7 +2396,6 @@ function fillSettingsForm(s) {
   sCustomCommand.value = s.customCommand;
   sProvider.value = s.defaultProvider;
   sVisibility.value = s.agentVisibility;
-  sNotesAccess.value = s.notesAccess;
   draftCwd = s.defaultCwd;
   sCwd.textContent = s.defaultCwd.startsWith('~') ? s.defaultCwd : tildify(s.defaultCwd);
   sCwd.title = s.defaultCwdPath || s.defaultCwd;
@@ -2717,7 +2463,6 @@ settingsForm.addEventListener('submit', async (ev) => {
       customCommand: sCustomCommand.value,
       defaultProvider: sProvider.value,
       agentVisibility: sVisibility.value,
-      notesAccess: sNotesAccess.value,
       defaultCwd: draftCwd,
       defaultModel: sModel.value,
       defaultEffort: sEffort.value,
@@ -3114,279 +2859,6 @@ function setBackgroundInert(on) {
   emptyEl.inert = on;
 }
 
-// ---------- Notas (uma lista por escritório, cada nota com quem escreveu) ----------
-// Aba Notas do painel do escritório: lista na esquerda, a nota aberta na direita.
-
-const NOTES_SAVE_DELAY_MS = 400;
-const notesEl = document.getElementById('notes');
-// Editor com Markdown colorido (vendor/notes-editor, CodeMirror). Tem value, setValue e scrollTop.
-const notesText = NotesEditor.create(document.getElementById('notes-text'), { onChange: onNotesInput });
-const notesListEl = document.getElementById('notes-list');
-
-let notesCwdOpen = null; // escritório com a aba aberta
-let notesSelected = null; // id da nota aberta
-let notesAuthor = null; // filtro: só as notas deste autor ('me' ou id do agente)
-let notesTimer = null;
-let notesDirty = false;
-
-const notesOfOffice = (cwd) => projectNotes[cwd] || [];
-const openNote = () => notesOfOffice(notesCwdOpen).find((n) => n.id === notesSelected) || null;
-const noteTitle = (note) => note.text.split('\n').find((l) => l.trim())?.replace(/^#+\s*/, '').trim() || t('notes.untitled');
-
-function noteAuthor(note) {
-  if (note.author === 'me') return { name: meName(), avatar: meAvatarSrc };
-  const agent = agents.get(note.author);
-  if (agent) return { name: agent.def.name, avatar: agent.item.querySelector('.avatar img').src };
-  return { name: note.authorName || '?', avatar: '' };
-}
-
-function flushNotes() {
-  clearTimeout(notesTimer);
-  if (!notesDirty) return;
-  notesDirty = false;
-  const note = openNote();
-  if (note) window.api.updateNote(notesCwdOpen, note.id, note.text);
-}
-
-// Saiu de uma nota nova sem escrever nada: ela some.
-function dropEmptyNote() {
-  const note = openNote();
-  if (!note || note.text.trim()) return;
-  projectNotes[notesCwdOpen] = notesOfOffice(notesCwdOpen).filter((n) => n !== note);
-  if (!projectNotes[notesCwdOpen].length) delete projectNotes[notesCwdOpen];
-  window.api.deleteNote(notesCwdOpen, note.id);
-  notesSelected = null;
-}
-
-function leaveNote() {
-  flushNotes();
-  if (notesCwdOpen) dropEmptyNote();
-}
-
-// Abre a aba Notas do escritório. Com agentId, só as notas daquele funcionário.
-function openNotes({ cwd, agentId } = {}) {
-  closeMenu();
-  const target = cwd || agents.get(agentId)?.def.cwd;
-  if (!target) return;
-  if (agentId !== undefined || notesCwdOpen !== target) notesAuthor = agentId || null;
-  OfficeHub.open(target, 'notes');
-}
-
-function mountNotes(container, cwd) {
-  if (notesEl.parentElement !== container) container.replaceChildren(notesEl);
-  notesEl.classList.remove('hidden');
-  // Já aberta neste escritório: só a lista se repinta, o editor fica como está.
-  if (notesCwdOpen === cwd) return renderNotes();
-  const want = notesSelected; // quem abriu pode ter escolhido a nota
-  leaveNote();
-  notesCwdOpen = cwd;
-  notesSelected = null;
-  const pick = notesOfOffice(cwd).some((n) => n.id === want) ? want : null;
-  if (pick && !visibleNotes().some((n) => n.id === pick)) notesAuthor = null;
-  selectNote(pick || visibleNotes()[0]?.id || null, { focus: false });
-}
-
-function closeNotes() {
-  if (!notesCwdOpen) return;
-  leaveNote();
-  notesCwdOpen = null;
-  notesSelected = null;
-  notesEl.classList.add('hidden');
-  hubPartsEl.append(notesEl);
-  layoutSidebar(); // um escritório vazio pode ter ficado sem nada
-}
-
-function visibleNotes() {
-  const list = [...notesOfOffice(notesCwdOpen)].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-  return notesAuthor ? list.filter((n) => n.author === notesAuthor) : list;
-}
-
-function selectNote(id, { focus = true } = {}) {
-  if (id !== notesSelected) leaveNote();
-  notesSelected = id;
-  const note = openNote();
-  notesText.setValue(note?.text || '');
-  notesText.setPlaceholder(t('notes.placeholder'));
-  notesText.scrollTop = 0;
-  renderNotes();
-  if (note && focus) {
-    notesText.focus();
-    notesText.toEnd();
-  }
-}
-
-// Mudou algo fora das notas (agente, escritório, idioma): o texto em edição não muda.
-function refreshNotes() {
-  if (notesCwdOpen) renderNotes();
-}
-
-function noteAvatar(note, cls) {
-  const who = noteAuthor(note);
-  if (who.avatar) {
-    const img = document.createElement('img');
-    img.className = cls;
-    img.alt = '';
-    img.draggable = false;
-    img.src = who.avatar;
-    img.title = who.name;
-    return img;
-  }
-  const letter = document.createElement('span');
-  letter.className = `${cls} letter`;
-  letter.textContent = who.name.slice(0, 1).toUpperCase();
-  letter.title = who.name;
-  return letter;
-}
-
-function renderNotes() {
-  const all = notesOfOffice(notesCwdOpen);
-  // Filtro por autor: uma bolinha para cada um que já escreveu aqui.
-  const authors = [...new Map(all.map((n) => [n.author, n])).values()];
-  if (notesAuthor && !authors.some((n) => n.author === notesAuthor) && !agents.has(notesAuthor)) notesAuthor = null;
-  const filter = document.getElementById('notes-authors');
-  const allBtn = document.createElement('button');
-  allBtn.type = 'button';
-  allBtn.className = 'notes-author all';
-  allBtn.textContent = t('notes.all');
-  allBtn.setAttribute('aria-pressed', String(!notesAuthor));
-  allBtn.addEventListener('click', () => setNotesAuthor(null));
-  filter.replaceChildren(
-    allBtn,
-    ...authors.map((n) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'notes-author';
-      b.setAttribute('aria-pressed', String(notesAuthor === n.author));
-      b.setAttribute('aria-label', t('notes.byAuthor', { name: noteAuthor(n).name }));
-      b.append(noteAvatar(n, 'notes-author-img'));
-      b.addEventListener('click', () => setNotesAuthor(notesAuthor === n.author ? null : n.author));
-      return b;
-    }),
-  );
-  filter.hidden = authors.length < 2 && !notesAuthor;
-
-  const list = visibleNotes();
-  notesListEl.replaceChildren(
-    ...list.map((note) => {
-      const li = document.createElement('li');
-      li.className = 'note-row';
-      li.dataset.id = note.id;
-      li.setAttribute('aria-selected', String(note.id === notesSelected));
-      const who = noteAuthor(note);
-      const text = document.createElement('div');
-      text.className = 'note-row-text';
-      const title = document.createElement('div');
-      title.className = 'note-row-title';
-      title.textContent = noteTitle(note);
-      const when = document.createElement('div');
-      when.className = 'note-row-when';
-      when.textContent = whenLabel(note.updatedAt);
-      text.append(title, when);
-      li.title = `${noteTitle(note)}\n${who.name}`;
-      li.append(noteAvatar(note, 'note-row-avatar'), text);
-      li.addEventListener('click', () => note.id !== notesSelected && selectNote(note.id));
-      return li;
-    }),
-  );
-  const none = document.getElementById('notes-none');
-  none.hidden = list.length > 0;
-  none.textContent = notesAuthor ? t('notes.noneBy', { name: noteAuthor({ author: notesAuthor }).name }) : t('notes.none');
-  document.getElementById('notes-new').textContent = `+ ${t('notes.new')}`;
-
-  const note = openNote();
-  const avatar = document.getElementById('notes-avatar');
-  avatar.hidden = !note || !noteAuthor(note).avatar;
-  if (note) {
-    avatar.src = noteAuthor(note).avatar;
-    avatar.title = noteAuthor(note).name;
-  }
-  document.getElementById('notes-title').textContent = note ? noteTitle(note) : '';
-  document.getElementById('notes-sub').textContent = note ? `· ${t('notes.createdWhen', { when: whenLabel(note.createdAt) })}` : '';
-  renderNoteOwner(note);
-  notesEl.classList.toggle('no-note', !note);
-  document.getElementById('notes-pick').hidden = !!note;
-}
-
-// Seletor do responsável: você e os agentes do escritório (e quem já era, se saiu ou é de outro).
-function renderNoteOwner(note) {
-  const select = document.getElementById('notes-owner');
-  if (!note) return select.replaceChildren();
-  const option = (value, label) => {
-    const o = document.createElement('option');
-    o.value = value;
-    o.textContent = label;
-    return o;
-  };
-  const team = [...agents.values()].filter((a) => a.def.cwd === notesCwdOpen);
-  const options = [option('me', meName()), ...team.map((a) => option(a.def.id, a.def.name))];
-  if (!options.some((o) => o.value === note.author)) options.push(option(note.author, noteAuthor(note).name));
-  select.replaceChildren(...options);
-  select.value = note.author;
-}
-
-document.getElementById('notes-owner').addEventListener('change', async (ev) => {
-  const note = openNote();
-  if (!note) return;
-  const cwd = notesCwdOpen;
-  const saved = await window.api.setNoteAuthor(cwd, note.id, ev.target.value);
-  if (saved) Object.assign(note, { author: saved.author, authorName: saved.authorName });
-  if (notesCwdOpen !== cwd) return;
-  // Com filtro por autor, a nota pode sair da lista: o filtro volta para todos.
-  if (notesAuthor && notesAuthor !== note.author) notesAuthor = null;
-  renderNotes();
-  if (typeof OfficeHub !== 'undefined') OfficeHub.relabel();
-});
-
-function setNotesAuthor(author) {
-  notesAuthor = author;
-  const list = visibleNotes();
-  if (!list.some((n) => n.id === notesSelected)) selectNote(list[0]?.id || null, { focus: false });
-  else renderNotes();
-}
-
-function onNotesInput() {
-  const note = openNote();
-  if (!note) return;
-  note.text = notesText.value;
-  note.updatedAt = new Date().toISOString();
-  notesDirty = true;
-  clearTimeout(notesTimer);
-  notesTimer = setTimeout(flushNotes, NOTES_SAVE_DELAY_MS);
-  // Só o título e a data da linha da nota mudam.
-  const li = notesListEl.querySelector(`[data-id="${CSS.escape(note.id)}"]`);
-  if (li) {
-    li.querySelector('.note-row-title').textContent = noteTitle(note);
-    li.querySelector('.note-row-when').textContent = whenLabel(note.updatedAt);
-  }
-  document.getElementById('notes-title').textContent = noteTitle(note);
-}
-
-document.getElementById('notes-new').addEventListener('click', async () => {
-  const cwd = notesCwdOpen;
-  if (!cwd) return;
-  leaveNote();
-  const note = await window.api.createNote(cwd, '');
-  if (!note || notesCwdOpen !== cwd) return;
-  (projectNotes[cwd] ||= []).unshift(note);
-  if (notesAuthor && notesAuthor !== 'me') notesAuthor = null;
-  notesSelected = null;
-  selectNote(note.id);
-});
-
-document.getElementById('notes-delete').addEventListener('click', () => {
-  const note = openNote();
-  if (!note) return;
-  if (note.text.trim() && !confirm(t('notes.confirmDelete', { title: noteTitle(note) }))) return;
-  clearTimeout(notesTimer);
-  notesDirty = false;
-  const cwd = notesCwdOpen;
-  projectNotes[cwd] = notesOfOffice(cwd).filter((n) => n !== note);
-  if (!projectNotes[cwd].length) delete projectNotes[cwd];
-  window.api.deleteNote(cwd, note.id);
-  notesSelected = null;
-  selectNote(visibleNotes()[0]?.id || null, { focus: false });
-});
-
 // Um agente trocou a tarefa atual (a dele ou de outro) pelo MCP.
 // Contratado ou editado pelo celular. O main manda o autostart do agente novo logo depois.
 window.api.onAgentAdded((def) => {
@@ -3401,7 +2873,6 @@ window.api.onAgentUpdated((def, needsRestart) => {
   def.appearance = Avatar.normalizeAppearance(def.appearance);
   agent.def = def;
   renderItem(agent);
-  refreshNotes();
   if (def.id === activeId) {
     updateAway();
     paintConvoBar();
@@ -3417,32 +2888,6 @@ window.api.onTaskChanged((id, task) => {
   if (id === activeId) updateAway();
 });
 
-// Um agente (ou o celular) mexeu nas notas de um escritório. A nota que você está
-// escrevendo fica com o seu texto; as outras vêm do main.
-window.api.onNotesChanged((target, list) => {
-  const cwd = target?.cwd;
-  if (!cwd) return;
-  const mine = notesCwdOpen === cwd && notesDirty ? openNote() : null;
-  const next = (list || []).map((n) => (mine && n.id === mine.id ? mine : n));
-  if (next.length) projectNotes[cwd] = next;
-  else delete projectNotes[cwd];
-  if (notesCwdOpen !== cwd) {
-    layoutSidebar(); // um escritório vazio pode passar a mostrar as notas
-    if (typeof OfficeHub !== 'undefined') OfficeHub.relabel();
-    return;
-  }
-  const note = openNote();
-  if (!note) return selectNote(visibleNotes()[0]?.id || null, { focus: false });
-  if (!mine && notesText.value !== note.text) {
-    const { scrollTop } = notesText;
-    notesText.setValue(note.text);
-    notesText.scrollTop = scrollTop;
-  }
-  renderNotes();
-});
-
-window.addEventListener('blur', flushNotes);
-window.addEventListener('beforeunload', flushNotes);
 
 // ---------- Atalhos ----------
 
@@ -4213,7 +3658,7 @@ updatesChangesBtn.addEventListener('click', () => updatesState?.url && window.ap
   await loadMe();
 
   const officeData = await window.api.listOffices();
-  ({ offices, order: officeOrder, notes: projectNotes } = officeData);
+  ({ offices, order: officeOrder } = officeData);
   missingFolders = new Set(await window.api.missingFolders());
   for (const def of await window.api.listAgents()) addAgent(def);
   for (const [id, kind] of Object.entries(await window.api.stuckAgents())) {

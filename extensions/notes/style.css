@@ -1,0 +1,531 @@
+/* Notes extension: the notes screen (list on the left, the open note on the right) and the box
+   on the office panel. .notes-head and .notes-heading come from the app (the memory panel uses
+   them too). */
+
+#notes {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+#notes-avatar[hidden] {
+  display: none;
+}
+
+#notes-avatar {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 7px;
+  background: #23252b;
+  image-rendering: pixelated;
+}
+
+#notes-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.notes-sub-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#notes-owner {
+  max-width: 180px;
+  padding: 1px 4px;
+  color: var(--text);
+  font-size: 12px;
+  background: var(--hover);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+
+#notes-owner:hover,
+#notes-owner:focus {
+  border-color: var(--accent);
+}
+
+#notes-sub {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.notes-autosave {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+#notes-text {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 0 16px 16px;
+  padding: 12px 14px;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--sidebar-bg);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+
+#notes-text:focus-within {
+  border-color: #3d414b;
+}
+
+#notes-text .cm-editor {
+  flex: 1;
+  min-height: 0;
+}
+
+.hub-note-avatar {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: 5px;
+  background: #23252b;
+  image-rendering: pixelated;
+}
+
+.hub-note-avatar[hidden] {
+  display: none;
+}
+
+/* ---------- Notas do escritório: lista na esquerda, nota aberta na direita ---------- */
+
+#notes {
+  flex-direction: row;
+}
+
+.notes-side {
+  width: 260px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+}
+
+.notes-side-head {
+  padding: 12px 12px 8px;
+}
+
+#notes-new {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 7px;
+}
+
+#notes-authors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 12px 8px;
+}
+
+#notes-authors[hidden] {
+  display: none;
+}
+
+.notes-author {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  min-width: 28px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.notes-author.all {
+  padding: 0 8px;
+}
+
+.notes-author:hover {
+  border-color: var(--muted);
+  color: var(--text);
+}
+
+.notes-author[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--active);
+  color: var(--text);
+}
+
+.notes-author-img {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  image-rendering: pixelated;
+}
+
+#notes-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0 8px 12px;
+  list-style: none;
+}
+
+.note-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.note-row:hover {
+  background: var(--hover);
+}
+
+.note-row[aria-selected='true'] {
+  background: var(--active);
+}
+
+.note-row-avatar,
+.notes-author-img.letter {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  background: #23252b;
+  image-rendering: pixelated;
+}
+
+.note-row-avatar.letter,
+.notes-author-img.letter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.notes-author-img.letter {
+  width: 22px;
+  height: 22px;
+}
+
+.note-row-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.note-row-title {
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.note-row-when {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+#notes-none {
+  margin: 4px 16px;
+}
+
+#notes-none[hidden],
+#notes-pick[hidden] {
+  display: none;
+}
+
+.notes-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+#notes.no-note .notes-head,
+#notes.no-note #notes-text,
+#notes.no-note #notes-view,
+#notes:not(.editing) #notes-text,
+#notes.editing #notes-view {
+  display: none;
+}
+
+#notes-pick {
+  margin: 24px 16px;
+}
+
+#notes-delete {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+#notes-delete:hover {
+  background: var(--hover);
+}
+
+#notes-mode {
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+}
+
+#notes-mode:hover {
+  background: var(--hover);
+}
+
+/* ---------- The note rendered (Markdown) ---------- */
+
+#notes-view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 0 16px 16px;
+  padding: 14px 22px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text);
+  background: var(--sidebar-bg);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  outline: none;
+  user-select: text;
+}
+
+.nt-md > :first-child {
+  margin-top: 0;
+}
+
+.nt-md > :last-child {
+  margin-bottom: 0;
+}
+
+.nt-md h1,
+.nt-md h2,
+.nt-md h3,
+.nt-md h4,
+.nt-md h5,
+.nt-md h6 {
+  margin: 1.2em 0 0.5em;
+  line-height: 1.3;
+  color: #f0f1f4;
+}
+
+.nt-md h1 {
+  font-size: 1.6em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--border);
+}
+
+.nt-md h2 {
+  font-size: 1.3em;
+  padding-bottom: 0.2em;
+  border-bottom: 1px solid var(--border);
+}
+
+.nt-md h3 {
+  font-size: 1.1em;
+}
+
+.nt-md h4,
+.nt-md h5,
+.nt-md h6 {
+  font-size: 1em;
+}
+
+.nt-md p,
+.nt-md ul,
+.nt-md ol,
+.nt-md blockquote,
+.nt-md pre,
+.nt-md table {
+  margin: 0 0 0.9em;
+}
+
+.nt-md ul,
+.nt-md ol {
+  padding-left: 1.6em;
+}
+
+.nt-md li > p {
+  margin: 0;
+}
+
+.nt-md li > ul,
+.nt-md li > ol {
+  margin: 0.15em 0 0.25em;
+}
+
+.nt-md li:has(> .md-task) {
+  list-style: none;
+  margin-left: -1.3em;
+}
+
+.md-task input {
+  margin: 0 6px 0 0;
+  vertical-align: -1px;
+  accent-color: var(--accent);
+}
+
+.nt-md strong {
+  color: #f0f1f4;
+}
+
+.nt-md a {
+  color: #7fb4ff;
+  text-decoration: none;
+}
+
+.nt-md a:hover {
+  text-decoration: underline;
+}
+
+.nt-md code {
+  padding: 1px 5px;
+  font-family: 'SF Mono', Menlo, monospace;
+  font-size: 0.88em;
+  color: #8fd6a9;
+  background: #22242a;
+  border-radius: 4px;
+}
+
+.nt-md pre {
+  padding: 10px 12px;
+  overflow-x: auto;
+  background: #101113;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+
+.nt-md pre code {
+  padding: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text);
+  background: none;
+}
+
+.nt-md blockquote {
+  padding: 0.1em 0 0.1em 1em;
+  color: #a3a7b1;
+  border-left: 3px solid #3a3f4b;
+}
+
+.nt-md hr {
+  margin: 1.4em 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.nt-md table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.nt-md th,
+.nt-md td {
+  padding: 6px 12px;
+  text-align: left;
+  vertical-align: top;
+  border: 1px solid var(--border);
+}
+
+.nt-md th {
+  font-weight: 600;
+  color: #f0f1f4;
+  background: #1e2024;
+}
+
+.nt-md tbody tr:nth-child(2n) td {
+  background: #17181b;
+}
+
+.nt-md del {
+  color: var(--muted);
+}
+
+@container (max-width: 560px) {
+  .notes-side {
+    width: 190px;
+  }
+}
+
+/* The notes fill the screen body edge to edge. */
+#ext-view .ext-view-body:has(> #notes) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+#notes {
+  flex: 1;
+  min-height: 0;
+}
+
+.nt-side-icon {
+  width: 16px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.nt-access {
+  padding: 12px 12px 16px;
+  border-top: 1px solid var(--border);
+  margin-top: 8px;
+}
+
+.nt-access label {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.nt-access select {
+  width: 100%;
+}
+
+.nt-access .hint {
+  font-size: 11px;
+  margin-top: 6px;
+}
+
+.hub-note-list li {
+  cursor: pointer;
+}
