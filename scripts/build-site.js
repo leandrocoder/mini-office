@@ -11,7 +11,7 @@ fs.rmSync(out, { recursive: true, force: true });
 fs.cpSync(path.join(root, 'docs'), out, { recursive: true });
 fs.mkdirSync(app, { recursive: true });
 
-// Só o carregador: a interface (src/remote/ui) o celular baixa do Mac depois de conectar.
+// Only the loader: the phone gets the UI from the computer after connecting (the Remote extension).
 const files = {
   'index.html': 'src/remote/index.html',
   'loader.js': 'src/remote/loader.js',

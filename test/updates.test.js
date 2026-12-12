@@ -46,8 +46,8 @@ test('changesUrl compares this build with main', () => {
 
 function appDir(build) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'updates-'));
-  fs.mkdirSync(path.join(dir, 'src', 'remote', 'ui'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'src', 'remote', 'ui', 'build.json'), JSON.stringify(build));
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'src', 'build.json'), JSON.stringify(build));
   return dir;
 }
 

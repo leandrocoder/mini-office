@@ -453,16 +453,27 @@ agent or the board.
 
 ## Mobile
 
-In **Settings → Mobile** you turn on phone access and a QR code shows up. Scan it with the camera and
-the page opens already paired, on Wi-Fi or 4G, with nothing to install on the Mac or the phone. On
-iPhone, **Share → Add to Home Screen** opens it like an app.
+Phone access is the **Remote** extension (official, in the
+[mini-office-extensions](https://github.com/leandrocoder/mini-office-extensions) repo): install it
+in **Extensions**, open its screen on the left bar, turn on **Allow access from my phone** and scan
+the QR code with the camera. The page opens already paired, on Wi-Fi or 4G, with nothing to install
+on the phone. On iPhone, **Share → Add to Home Screen** opens it like an app. Whoever had phone
+access on before it was an extension gets Remote installed on its own, with the same pairing (the
+phones already paired keep working).
 
-How it connects: GitHub Pages (`https://leandrocoder.github.io/mini-office/app/`, published by the
-`.github/workflows/pages.yml` workflow) only hosts the loader (`src/remote/index.html`, `loader.js`):
-it pairs and connects. The UI (`src/remote/ui`) ships inside the app and the phone downloads it from
-the Mac through the `/api/ui` route after connecting (`src/remote-ui.js`). The phone caches the UI
-and the Mac only sends it again when it changes, so the phone screen always matches the installed
-app, with no deploy wait. The build time and commit of the app show at the bottom of the side menu.
+What stays in the app and what is the extension's:
+
+- The app keeps the loader on GitHub Pages (`https://leandrocoder.github.io/mini-office/app/`,
+  `src/remote/`, published by `.github/workflows/pages.yml`): it pairs and connects, and paired
+  phones keep that address.
+- The app keeps the API the phone uses (`src/remote-api.js` and `remoteApi()` in `src/main.js`):
+  the agents, their screens, hiring and editing, files sent from the phone (`src/uploads.js`) and
+  the extensions' phone screens. Extensions reach the phones with `ctx.remote.*`.
+- Remote carries the connection (WebRTC through the PeerJS server, the token and its check),
+  the push notifications and the phone page's UI, which the phone downloads from the computer after
+  connecting. It passes the phone's requests to the app with `ctx.remote.request`, and the app tells
+  the phones what changed through `ctx.remote.serve`. See the extension's README for how it
+  connects and its security.
 
 On the phone the top screen is the office picked in the side menu (the button with three lines):
 who needs you first, then the team. The menu also lists every extension the computer runs. One with
@@ -471,15 +482,10 @@ phone downloads that file from the computer through `/api/extensions/ui`, so a n
 a phone screen without an app update. **Manage extensions** sets the order of the menu and adds
 extensions from a git repo. The extensions can also put shortcuts above the message box in an
 agent's chat.
-The QR code carries the Mac's id on the signaling server and the access token in the link's `#`,
-which never leaves the phone. The Mac (a hidden window, `src/remote-host`) and the phone meet on the
-public PeerJS server (`0.peerjs.com`) and open a direct WebRTC data channel, encrypted with DTLS.
-When the network doesn't allow a direct connection, the data goes encrypted through the PeerJS TURN
-relay. The API (`src/remote.js`) is the same as before, just over the data channel.
 
-Only the UI changed (`src/remote/ui`)? Just reinstall the app. The loader changed? Publish to Pages
-(push to `main`). If the `MoLoader` contract changes, bump `LOADER_VERSION` in `loader.js` and
-`MIN_LOADER` in `src/remote-ui.js`: the old loader shows "reload the page".
+The loader changed? Publish to Pages (push to `main`). If the `MoLoader` contract changes, bump
+`LOADER_VERSION` in `loader.js` and `MIN_LOADER` in Remote's `ui.js`: the old loader shows "reload
+the page".
 
 To test the page without publishing: `npm run build:site`, serve the `site/` folder on
 `http://localhost` (the microphone and WebCrypto need HTTPS or localhost) and open the app with
@@ -511,22 +517,7 @@ one: in Claude Code's "trust this folder?" the highlighted one is **No, exit**. 
 midway, the choice is canceled and the page tells you. Works with Claude Code menus (approval,
 questions, unnumbered menus) and Codex menus.
 
-Security:
-
-- The token never goes over the network. When the channel opens, the Mac sends a nonce, the phone
-  replies with an HMAC of the token over the nonces and the DTLS fingerprints of both ends, and the
-  Mac replies with its own HMAC. Without the token you can't get in, and the phone only sends
-  requests after checking the Mac's proof. If the signaling swapped the SDPs to sit in the middle,
-  the fingerprints seen on each side would be different and the proofs wouldn't match.
-- The token and the Mac's id are kept in
-  `~/Library/Application Support/mini-office/data/remote.json`. **Generate new code** swaps the
-  token and drops whoever was connected right away.
-- It depends on the free PeerJS servers for both ends to find each other (and on the relay when the
-  network blocks a direct connection). If they go down, the phone doesn't connect until they are
-  back.
-
-Limits: the page only gets alerts while it is open (no push notification with the phone locked) and
-needs the Mini Office window open on the Mac to start an agent that is out.
+The page needs the Mini Office window open on the computer to start an agent that is out.
 
 ## Current task
 
@@ -643,7 +634,6 @@ data/
   offices/<hash>/office.json  office name and description
   ui.json                     panel: hours worked, widths, open tab
   usage.json                  account usage
-  remote.json                 phone access token
   artifacts/<agentId>/        pages the agents generate (shown by the Artifacts extension)
   uploads/<agentId>/          files sent from the phone
   personas/<agentId>.md       "Other CLI" persona
@@ -792,10 +782,7 @@ reopens it), in a separate Terminal window:
 ./build-production.sh   # protected build
 ```
 
-The dev build doesn't protect the code and writes a `dev.json` into the app with the repo's
-`src/remote/ui` folder. The app reads the phone UI from there, so changing its `app.js` or
-`styles.css` only needs a page reload on the phone, no build. The production build doesn't have that
-file and only reads the UI bundled in the app.
+The dev build doesn't protect the code.
 
 Under the hood they call `npm run install:app` and `npm run install:app:production`.
 `npm run package` and `npm run package:production` only build the app into `dist/`
@@ -860,9 +847,8 @@ The code is proprietary (see `LICENSE`). `npm run package:production` protects t
 
 - **Bytecode**: the main process files (`src/*.js`) become V8 bytecode (`.jsc`, with `bytenode`),
   compiled by Electron itself. The app only ships the `.jsc` files and a stub that loads each one.
-- **Obfuscation**: renderer, preloads and the phone window are obfuscated (`javascript-obfuscator`).
-  The phone UI (`src/remote/ui/app.js`) is obfuscated in the app, and so is the loader on GitHub
-  Pages (`npm run build:site`).
+- **Obfuscation**: renderer and preload are obfuscated (`javascript-obfuscator`), and so is the
+  phone loader on GitHub Pages (`npm run build:site`).
 - **Electron Fuses**: doesn't run as Node (`ELECTRON_RUN_AS_NODE`), ignores `NODE_OPTIONS` and
   `--inspect`, only loads the app from `app.asar` and checks its digest on launch. If someone changes
   a byte of `app.asar`, the app doesn't open (`ASAR Integrity Violation`), even after re-signing.
@@ -877,7 +863,8 @@ certificate on every build the app keeps its identity, so macOS keeps the permis
 falls back to an ad-hoc signature, which changes every build and makes macOS ask again.
 
 At the end, the script opens the packaged app in a temporary profile (`MINI_OFFICE_SMOKE=<folder>`),
-checks that the window and the hidden phone window loaded without errors and fails the build if not.
+checks that the window and the official extensions (Remote included) loaded without errors and fails
+the build if not.
 `MINI_OFFICE_SKIP_SMOKE=1` skips this check. `update.sh` sets it, so updating doesnt run the UI test
 on the machine of whoever is updating.
 
@@ -972,7 +959,6 @@ The ⚙︎ at the top of the list (or `⌘,`) opens the app settings:
 - **Git**: whether new agents start on a separate branch, the worktrees folder (applies to new
   copies), the branch prefix (`mini-office/` by default; applies to new branches), opening PRs as
   drafts, and whether the app takes a checkpoint on every request and how many it keeps per agent.
-- **Mobile**: turns on phone access and shows the QR code.
 - **Alerts**: turns the Dock number, the bouncing icon and the system notification on or off. The 💬
   bubble on the avatar and the icon on the card always show.
 
@@ -995,7 +981,7 @@ Initial setting values (applies to whatever wasn't changed on the settings scree
 - `scripts/check-i18n.js`: checks that all languages have the same keys
 - `src/mcp.js`: minimal MCP server for the team tools
 - `src/updates.js`: checks `version.json` on GitHub Pages and tells the window when main is newer
-- `src/remote.js`, `src/remote-ui.js` and `src/remote/`: server, loader (`src/remote/`) and UI (`src/remote/ui`) for phone access
+- `src/remote-api.js` and `src/remote/`: the API the phone uses and the phone page's loader (the connection is the Remote extension's)
 - `src/tokens.js`, `src/checkpoints.js`, `src/triggers.js`, `src/search.js`: usage, checkpoints, GitHub triggers and history search
 - `src/runs.js`: tracked runs (card status and the `send_task` reply)
 - `src/extensions.js` and `src/renderer/extensions.js`: extension host (see [Extensions](#extensions))

@@ -2673,8 +2673,6 @@ const sPrDraft = document.getElementById('s-pr-draft');
 const sCheckpoints = document.getElementById('s-checkpoints');
 const sCheckpointsKeep = document.getElementById('s-checkpoints-keep');
 let draftWorktreeDir = ''; // '' = pasta padrão, dentro dos dados do app
-const sRemote = document.getElementById('s-remote');
-const remoteStatusEl = document.getElementById('remote-status');
 let draftCwd = null; // pasta escolhida no formulário (caminho absoluto ou com ~)
 
 function setSettings(next) {
@@ -2714,7 +2712,6 @@ function fillSettingsForm(s) {
   sBadge.checked = s.dockBadge;
   sBounce.checked = s.dockBounce;
   sNotify.checked = s.notifications;
-  sRemote.checked = s.remoteEnabled;
   sKeepAwake.checked = s.keepAwake;
   sUpdateCheck.checked = s.updateCheck;
   sWorktreeDefault.checked = s.worktreeDefault;
@@ -2736,7 +2733,6 @@ function openSettings() {
   closeMenu();
   fillSettingsForm(settings);
   showSettingsTab('general');
-  window.api.remoteStatus().then(renderRemoteStatus);
   openPage(settingsModal);
   sLanguage.focus();
 }
@@ -2780,7 +2776,6 @@ settingsForm.addEventListener('submit', async (ev) => {
       dockBadge: sBadge.checked,
       dockBounce: sBounce.checked,
       notifications: sNotify.checked,
-      remoteEnabled: sRemote.checked,
       keepAwake: sKeepAwake.checked,
       updateCheck: sUpdateCheck.checked,
       worktreeDefault: sWorktreeDefault.checked,
@@ -2794,44 +2789,6 @@ settingsForm.addEventListener('submit', async (ev) => {
   applyTerminalSettings();
   closeSettings();
 });
-
-// ---------- Acesso pelo celular ----------
-
-// Situação da conexão com o servidor de pareamento e o QR code.
-function renderRemoteStatus(status) {
-  const state = document.createElement('div');
-  state.className = 'remote-state';
-  if (status.signal === 'online') {
-    state.classList.add('on');
-    state.textContent = status.clients ? t('remote.onWithClients', { count: status.clients }) : t('remote.on');
-  } else if (status.signal === 'offline' || status.signal === 'idTaken') {
-    state.classList.add('error');
-    state.textContent = t(`remote.signal.${status.signal}`);
-  } else {
-    state.textContent = status.enabled ? t('remote.starting') : t('remote.off');
-  }
-  const links = document.createElement('div');
-  links.className = 'remote-links';
-  if (status.qr) {
-    const box = document.createElement('div');
-    box.className = 'remote-link';
-    const img = document.createElement('img');
-    img.src = status.qr;
-    img.alt = t('remote.qrAlt');
-    const addr = document.createElement('span');
-    addr.className = 'addr';
-    addr.textContent = status.page.replace(/^https?:\/\//, '');
-    box.append(img, addr);
-    links.append(box);
-  }
-  remoteStatusEl.replaceChildren(state, links);
-}
-
-// Liga e desliga na hora, para o QR code aparecer sem fechar os ajustes.
-async function saveRemoteSettings() {
-  setSettings(await window.api.saveSettings({ remoteEnabled: sRemote.checked }));
-}
-sRemote.addEventListener('change', saveRemoteSettings);
 
 // ---------- Ajustes: Git ----------
 
@@ -2848,15 +2805,6 @@ document.getElementById('s-worktree-pick').addEventListener('click', async () =>
 });
 document.getElementById('s-worktree-reset').addEventListener('click', () => paintWorktreeDir(''));
 sCheckpoints.addEventListener('change', () => (sCheckpointsKeep.disabled = !sCheckpoints.checked));
-
-window.api.onRemoteStatus((status) => {
-  if (!settingsModal.classList.contains('hidden')) renderRemoteStatus(status);
-});
-
-document.getElementById('s-remote-rotate').addEventListener('click', async () => {
-  if (!confirm(t('remote.rotateConfirm'))) return;
-  renderRemoteStatus(await window.api.rotateRemoteToken());
-});
 
 // Só preenche o formulário com os padrões; vale quando você salvar.
 document.getElementById('s-reset').addEventListener('click', () => fillSettingsForm(settings.defaults));

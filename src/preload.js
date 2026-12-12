@@ -135,9 +135,6 @@ contextBridge.exposeInMainWorld('api', {
   listCheckpoints: (id) => ipcRenderer.invoke('checkpoints:list', id),
   restoreCheckpoint: (id, checkpointId) => ipcRenderer.invoke('checkpoints:restore', id, checkpointId),
 
-  remoteStatus: () => ipcRenderer.invoke('remote:status'),
-  rotateRemoteToken: () => ipcRenderer.invoke('remote:rotate'),
-  onRemoteStatus: (cb) => ipcRenderer.on('remote:status', (_e, status) => cb(status)),
 
   sayToAgent: (id, text) => ipcRenderer.invoke('agents:say', id, text),
   extensions: {

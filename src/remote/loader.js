@@ -1,19 +1,21 @@
 /* global MoRtc */
-// Carregador da página do celular, publicado no GitHub Pages. Só pareia e conecta: conversa
-// com o Mini Office do Mac por WebRTC (src/remote/rtc.js), com o id do Mac e o token que
-// vieram no QR code (#h=...&k=...). O token nunca sai do celular: a autenticação é um HMAC
-// sobre os nonces e os fingerprints DTLS (ver src/remote.js).
+// Loader of the phone page, published on GitHub Pages. It only pairs and connects: it talks to
+// Mini Office on the computer over WebRTC (src/remote/rtc.js), with the computer's id and the
+// token that came in the QR code (#h=...&k=...). The token never leaves the phone: the
+// authentication is an HMAC over the nonces and the DTLS fingerprints (see hub.js of the Remote
+// extension, in the mini-office-extensions repo).
 //
-// A interface (src/remote/ui) vem do próprio Mac pela rota /api/ui depois de conectar, e
-// fica guardada no celular até o Mac mandar outra versão. Assim a tela do celular é sempre
-// a do app que está rodando no Mac, sem esperar deploy nem cache do Pages.
+// The UI comes from the computer itself through the /api/ui route after connecting (the Remote
+// extension's ui/ folder), and stays on the phone until the computer sends another version. So
+// the phone screen is always the one of the Remote extension installed there, without waiting
+// for a deploy or the Pages cache.
 //
-// A interface fala com o Mac por window.MoLoader (ver o fim deste arquivo).
+// The UI talks to the computer through window.MoLoader (see the end of this file).
 'use strict';
 
 (() => {
-  // Versão do contrato entre o carregador e a interface. Mudou o MoLoader de um jeito que
-  // a interface antiga ou nova não entende? Aumente aqui e o MIN_LOADER em src/remote-ui.js.
+  // Version of the contract between the loader and the UI. Changed MoLoader in a way the old or
+  // new UI doesnt understand? Bump it here and MIN_LOADER in ui.js of the Remote extension.
   const LOADER_VERSION = 1;
   // Trocado pela hora e pelo commit do build em scripts/build-site.js ("hora|commit").
   const SITE_BUILD = '__SITE_BUILD__';
@@ -25,7 +27,7 @@
 
   // Antes de a interface chegar não há textos traduzidos: estas telas ficam em inglês.
   const TEXT = {
-    pairHow: 'Open Mini Office on your computer, go to Settings > Mobile and scan the QR code.',
+    pairHow: 'Open Mini Office on your computer, open the Remote extension (install it from Extensions if it is not there) and scan the QR code.',
     pairExpired: 'This access code is no longer valid. Scan the QR code again.',
     connecting: 'Connecting to Mini Office…',
     unreachable: 'Mini Office is not reachable. Check that it is open on your computer with mobile access turned on. Trying again…',

@@ -71,7 +71,7 @@ function readGit(dir) {
 }
 
 async function localBuild(appDir) {
-  return readBuildFile(path.join(appDir, 'src', 'remote', 'ui', 'build.json')) || (await readGit(appDir));
+  return readBuildFile(path.join(appDir, 'src', 'build.json')) || (await readGit(appDir));
 }
 
 async function fetchRemote(fetchFn, url) {

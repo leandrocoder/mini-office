@@ -2603,57 +2603,6 @@ button.sb-item[aria-expanded='true'] {
   color: #ce9178;
 }
 
-/* ---------- Ajustes: acesso pelo celular ---------- */
-
-.remote-status {
-  margin-top: 12px;
-}
-
-.remote-state {
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.remote-state.on {
-  color: var(--ok);
-}
-
-.remote-state.error {
-  color: var(--accent);
-}
-
-.remote-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  margin-top: 10px;
-}
-
-.remote-link {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-}
-
-.remote-link img {
-  width: 170px;
-  height: 170px;
-  border-radius: 6px;
-  background: #fff;
-  image-rendering: pixelated;
-}
-
-.remote-link .addr {
-  font-family: Menlo, monospace;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-#s-remote-rotate {
-  margin-top: 10px;
-}
-
 /* ---------- Mudanças do agente (diff, commit, PR) ---------- */
 
 .changes-dialog {

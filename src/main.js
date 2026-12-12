@@ -41,12 +41,9 @@ const { createExtensionHost } = require('./extensions');
 const { createExtensionSources, OFFICIAL_REPO } = require('./extension-sources');
 const { ensureDeps } = require('./extension-deps');
 const { keysTo } = require('./menu');
-const remote = require('./remote');
+const { createRemoteApi } = require('./remote-api');
 const { createUploads } = require('./uploads');
-const { createRemoteUi } = require('./remote-ui');
-const { createPush } = require('./push');
 const { createUpdateChecker } = require('./updates');
-const QRCode = require('qrcode');
 const pages = require('./pages');
 
 // O protocolo das páginas locais precisa ser registrado antes do app ficar pronto.
@@ -115,7 +112,6 @@ const SETTINGS_DEFAULTS = {
   dockBadge: true,
   keepAwake: false, // não deixa o Mac dormir com tarefa recorrente ou gatilho ativo
   updateCheck: true, // checks version.json on GitHub Pages for a newer main (src/updates.js)
-  remoteEnabled: false, // acesso pelo celular
   checkpoints: true, // foto da pasta de trabalho a cada pedido
   checkpointsKeep: 40,
   worktreeDefault: false, // agentes novos já em branch separado
@@ -160,7 +156,8 @@ function cleanSettings(raw, base) {
   bool('notifications');
   bool('dockBounce');
   bool('dockBadge');
-  bool('remoteEnabled');
+  // Legacy: the phone access was in the app; the Remote extension reads it once (ctx.legacy).
+  if (raw.remoteEnabled === true) out.remoteEnabled = true;
   bool('keepAwake');
   bool('updateCheck');
   bool('checkpoints');
@@ -954,20 +951,9 @@ function requestAttention(agent, { kind, urgent, body }) {
   // 'critical' pula até o app ganhar foco; 'informational' pula uma vez.
   if (settings.dockBounce) app.dock?.bounce(urgent ? 'critical' : 'informational');
   if (settings.notifications) notify(id, agent.name, body, { approval: kind === 'approval' });
-  pushToPhones(agent, body);
-}
-
-// Push to the phones that turned on notifications in the phone page. Same rules as the system
-// notification (window in the back, no focus mode), but not tied to its setting: the phone
-// opted in on its own.
-let pushHub = null;
-const phonePush = () => (pushHub ||= createPush({ file: path.join(dataDir, 'push.json'), subject: new URL(REMOTE_PAGE_URL).origin }));
-
-function pushToPhones(agent, body) {
-  if (!settings.remoteEnabled || !phonePush().count()) return;
-  phonePush()
-    .notify({ title: agent.name, body, agentId: agent.id, tag: agent.id })
-    .catch((err) => console.warn('[push]', err.message));
+  // The extensions hear it too (the Remote extension pushes it to the phones). Same rules as the
+  // system notification (window in the back, no focus mode), but not tied to its setting.
+  extensionHost?.emit('alert', { agentId: id, title: agent.name, body, kind });
 }
 
 // O Electron de desenvolvimento só tem assinatura ad hoc, e o macOS recusa notificações dele
@@ -1625,7 +1611,7 @@ async function callPhoneExt(id, name, args) {
 
 // Something an extension tells its screens: the window, and the phone when one is connected.
 function phoneExtEvent(id, topic, payload) {
-  if (remoteHub?.clients()) remoteHub.broadcast('ext', { id, topic: String(topic), payload: payload ?? null });
+  remoteBroadcast('ext', { id, topic: String(topic), payload: payload ?? null });
 }
 
 // A request from an extension to an agent (a card started on the board). The run is followed:
@@ -1688,7 +1674,28 @@ const legacyNotes = {
     }
   },
 };
-const LEGACY = { tasks: legacyTasks, notes: legacyNotes, artifacts: { indexFile: () => path.join(dataDir, 'artifacts.json') } };
+// The phone access the app had before the Remote extension: it keeps the same pairing (token and
+// id) and the phones' notifications, then the app lets go.
+const legacyRemote = {
+  enabled: () => settings.remoteEnabled === true,
+  credentials: () => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(dataDir, 'remote.json'), 'utf8'));
+    } catch {
+      return null;
+    }
+  },
+  pushFile: () => path.join(dataDir, 'push.json'),
+  finish: () => {
+    fs.rmSync(path.join(dataDir, 'remote.json'), { force: true });
+    fs.rmSync(path.join(dataDir, 'push.json'), { force: true });
+    if ('remoteEnabled' in settings) {
+      delete settings.remoteEnabled;
+      saveSettings();
+    }
+  },
+};
+const LEGACY = { tasks: legacyTasks, notes: legacyNotes, artifacts: { indexFile: () => path.join(dataDir, 'artifacts.json') }, remote: legacyRemote };
 
 // What every extension gets in ctx besides the basics from extensions.js.
 function extensionServices(ext) {
@@ -1845,6 +1852,12 @@ function extensionServices(ext) {
         ext.disposers.push(() => own.get(String(name)) === fn && own.delete(String(name)));
       },
       broadcast: (topic, payload) => phoneExtEvent(ext.id, topic, payload),
+      // For the extension that carries the phone connection (Remote): it says how to reach the
+      // phones ({ clients(), broadcast(event, data) }) and passes their requests to the app's API.
+      serve: (link) => serveRemote(ext, link),
+      request: (method, pathname, body) => remoteDispatch(String(method), String(pathname), body),
+      // The pixel avatar script the phone page draws the agents with.
+      avatarScript: () => avatarScript(),
     },
     // Keep the computer awake while it is true (only with "Keep the computer awake" on).
     power: {
@@ -1886,7 +1899,7 @@ let extensionsReady = Promise.resolve(); // the first look at the official repo 
 const EXT_REFRESH_MS = 6 * 60 * 60 * 1000;
 const extensionsChanged = () => {
   send('ext:changed');
-  remoteHub?.broadcast('extensions'); // the phone reads its list of extensions again
+  remoteBroadcast('extensions'); // the phone reads its list of extensions again
 };
 
 // The app has no extensions of its own: the official ones come from their repo
@@ -1917,12 +1930,21 @@ async function startExtensions() {
   });
   await extensionHost.start();
   const refresh = () =>
-    extensionSources.refresh().then((r) => {
+    extensionSources.refresh().then(async (r) => {
       for (const e of r.errors) console.warn('[extensions] repo:', e.url || '', e.error, e.detail || '');
+      await installRemoteForOldUsers();
       return r;
     });
   extensionsReady = refresh();
   setInterval(refresh, EXT_REFRESH_MS);
+}
+
+// The phone access was in the app before the Remote extension: whoever had it on gets the
+// extension installed, which takes over the same pairing (ctx.legacy) and turns the setting off.
+async function installRemoteForOldUsers() {
+  if (!legacyRemote.enabled() || extensionHost.get('remote')) return;
+  const res = await extensionSources.installRecommended('remote');
+  if (res.error) console.warn('[extensions] could not install Remote for the phone access:', res.error, res.detail || '');
 }
 
 const withSource = (e) => ({ ...e, source: extensionSources?.info(e.id) || null });
@@ -2236,7 +2258,8 @@ function createWindow() {
 
   win.on('closed', () => {
     win = null;
-    closeRemoteWindow(); // senão a janela invisível segura o app aberto
+    // Hidden windows of extensions (the Remote extension's WebRTC) would keep the app open.
+    for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.destroy();
   });
 }
 
@@ -2256,7 +2279,6 @@ ipcMain.handle('settings:set', (_e, patch) => {
   updateBadge();
   updateKeepAwake();
   if (settings.language !== before) changeLanguage();
-  applyRemote();
   updates?.setEnabled(settings.updateCheck);
   return publicSettings();
 });
@@ -2442,7 +2464,6 @@ ipcMain.handle('settings:reset', () => {
     fs.rmSync(settingsFile, { force: true });
   } catch {}
   updateBadge();
-  applyRemote();
   return publicSettings();
 });
 
@@ -3186,29 +3207,44 @@ ipcMain.on('open:external', (_e, url) => {
   if (/^https?:\/\//.test(url)) shell.openExternal(url);
 });
 
-// ---------- Acesso pelo celular ----------
-// A página do celular fica no GitHub Pages e conversa com o Mac por WebRTC, pareada por QR
-// code (id do Mac no signaling + token). Uma janela invisível (src/remote-host) cuida do
-// WebRTC; a autenticação e a API ficam em src/remote.js. A página lê os agentes e a tela do
-// terminal de cada um e responde menus de aprovação e perguntas andando com as setas até a
-// opção escolhida: o Enter puro escolheria a opção marcada, que nem sempre é "Yes" (no
-// "confiar nesta pasta?" é "No, exit").
+// ---------- Phone access ----------
+// The connection to the phones (WebRTC, pairing by QR code, notifications and the phone page's
+// UI) is the Remote extension's. The app keeps the API the phone uses (src/remote-api.js and
+// remoteApi below): the agents, their terminal screens, answering menus and questions by walking
+// with the arrows to the option (a plain Enter would pick the marked one, which is not always
+// "Yes": in "trust this folder?" it is "No, exit"), and the extensions' phone screens. The
+// extension passes the requests in with ctx.remote.request and gives the app a link to the
+// phones with ctx.remote.serve, which the events below go through.
 
-const REMOTE_PAGE_URL = process.env.MINI_OFFICE_REMOTE_URL || 'https://leandrocoder.github.io/mini-office/app/';
+let remoteLink = null; // { ext, clients(), broadcast(event, data) } from ctx.remote.serve
 
-let remoteWin = null; // janela invisível do WebRTC
-let remoteSignal = 'off'; // 'off' | 'connecting' | 'online' | 'offline' | 'idTaken'
-let remoteCreds = null; // { token, hostId, signalToken }
-let remoteFile = null;
+function serveRemote(ext, link) {
+  if (!link || typeof link.clients !== 'function' || typeof link.broadcast !== 'function') throw new Error('serve needs clients() and broadcast()');
+  const mine = { ext: ext.id, clients: link.clients, broadcast: link.broadcast };
+  remoteLink = mine;
+  const stop = () => {
+    if (remoteLink === mine) remoteLink = null;
+  };
+  ext.disposers.push(stop);
+  return stop;
+}
 
-const hostSend = (channel, ...args) => {
-  if (remoteWin && !remoteWin.isDestroyed()) remoteWin.webContents.send(channel, ...args);
-};
-const remoteHub = remote.createRemote({
-  api: remoteApi(),
-  send: (key, text) => hostSend('rh:send', key, text),
-  drop: (key) => hostSend('rh:drop', key),
-});
+function remoteClients() {
+  try {
+    return remoteLink ? Number(remoteLink.clients()) || 0 : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function remoteBroadcast(event, data) {
+  if (!remoteClients()) return;
+  try {
+    remoteLink.broadcast(event, data ?? null);
+  } catch (err) {
+    console.warn(`[ext:${remoteLink?.ext}] remote broadcast`, err.message);
+  }
+}
 
 const KEYS = {
   enter: '\r',
@@ -3224,115 +3260,6 @@ const KEYS = {
 };
 const MENU_STEP_MS = 120; // tempo para a tela mostrar o cursor na opção nova
 
-function saveRemoteCreds() {
-  fs.mkdirSync(path.dirname(remoteFile), { recursive: true });
-  fs.writeFileSync(remoteFile, JSON.stringify(remoteCreds, null, 2), { mode: 0o600 });
-}
-
-function loadRemoteToken() {
-  remoteFile = path.join(dataDir, 'remote.json');
-  let saved = {};
-  try {
-    saved = JSON.parse(fs.readFileSync(remoteFile, 'utf8')) || {};
-  } catch {}
-  remoteCreds = {
-    token: saved.token || remote.newToken(),
-    hostId: /^[a-z0-9]{16,64}$/.test(saved.hostId || '') ? saved.hostId : `mo${remote.newId()}`,
-    signalToken: saved.signalToken || remote.newId(16),
-  };
-  if (JSON.stringify(saved) !== JSON.stringify(remoteCreds)) saveRemoteCreds();
-  remoteHub.setToken(remoteCreds.token);
-}
-
-function rotateRemoteToken() {
-  remoteCreds.token = remote.newToken();
-  saveRemoteCreds();
-  phonePush().clear(); // the old phones lose the notifications too
-  remoteHub.setToken(remoteCreds.token);
-}
-
-function remoteConfig() {
-  return { hostId: remoteCreds.hostId, signalToken: remoteCreds.signalToken };
-}
-
-function openRemoteWindow() {
-  remoteSignal = 'connecting';
-  remoteWin = new BrowserWindow({
-    show: false,
-    width: 320,
-    height: 240,
-    webPreferences: {
-      preload: path.join(__dirname, 'remote-host', 'preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      backgroundThrottling: false,
-    },
-  });
-  const w = remoteWin;
-  w.loadFile(path.join(__dirname, 'remote-host', 'index.html'));
-  // Se a janela cair, abre de novo (o celular reconecta sozinho).
-  w.webContents.on('render-process-gone', () => {
-    if (remoteWin === w) closeRemoteWindow();
-    setTimeout(applyRemote, 2000);
-  });
-  w.on('closed', () => {
-    if (remoteWin === w) {
-      remoteWin = null;
-      remoteHub.disconnectAll();
-    }
-  });
-}
-
-function closeRemoteWindow() {
-  const w = remoteWin;
-  remoteWin = null;
-  remoteHub.disconnectAll();
-  remoteSignal = 'off';
-  if (w && !w.isDestroyed()) w.destroy();
-}
-
-const fromRemoteWin = (e) => remoteWin && !remoteWin.isDestroyed() && e.sender === remoteWin.webContents;
-ipcMain.on('rh:ready', (e) => fromRemoteWin(e) && hostSend('rh:config', remoteConfig()));
-ipcMain.on('rh:status', async (e, status) => {
-  if (!fromRemoteWin(e)) return;
-  remoteSignal = String(status);
-  send('remote:status', await remoteStatus());
-});
-ipcMain.on('rh:open', (e, key, fps) => fromRemoteWin(e) && remoteHub.connect(String(key), fps || {}));
-ipcMain.on('rh:message', async (e, key, text) => {
-  if (!fromRemoteWin(e)) return;
-  const had = remoteHub.clients();
-  remoteHub.message(String(key), text);
-  if (remoteHub.clients() !== had) send('remote:status', await remoteStatus()); // um celular entrou
-});
-ipcMain.on('rh:close', async (e, key) => {
-  if (!fromRemoteWin(e)) return;
-  const had = remoteHub.clients();
-  remoteHub.disconnect(String(key));
-  if (remoteHub.clients() !== had) send('remote:status', await remoteStatus());
-});
-
-async function applyRemote() {
-  if (settings.remoteEnabled && !remoteWin && win) openRemoteWindow();
-  else if (!settings.remoteEnabled && remoteWin) closeRemoteWindow();
-  send('remote:status', await remoteStatus());
-}
-
-const remoteUrl = () => `${REMOTE_PAGE_URL}#h=${remoteCreds.hostId}&k=${remoteCreds.token}`;
-
-async function remoteStatus() {
-  const on = !!(settings.remoteEnabled && remoteWin);
-  const url = on ? remoteUrl() : null;
-  return {
-    enabled: settings.remoteEnabled,
-    signal: on ? remoteSignal : 'off',
-    clients: remoteHub.clients(),
-    page: REMOTE_PAGE_URL,
-    qr: url ? await QRCode.toDataURL(url, { margin: 1, width: 240 }) : null,
-  };
-}
-
 // Avisa o celular do que mudou; ele busca o resto. A tela de um agente muda muito:
 // no máximo um aviso a cada 250 ms por agente.
 let remoteAgentsTimer = null;
@@ -3340,7 +3267,7 @@ function remoteAgentsChanged() {
   if (remoteAgentsTimer) return;
   remoteAgentsTimer = setTimeout(() => {
     remoteAgentsTimer = null;
-    remoteHub.broadcast('agents');
+    remoteBroadcast('agents');
   }, 150);
 }
 
@@ -3351,13 +3278,13 @@ function remoteScreenChanged(id) {
     id,
     setTimeout(() => {
       screenTimers.delete(id);
-      remoteHub.broadcast('screen', { id });
+      remoteBroadcast('screen', { id });
     }, 250),
   );
 }
 
 function remoteNotify(channel, args) {
-  if (!remoteHub.clients()) return;
+  if (!remoteClients()) return;
   switch (channel) {
     case 'pty:data':
       return remoteScreenChanged(args[0]);
@@ -3426,8 +3353,18 @@ function ensureArtifactsDir(agent) {
 // Arquivos mandados pelo celular, uma pasta por agente (fora do projeto).
 let uploadsHub = null;
 const uploads = () => (uploadsHub ||= createUploads(path.join(dataDir, 'uploads')));
-// Interface da página do celular, que o carregador no GitHub Pages baixa daqui.
-const remoteUi = createRemoteUi();
+// The pixel avatar script, for the phone page (the Remote extension sends it with the page's UI).
+let avatarCache = null;
+function avatarScript() {
+  const file = path.join(__dirname, 'renderer', 'vendor', 'habblaud-avatar.js');
+  try {
+    const mtime = fs.statSync(file).mtimeMs;
+    if (avatarCache?.mtime !== mtime) avatarCache = { mtime, text: fs.readFileSync(file, 'utf8') };
+    return avatarCache.text;
+  } catch {
+    return '';
+  }
+}
 
 // Escritórios onde o celular pode contratar: os que existem no app e ainda têm a pasta.
 function phoneOffices() {
@@ -3456,18 +3393,6 @@ function remoteApi() {
   const runningAgent = (id) => (running.has(id) ? findAgent(id) : null);
   return {
     hello: () => ({ me: { name: me.name, appearance: me.appearance || null }, i18n: i18n.bundle() }),
-
-    ui: (body) => remoteUi.get(body),
-
-    // Phone notifications (Web Push). The phone sends its subscription after the user allows it.
-    pushInfo: (endpoint) => ({ publicKey: phonePush().publicKey(), subscribed: !!endpoint && phonePush().has(endpoint) }),
-    pushSubscribe: (sub) => (phonePush().subscribe(sub) ? { ok: true } : { error: 'failed' }),
-    pushUnsubscribe: (endpoint) => (phonePush().unsubscribe(endpoint), { ok: true }),
-    async pushTest(endpoint) {
-      if (!phonePush().has(endpoint)) return { error: 'notFound' };
-      const sent = await phonePush().notify({ title: 'Mini Office', body: t('remote.pushTestBody'), tag: 'test' }, { only: endpoint });
-      return sent ? { ok: true } : { error: 'failed' };
-    },
 
     state: () => ({
       me: { name: me.name, appearance: me.appearance || null },
@@ -3606,7 +3531,8 @@ function remoteApi() {
     // there (phone.js); the others show as "only on the computer".
     extensions: () => ({
       items: (extensionHost?.list() || [])
-        .filter((e) => e.valid && e.active)
+        // (not the one carrying the connection: the phone is already using it)
+        .filter((e) => e.valid && e.active && e.id !== remoteLink?.ext)
         .map((e) => ({
           id: e.id,
           name: e.name,
@@ -3631,11 +3557,10 @@ function remoteApi() {
   };
 }
 
-ipcMain.handle('remote:status', () => remoteStatus());
-ipcMain.handle('remote:rotate', async () => {
-  rotateRemoteToken();
-  return remoteStatus();
-});
+// The phone's requests (from the Remote extension, ctx.remote.request) -> { status, data }.
+let remoteDispatcher = null;
+const remoteDispatch = (method, pathname, body) => (remoteDispatcher ||= createRemoteApi(remoteApi()))(method, pathname, body);
+
 
 // ---------- Ciclo de vida ----------
 
@@ -3803,11 +3728,12 @@ function runSmoke() {
         if (!['add_task', 'list_tasks', 'update_task', 'move_task', 'delete_task', 'read_notes', 'edit_notes', 'open_page'].every((name) => mcpExtTools.some((tool) => tool.name === name))) {
           return finish('FAIL extensions: task or notes tools not in the MCP server');
         }
-        openRemoteWindow();
-        watch(remoteWin.webContents, 'remote');
-        await new Promise((r) => setTimeout(r, 2000));
-        const hostOk = await remoteWin.webContents.executeJavaScript(`typeof MoRtc === 'object' && typeof window.remoteHost === 'object'`);
-        if (!hostOk) return finish('FAIL remote window did not load');
+        // Remote (the phone access) is an extension too: it serves the app's API to the phones.
+        const remoteExt = extensionHost.list().find((e) => e.id === 'remote');
+        if (!remoteExt?.active || remoteExt.error) return finish(`FAIL remote not active ${remoteExt?.error || ''}`);
+        if (remoteLink?.ext !== 'remote') return finish('FAIL remote did not serve the phone link');
+        const hello = await remoteDispatch('GET', '/api/hello', {});
+        if (hello.status !== 200 || !hello.data?.i18n?.strings) return finish('FAIL remote API hello');
         finish(errors.length ? `FAIL ${errors.join(' | ')}` : 'OK');
       } catch (err) {
         finish(`FAIL ${err.message}`);
@@ -3851,10 +3777,8 @@ app.whenReady().then(async () => {
   handleExtensionProtocol();
   await startHookServer();
   loadAgents();
-  loadRemoteToken();
   await startExtensions();
   createWindow();
-  applyRemote();
   reportStoreProblems();
   refreshUsage();
   // Sem agente respondendo (o Codex nunca responde aqui), os números ficariam parados.
@@ -3865,8 +3789,9 @@ app.whenReady().then(async () => {
   setInterval(deliverReplies, 3000);
   startUpdateCheck();
   if (SMOKE) runSmoke();
+  // Not getAllWindows(): an extension's hidden window (Remote) is not the app's window.
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (!win || win.isDestroyed()) createWindow();
   });
 });
 
@@ -3890,5 +3815,4 @@ app.on('before-quit', () => {
   freezeOpenSessions();
   if (uiTimer) writeUi();
   killAll();
-  closeRemoteWindow();
 });

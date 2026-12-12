@@ -1,18 +1,19 @@
-// WebRTC entre o celular e o Mac, usado pelos dois lados: a página do celular e a janela
-// invisível do Mini Office (src/remote-host). Os dois se encontram no servidor público de
-// signaling do PeerJS (0.peerjs.com): cada um abre um WebSocket com um id e o servidor
-// repassa OFFER / ANSWER / CANDIDATE entre os ids. Depois disso a conversa é direta pelo
-// data channel (cifrado com DTLS), ou pelo relay TURN do PeerJS quando a rede não deixa.
+// WebRTC between the phone and the computer, used by both ends: this phone page and the Remote
+// extension's hidden window (remote/host/rtc.js in the mini-office-extensions repo, a copy that
+// must stay the same). Both meet on the public PeerJS signaling server (0.peerjs.com): each opens
+// a WebSocket with an id and the server passes OFFER / ANSWER / CANDIDATE between the ids. After
+// that they talk straight over the data channel (encrypted with DTLS), or over the PeerJS TURN
+// relay when the network doesnt allow it.
 //
-// Falamos o protocolo do PeerJS sem a biblioteca. O servidor só repassa mensagens no
-// formato do cliente dele (o SDP em payload.sdp.sdp, type 'data', um connectionId) e
-// fecha o socket de quem manda outra coisa.
+// It speaks the PeerJS protocol without the library. The server only passes messages in its
+// client's format (the SDP in payload.sdp.sdp, type 'data', a connectionId) and closes the socket
+// of whoever sends anything else.
 'use strict';
 
 (function () {
   const SIGNAL_SERVER = 'wss://0.peerjs.com/peerjs';
   const SIGNAL_KEY = 'peerjs';
-  const HEARTBEAT_MS = 5000; // o servidor esquece quem fica um minuto calado
+  const HEARTBEAT_MS = 5000; // the server forgets whoever stays quiet for a minute
 
   const ICE_SERVERS = [
     { urls: 'stun:stun.l.google.com:19302' },
@@ -24,8 +25,8 @@
   ];
 
   const CHANNEL = 'mini-office';
-  // Mensagens grandes (a tela de um agente) vão em pedaços: nem todo navegador aceita
-  // mensagens de mais de 64 KB no data channel.
+  // Big messages (an agent's screen) go in pieces: not every browser takes messages over
+  // 64 KB on the data channel.
   const CHUNK = 12000;
   const MAX_PARTS = 400;
 
@@ -47,16 +48,16 @@
     return { candidate: candidate.toJSON(), type: 'data', connectionId };
   }
 
-  // O fingerprint do certificado DTLS que o SDP anuncia. Os dois lados conferem os dois
-  // fingerprints na autenticação: se o signaling trocasse um SDP para ficar no meio, os
-  // fingerprints vistos pelo celular e pelo Mac não bateriam.
+  // The fingerprint of the DTLS certificate the SDP announces. Both ends check both
+  // fingerprints when authenticating: if the signaling swapped an SDP to sit in the middle, the
+  // fingerprints the phone and the computer see would not match.
   function fingerprint(sdp) {
     const m = String(sdp || '').match(/^a=fingerprint:(\S+) (\S+)/m);
     return m ? `${m[1].toLowerCase()} ${m[2].toUpperCase()}` : '';
   }
 
-  // Um id no servidor de signaling. Reconecta sozinho (mesmo id e token, que o servidor
-  // aceita de volta), guarda o que for mandado enquanto está fora e manda heartbeats.
+  // An id on the signaling server. It reconnects by itself (same id and token, which the server
+  // takes back), keeps what is sent while it is out and sends heartbeats.
   class SignalingClient {
     constructor(id, token) {
       this.id = id;
@@ -122,7 +123,7 @@
       }, HEARTBEAT_MS);
     }
 
-    // Tenta de novo agora (o celular voltou do fundo, por exemplo).
+    // Try again now (the phone came back from the background, for example).
     nudge() {
       if (this.ws || this.closed) return;
       clearTimeout(this.retry);
@@ -160,8 +161,8 @@
     }
   }
 
-  // Manda e recebe textos inteiros pelo data channel, cortando os grandes em pedaços.
-  // Um pedaço é ["~", id, índice, total, trecho]; o resto é a mensagem como veio.
+  // Sends and gets whole texts over the data channel, cutting the big ones in pieces.
+  // A piece is ["~", id, index, total, part]; anything else is the message as it came.
   function framer(channel, onText) {
     let seq = 0;
     const parts = new Map();
@@ -178,7 +179,7 @@
       if (!Number.isInteger(n) || n < 1 || n > MAX_PARTS || !Number.isInteger(i) || i < 0 || i >= n) return;
       let entry = parts.get(id);
       if (!entry) {
-        if (parts.size > 8) parts.clear(); // pedaços perdidos de um canal que caiu
+        if (parts.size > 8) parts.clear(); // lost pieces of a channel that went down
         entry = { got: 0, list: new Array(n) };
         parts.set(id, entry);
       }

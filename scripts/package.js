@@ -1,16 +1,15 @@
-// Gera o Mini Office.app em dist/ (no Linux, a pasta dist/Mini Office-linux-<arch>/ com o
-// executável mini-office). Com --production, o código vai protegido:
-// - processo principal (src/*.js) compilado em bytecode V8, sem o código-fonte;
-// - renderer, preloads e a janela do celular ofuscados;
-// - Electron Fuses: sem rodar como Node, sem NODE_OPTIONS nem --inspect, e o app só abre
-//   se o app.asar estiver intacto (o digest dele vai no binário);
+// Builds Mini Office.app in dist/ (on Linux, the folder dist/Mini Office-linux-<arch>/ with the
+// mini-office executable). With --production the code goes protected:
+// - main process (src/*.js) compiled to V8 bytecode, without the source;
+// - renderer and preload obfuscated;
+// - Electron Fuses: no running as Node, no NODE_OPTIONS nor --inspect, and the app only opens
+//   when app.asar is intact (its digest goes in the binary);
 // - signed at the end with a local self-signed certificate (no Developer ID yet).
-// Sem --production (build de dev) nada disso, a não ser a assinatura: o app lê a interface do
-// celular direto do src/remote/ui do repositório (ver dev.json abaixo e src/remote-ui.js).
-// Depois confere o app abrindo ele num perfil temporário (MINI_OFFICE_SMOKE).
+// Without --production (dev build) none of that, only the signing.
+// Then it checks the app by opening it in a temporary profile (MINI_OFFICE_SMOKE).
 // MINI_OFFICE_SKIP_SMOKE=1 skips that check: update.sh sets it, so an update doesnt run the UI
 // test on the machine of whoever is updating (the test is for whoever changes the code).
-// Uso: npm run package (dev) ou npm run package:production
+// Usage: npm run package (dev) or npm run package:production
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -25,20 +24,11 @@ const electronVersion = require('electron/package.json').version;
 const MAC = process.platform === 'darwin';
 const LINUX_BIN = 'mini-office';
 
-// Arquivos que rodam no navegador (renderer, preloads, janela invisível do celular).
-const OBFUSCATE = ['src/preload.js', 'src/renderer/renderer.js', 'src/renderer/office-room.js', 'src/renderer/office-hub.js', 'src/renderer/extensions.js', 'src/renderer/extension-store.js', 'src/remote-host/host.js', 'src/remote-host/preload.js', 'src/remote/rtc.js', 'src/remote/ui/app.js'];
-// Da página do celular, o app usa o rtc.js e a interface (src/remote/ui, que o celular
-// baixa do Mac). O carregador fica no GitHub Pages.
-const DROP = [
-  'src/remote/index.html',
-  'src/remote/loader.js',
-  'src/remote/loader.css',
-  'src/remote/manifest.webmanifest',
-  'src/remote/sw.js',
-  'src/remote/view.html',
-  'src/remote/icon-192.png',
-  'src/remote/icon-512.png',
-];
+// Files that run in the browser (renderer, preload).
+const OBFUSCATE = ['src/preload.js', 'src/renderer/renderer.js', 'src/renderer/office-room.js', 'src/renderer/office-hub.js', 'src/renderer/extensions.js', 'src/renderer/extension-store.js'];
+// The phone page's loader (src/remote) lives on GitHub Pages; the app doesnt use it (the phone
+// access is the Remote extension's).
+const DROP = ['src/remote'];
 
 const OBFUSCATOR_OPTIONS = {
   compact: true,
@@ -60,8 +50,8 @@ function obfuscate(file) {
   fs.writeFileSync(file, JavaScriptObfuscator.obfuscate(code, OBFUSCATOR_OPTIONS).getObfuscatedCode());
 }
 
-// Hora e commit do build, mostrados no fim da página do celular (ver src/remote-ui.js).
-function writeUiBuild(file) {
+// Time and commit of the build (src/build.json): the update check compares them with main.
+function writeBuildInfo(file) {
   let commit = '';
   let committedAt = ''; // commit date: the update check compares it with main (src/updates.js)
   try {
@@ -74,15 +64,11 @@ function writeUiBuild(file) {
 
 async function prepare({ buildPath }) {
   const at = (p) => path.join(buildPath, p);
-  for (const f of DROP) fs.rmSync(at(f), { force: true });
-  writeUiBuild(at('src/remote/ui/build.json'));
+  for (const f of DROP) fs.rmSync(at(f), { recursive: true, force: true });
+  writeBuildInfo(at('src/build.json'));
   // Where the app was built from: "Update available" runs update.sh in this repo (src/main.js).
   fs.writeFileSync(at('source.json'), JSON.stringify({ repo: root, production: PRODUCTION }));
-  if (!PRODUCTION) {
-    // Build de dev: diz ao app onde fica o repositório (só o build de dev tem este arquivo).
-    fs.writeFileSync(at('dev.json'), JSON.stringify({ uiDir: path.join(root, 'src', 'remote', 'ui') }));
-    return;
-  }
+  if (!PRODUCTION) return;
   for (const f of OBFUSCATE) obfuscate(at(f));
   const mainFiles = fs
     .readdirSync(at('src'))

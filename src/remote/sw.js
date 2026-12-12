@@ -23,7 +23,7 @@ self.addEventListener('fetch', (ev) => {
   );
 });
 
-// ---------- Notifications (Web Push from the desktop app, see src/push.js) ----------
+// ---------- Notifications (Web Push from the desktop app, see push.js of the Remote extension) ----------
 
 self.addEventListener('push', (ev) => {
   let data = {};

@@ -1,8 +1,8 @@
 #!/bin/bash
 # Builds and installs Mini Office in a separate Terminal window, so the build
 # keeps running even when the app (and the agent that started it) is closed.
-# This is the dev build: no code protection, and the phone UI is read straight from
-# src/remote/ui in this repo. For the protected build, use ./build-production.sh.
+# This is the dev build: no code protection. For the protected build, use
+# ./build-production.sh.
 #   ./build.sh               opens a new Terminal window and runs the dev build there
 #   ./build.sh --production  same, with the protected build (used by build-production.sh)
 #   ./build.sh --run [...]   runs the build in the current shell (used by that window)
