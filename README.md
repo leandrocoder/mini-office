@@ -477,7 +477,7 @@ What stays in the app and what is the extension's:
 
 On the phone the top screen is the office picked in the side menu (the button with three lines):
 who needs you first, then the team. The menu also lists every extension the computer runs. One with
-a `phone.js` opens its own screen there (Tasks, Notes, Artifacts and Workflows have one), and the
+a `phone.js` opens its own screen there (Tasks, Notes, Artifacts, Workflows and Code have one), and the
 phone downloads that file from the computer through `/api/extensions/ui`, so a new extension gets
 a phone screen without an app update. **Manage extensions** sets the order of the menu and adds
 extensions from a git repo. The extensions can also put shortcuts above the message box in an
