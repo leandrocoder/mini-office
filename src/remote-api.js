@@ -24,6 +24,11 @@ function routesFor(api) {
     ['POST', /^\/api\/extensions\/ui$/, (_m, b) => api.extUi(String(b.id || ''), String(b.have || ''))],
     ['POST', /^\/api\/extensions\/call$/, (_m, b) => api.extCall(String(b.id || ''), String(b.name || ''), Array.isArray(b.args) ? b.args : [])],
     ['POST', /^\/api\/extensions\/preview$/, (_m, b) => api.extPreview(String(b.repo || ''), String(b.branch || ''))],
+    // Managing the installed ones, like the Extensions screen on the computer.
+    ['POST', /^\/api\/extensions\/enable$/, (_m, b) => api.extEnable(String(b.id || ''), !!b.on)],
+    ['POST', /^\/api\/extensions\/uninstall$/, (_m, b) => api.extUninstall(String(b.id || ''))],
+    ['POST', /^\/api\/extensions\/update$/, (_m, b) => api.extUpdate(String(b.id || ''))],
+    ['POST', /^\/api\/extensions\/check$/, () => api.extCheck()],
     ['POST', /^\/api\/extensions\/install$/, (_m, b) => api.extInstall(String(b.repo || ''), Array.isArray(b.subdirs) ? b.subdirs.map(String) : [], String(b.branch || ''))],
   ];
 }

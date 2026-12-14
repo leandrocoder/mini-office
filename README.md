@@ -479,8 +479,10 @@ On the phone the top screen is the office picked in the side menu (the button wi
 who needs you first, then the team. The menu also lists every extension the computer runs. One with
 a `phone.js` opens its own screen there (Tasks, Notes, Artifacts, Workflows and Code have one), and the
 phone downloads that file from the computer through `/api/extensions/ui`, so a new extension gets
-a phone screen without an app update. **Manage extensions** sets the order of the menu and adds
-extensions from a git repo. The extensions can also put shortcuts above the message box in an
+a phone screen without an app update. **Manage extensions** sets the order of the menu, turns each
+installed extension on and off, updates and uninstalls it, checks the repos for updates and adds
+extensions from a git repo. Remote itself can only be updated from there (it carries the
+connection): the phone drops for a moment and comes back with the new version. The extensions can also put shortcuts above the message box in an
 agent's chat.
 
 The loader changed? Publish to Pages (push to `main`). If the `MoLoader` contract changes, bump

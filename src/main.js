@@ -1926,7 +1926,7 @@ async function startExtensions() {
     autoInstall: !!SMOKE,
     env: () => toolEnv(),
     lang: () => i18n.current(),
-    onChange: () => send('ext:changed'),
+    onChange: extensionsChanged, // also the phone: an update found, the check running or done
   });
   await extensionHost.start();
   const refresh = () =>
@@ -1948,6 +1948,38 @@ async function installRemoteForOldUsers() {
 }
 
 const withSource = (e) => ({ ...e, source: extensionSources?.info(e.id) || null });
+
+// Every installed extension with what the phone's Manage screen needs to turn it on and off,
+// update and uninstall it (the side menu uses items, only the running ones). self: the
+// one carrying the connection (Remote), which can only be updated from the phone.
+// store: the look at the repos (busy while it runs, checkedAt when it last ran).
+function phoneInstalledExtensions() {
+  const store = extensionSources?.status() || {};
+  return {
+    installed: (extensionHost?.list() || []).map((e) => {
+      const source = extensionSources?.info(e.id) || null;
+      return {
+        id: e.id,
+        name: e.name,
+        description: e.description,
+        version: e.version,
+        icon: e.icon,
+        iconData: extIconData(e),
+        phone: !!e.phone,
+        valid: e.valid,
+        enabled: e.enabled,
+        active: e.active,
+        error: e.error || null,
+        builtIn: !!e.builtIn,
+        official: !!source?.official,
+        fromRepo: !!source,
+        update: !!source?.update,
+        self: e.id === remoteLink?.ext,
+      };
+    }),
+    store: { busy: store.busy || null, checkedAt: store.checkedAt || null, error: store.error || null },
+  };
+}
 
 // The extension's icon file as a data URL for the phone (it has no mo-ext://). Small ones only.
 const EXT_ICON_TYPES = { svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
@@ -1981,11 +2013,12 @@ ipcMain.handle('ext:setEnabled', (_e, id, on) => extensionHost.setEnabled(id, !!
 ipcMain.handle('ext:setOption', (_e, id, place, on) => extensionHost.setOption(id, place, !!on));
 ipcMain.handle('ext:setBar', (_e, id, bar) => extensionHost.setBar(id, String(bar)));
 ipcMain.handle('ext:reload', (_e, id) => extensionHost.reload(id));
-ipcMain.handle('ext:uninstall', async (_e, id) => {
+async function uninstallExtension(id) {
   const res = await extensionHost.uninstall(id);
   if (!res?.error) extensionSources.forget(id);
   return res;
-});
+}
+ipcMain.handle('ext:uninstall', (_e, id) => uninstallExtension(id));
 ipcMain.handle('ext:install', async () => {
   const result = await dialog.showOpenDialog(win, { title: t('extensions.pickFolder'), properties: ['openDirectory'] });
   if (result.canceled || !result.filePaths[0]) return { canceled: true };
@@ -3530,6 +3563,7 @@ function remoteApi() {
     // The extensions in the phone's side menu: the ones running here. phone: it has a screen
     // there (phone.js); the others show as "only on the computer".
     extensions: () => ({
+      ...phoneInstalledExtensions(),
       items: (extensionHost?.list() || [])
         // (not the one carrying the connection: the phone is already using it)
         .filter((e) => e.valid && e.active && e.id !== remoteLink?.ext)
@@ -3543,6 +3577,30 @@ function remoteApi() {
           official: !!extensionSources?.info(e.id)?.official,
         })),
     }),
+    extEnable: (id, on) => {
+      if (!extensionHost?.get(id)) return null;
+      if (id === remoteLink?.ext) return { error: 'self' };
+      return extensionHost.setEnabled(id, on);
+    },
+    extUninstall: (id) => {
+      if (!extensionHost?.get(id)) return null;
+      if (id === remoteLink?.ext) return { error: 'self' };
+      return uninstallExtension(id);
+    },
+    // Updating Remote restarts it and drops the phones (they come back by themselves): answer first.
+    extUpdate: async (id) => {
+      if (!extensionHost?.get(id)) return null;
+      if (id !== remoteLink?.ext) return extensionSources.update(id);
+      if (!extensionSources.info(id)) return { error: 'notFromRepo' };
+      setTimeout(() => extensionSources.update(id).catch((err) => console.warn('[remote] update', err.message)), 300);
+      return { ok: true, restarting: true };
+    },
+    // The look runs in the background (it can update Remote itself, which drops the phones): the
+    // phone follows it through the 'extensions' event and store.busy.
+    extCheck: () => {
+      extensionSources.refresh().catch((err) => console.warn('[remote] check updates', err.message));
+      return { ok: true };
+    },
     // The screen of one extension. have: the hash the phone has, to skip sending it again.
     extUi(id, have) {
       const files = extensionHost?.phoneFiles(id);

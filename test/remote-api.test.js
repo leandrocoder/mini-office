@@ -22,6 +22,10 @@ function setup() {
     extensions: () => ({ items: [{ id: 'tasks', phone: true }] }),
     extUi: (id, have) => (id === 'tasks' ? (have === 'h1' ? { hash: 'h1' } : { hash: 'h1', files: { js: '', css: '', strings: {} } }) : { error: 'extOff' }),
     extCall: (id, name, args) => (calls.push(['extCall', id, name, args]), { value: args.length }),
+    extEnable: (id, on) => (calls.push(['extEnable', id, on]), id === 'remote' ? { error: 'self' } : { ok: true }),
+    extUninstall: (id) => (calls.push(['extUninstall', id]), id ? { ok: true } : null),
+    extUpdate: (id) => (calls.push(['extUpdate', id]), { ok: true }),
+    extCheck: () => (calls.push(['extCheck']), { ok: true }),
   };
   return { dispatch: createRemoteApi(api, { log: () => {} }), calls };
 }
@@ -73,5 +77,24 @@ test('extensions: list, phone screen and calls', async () => {
   assert.deepEqual(calls, [
     ['extCall', 'tasks', 'board', ['/p', 1]],
     ['extCall', 'tasks', 'x', []],
+  ]);
+});
+
+test('extension management routes pass the id and the switch', async () => {
+  const { dispatch, calls } = setup();
+  assert.equal((await dispatch('POST', '/api/extensions/enable', { id: 'tasks', on: 1 })).status, 200);
+  assert.deepEqual(await dispatch('POST', '/api/extensions/enable', { id: 'remote', on: false }), { status: 400, data: { error: 'self' } });
+  assert.equal((await dispatch('POST', '/api/extensions/uninstall', { id: 'notes' })).status, 200);
+  assert.equal((await dispatch('POST', '/api/extensions/uninstall', {})).status, 404);
+  assert.equal((await dispatch('POST', '/api/extensions/update', { id: 'mine' })).status, 200);
+  assert.equal((await dispatch('POST', '/api/extensions/check', {})).status, 200);
+  assert.equal((await dispatch('GET', '/api/extensions/check')).status, 405);
+  assert.deepEqual(calls, [
+    ['extEnable', 'tasks', true],
+    ['extEnable', 'remote', false],
+    ['extUninstall', 'notes'],
+    ['extUninstall', ''],
+    ['extUpdate', 'mine'],
+    ['extCheck'],
   ]);
 });
