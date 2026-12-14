@@ -890,14 +890,28 @@ const ExtensionHost = (() => {
         tokens: (n) => shortTokens(n),
         tildify: (p) => tildify(p),
         // The app's Markdown editor (colored source): { value, setValue(text),
-        // setPlaceholder(text), focus(), toEnd(), scrollTop }. opts: { onChange }.
-        markdownEditor: (node, opts) => NotesEditor.create(node, opts),
+        // setPlaceholder(text), focus(), toEnd(), scrollTop, openSearch(), closeSearch(),
+        // searchOpen }. opts: { onChange }. ⌘F / Ctrl+F opens find and replace.
+        markdownEditor: (node, opts) => NotesEditor.create(node, { phrases: searchPhrases(), ...opts }),
         // Markdown -> HTML (GitHub flavor). Text is escaped and raw HTML shows as text, so the
-        // result can go in innerHTML; links keep only http(s) and mailto.
-        markdown: (text) => NotesEditor.render(text),
+        // result can go in innerHTML; links keep only http(s) and mailto. opts: { tasks: true }
+        // enables the task checkboxes, each with data-task (see toggleTask).
+        markdown: (text, opts) => NotesEditor.render(text, opts),
+        // The text with the task at data-task checked or not; null if it is not there anymore.
+        toggleTask: (text, offset, done) => NotesEditor.toggleTask(text, offset, done),
       },
     };
   }
+
+  // The texts of the editor's find and replace panel (CodeMirror phrase keys).
+  const SEARCH_PHRASES = {
+    Find: 'find', Replace: 'replace', next: 'next', previous: 'previous', all: 'all',
+    'match case': 'matchCase', regexp: 'regexp', 'by word': 'byWord', replace: 'replaceOne',
+    'replace all': 'replaceAll', close: 'close', 'current match': 'currentMatch', 'on line': 'onLine',
+    'replaced match on line $': 'replacedOne', 'replaced $ matches': 'replacedAll',
+  };
+  const searchPhrases = () =>
+    Object.fromEntries(Object.entries(SEARCH_PHRASES).map(([k, key]) => [k, t(`editor.search.${key}`)]));
 
   function addNode(entry, node) {
     document.head.append(node);

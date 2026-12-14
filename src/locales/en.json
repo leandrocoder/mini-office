@@ -678,5 +678,20 @@
   "settings.restoreHint": "They reopen a few at a time, the one on screen first, so the app doesnt freeze. The others stay paused: open the agent and continue where it left off.",
   "store.recommended": "Recommended",
   "store.install": "Install",
-  "store.installing": "Installing…"
+  "store.installing": "Installing…",
+  "editor.search.find": "Find",
+  "editor.search.replace": "Replace",
+  "editor.search.next": "next",
+  "editor.search.previous": "previous",
+  "editor.search.all": "all",
+  "editor.search.matchCase": "match case",
+  "editor.search.regexp": "regexp",
+  "editor.search.byWord": "whole word",
+  "editor.search.replaceOne": "replace",
+  "editor.search.replaceAll": "replace all",
+  "editor.search.close": "close",
+  "editor.search.currentMatch": "current match",
+  "editor.search.onLine": "on line",
+  "editor.search.replacedOne": "replaced the match on line $",
+  "editor.search.replacedAll": "replaced $ matches"
 }

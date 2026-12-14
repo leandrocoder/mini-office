@@ -4,6 +4,7 @@ import { EditorState, Compartment } from '@codemirror/state';
 import { EditorView, keymap, placeholder, drawSelection } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { syntaxHighlighting, HighlightStyle } from '@codemirror/language';
+import { search, searchKeymap, openSearchPanel, closeSearchPanel, searchPanelOpen, highlightSelectionMatches } from '@codemirror/search';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { tags } from '@lezer/highlight';
 
@@ -44,12 +45,24 @@ const theme = EditorView.theme(
     '.cm-cursor': { borderLeftColor: 'var(--text)' },
     '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: '#3a3f4b !important' },
     '.cm-placeholder': { color: 'var(--muted)' },
+    // Find and replace (⌘F / Ctrl+F): the panel on top of the text.
+    '.cm-searchMatch': { backgroundColor: '#e8a07f40', outline: '1px solid #e8a07f80' },
+    '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: '#e8a07f80' },
+    '.cm-selectionMatch': { backgroundColor: '#ffffff14' },
+    '.cm-panels': { backgroundColor: 'var(--sidebar-bg, #17181b)', color: 'var(--text)', fontFamily: 'inherit' },
+    '.cm-panels.cm-panels-top': { borderBottom: '1px solid var(--border)', marginBottom: '8px' },
+    '.cm-panel.cm-search': { padding: '6px 8px', fontSize: '12px' },
+    '.cm-panel.cm-search input, .cm-panel.cm-search button, .cm-panel.cm-search label': { fontSize: '12px' },
+    '.cm-textfield': { backgroundColor: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--text)', borderRadius: '5px' },
+    '.cm-button': { backgroundImage: 'none', backgroundColor: '#2a2d33', border: '1px solid var(--border)', color: 'var(--text)', borderRadius: '5px' },
   },
   { dark: true },
 );
 
-// create(parent, { onChange }) -> { value, setValue(text), setPlaceholder(text), focus(), toEnd(), scrollTop }
-export function create(parent, { onChange } = {}) {
+// create(parent, { onChange, phrases }) -> { value, setValue(text), setPlaceholder(text), focus(),
+// toEnd(), scrollTop, openSearch(), closeSearch(), searchOpen }. phrases: the texts of the find
+// and replace panel in the app's language (CodeMirror's phrase keys: "Find", "Replace", "next"...).
+export function create(parent, { onChange, phrases } = {}) {
   const hint = new Compartment();
   let silent = false;
   const view = new EditorView({
@@ -59,7 +72,10 @@ export function create(parent, { onChange } = {}) {
       extensions: [
         history(),
         drawSelection(),
-        keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+        search({ top: true }),
+        highlightSelectionMatches(),
+        keymap.of([...defaultKeymap, ...searchKeymap, ...historyKeymap, indentWithTab]),
+        phrases ? EditorState.phrases.of(phrases) : [],
         markdown({ base: markdownLanguage }),
         syntaxHighlighting(highlight),
         EditorView.lineWrapping,
@@ -93,6 +109,20 @@ export function create(parent, { onChange } = {}) {
     toEnd() {
       view.dispatch({ selection: { anchor: view.state.doc.length } });
     },
+    // Find and replace panel. closeSearch() says whether it was open.
+    openSearch() {
+      view.focus();
+      openSearchPanel(view);
+    },
+    closeSearch() {
+      if (!searchPanelOpen(view.state)) return false;
+      closeSearchPanel(view);
+      view.focus();
+      return true;
+    },
+    get searchOpen() {
+      return searchPanelOpen(view.state);
+    },
     get scrollTop() {
       return view.scrollDOM.scrollTop;
     },
@@ -103,4 +133,4 @@ export function create(parent, { onChange } = {}) {
 }
 
 // render(text) -> safe HTML of the note, for showing it rendered.
-export { render } from './render.js';
+export { render, toggleTask } from './render.js';

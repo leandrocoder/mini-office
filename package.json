@@ -39,6 +39,7 @@
     "javascript-obfuscator": "^4.2.2"
   },
   "dependencies": {
+    "@codemirror/search": "^6.7.3",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-web-links": "^0.12.0",
     "@xterm/headless": "^6.0.0",

@@ -23,7 +23,9 @@ const children = (node) => {
   return list;
 };
 
-export function render(text) {
+// render(text, { tasks }): with tasks, the task list checkboxes are enabled and carry
+// data-task="<offset of the [ ] in the text>", so the page can toggle them (see toggleTask).
+export function render(text, { tasks = false } = {}) {
   const src = String(text || '');
   const tree = parser.parse(src);
   const slice = (from, to) => src.slice(from, to);
@@ -115,7 +117,8 @@ export function render(text) {
       case 'Task': {
         const marker = node.getChild('TaskMarker');
         const done = marker && /x/i.test(slice(marker.from, marker.to));
-        return `<label class="md-task"><input type="checkbox" disabled${done ? ' checked' : ''}> ${inner(node).trim()}</label>`;
+        const box = tasks && marker ? `data-task="${marker.from}"` : 'disabled';
+        return `<label class="md-task"><input type="checkbox" ${box}${done ? ' checked' : ''}> ${inner(node).trim()}</label>`;
       }
       case 'FencedCode':
       case 'CodeBlock':
@@ -158,4 +161,13 @@ export function render(text) {
   }
 
   return el(tree.topNode);
+}
+
+// toggleTask(text, offset, done) -> the text with the task marker at offset ("[ ]" or "[x]") set to
+// done, or null when there is no marker there anymore (the text changed meanwhile).
+export function toggleTask(text, offset, done) {
+  const src = String(text || '');
+  const at = Number(offset);
+  if (!Number.isInteger(at) || !/^\[[ xX]\]$/.test(src.slice(at, at + 3))) return null;
+  return src.slice(0, at + 1) + (done ? 'x' : ' ') + src.slice(at + 2);
 }

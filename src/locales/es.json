@@ -678,5 +678,20 @@
   "settings.restoreHint": "Se reabren de a pocas, primero la de la pantalla, para que la app no se trabe. Las demás quedan en pausa: abre el agente y continúa donde quedó.",
   "store.recommended": "Recomendadas",
   "store.install": "Instalar",
-  "store.installing": "Instalando…"
+  "store.installing": "Instalando…",
+  "editor.search.find": "Buscar",
+  "editor.search.replace": "Reemplazar",
+  "editor.search.next": "siguiente",
+  "editor.search.previous": "anterior",
+  "editor.search.all": "todos",
+  "editor.search.matchCase": "mayúsculas",
+  "editor.search.regexp": "regex",
+  "editor.search.byWord": "palabra completa",
+  "editor.search.replaceOne": "reemplazar",
+  "editor.search.replaceAll": "reemplazar todo",
+  "editor.search.close": "cerrar",
+  "editor.search.currentMatch": "resultado actual",
+  "editor.search.onLine": "en la línea",
+  "editor.search.replacedOne": "reemplazado el resultado en la línea $",
+  "editor.search.replacedAll": "$ resultados reemplazados"
 }

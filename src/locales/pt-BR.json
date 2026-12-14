@@ -678,5 +678,20 @@
   "settings.restoreHint": "Elas reabrem poucas por vez, a da tela primeiro, para o app não travar. As outras ficam pausadas: abra o funcionário e continue de onde parou.",
   "store.recommended": "Recomendadas",
   "store.install": "Instalar",
-  "store.installing": "Instalando…"
+  "store.installing": "Instalando…",
+  "editor.search.find": "Buscar",
+  "editor.search.replace": "Substituir",
+  "editor.search.next": "próximo",
+  "editor.search.previous": "anterior",
+  "editor.search.all": "todos",
+  "editor.search.matchCase": "maiúsculas",
+  "editor.search.regexp": "regex",
+  "editor.search.byWord": "palavra inteira",
+  "editor.search.replaceOne": "substituir",
+  "editor.search.replaceAll": "substituir tudo",
+  "editor.search.close": "fechar",
+  "editor.search.currentMatch": "resultado atual",
+  "editor.search.onLine": "na linha",
+  "editor.search.replacedOne": "substituído o resultado na linha $",
+  "editor.search.replacedAll": "$ resultados substituídos"
 }
