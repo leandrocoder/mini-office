@@ -5418,6 +5418,24 @@ canvas.confetti {
   font-weight: 600;
 }
 
+.os-window {
+  flex-shrink: 0;
+  padding: 2px 5px;
+  border-radius: 4px;
+  color: var(--muted);
+  opacity: 0;
+}
+
+.os-row:hover .os-window,
+.os-row.focus .os-window {
+  opacity: 1;
+}
+
+.os-window:hover {
+  color: var(--text);
+  background: #ffffff14;
+}
+
 .os-key {
   flex: none;
   min-width: 26px;

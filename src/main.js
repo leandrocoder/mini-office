@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Notification, powerSaveBlocker, protocol, net, safeStorage } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, screen, dialog, shell, Notification, powerSaveBlocker, protocol, net, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -29,6 +29,7 @@ const usageProbe = require('./usage-probe');
 const i18n = require('./i18n');
 const platform = require('./platform');
 const screens = require('./screens');
+const { OWN_KEYS, placeOf, savedWindows, isTerminalReply, createRestore } = require('./windows');
 const worktrees = require('./worktrees');
 const tokens = require('./tokens');
 const checkpoints = require('./checkpoints');
@@ -67,10 +68,10 @@ let projectNotes = {};
 // them to its own folder (ctx.legacy), then emptied. The app doesnt use them otherwise.
 let boards = {};
 let store = null;
-let win = null;
+const windows = new Map(); // webContents id -> { id, win, ui, viewing, ready, restored }: the app's windows
 const activity = new Map(); // agentId -> { emoji, text } enquanto trabalha
 const attention = new Map(); // agentId -> 'reply' | 'approval' | 'question': esperando você (Dock e ícone na lista)
-let viewingId = null; // agente aberto na interface
+const attached = new Map(); // agentId -> Set of window ids with its terminal; the first answers for it
 let hookPort = null;
 const hookToken = crypto.randomBytes(16).toString('hex');
 let usageState = {}; // perfil (.claude, .codex...) -> { provider, status, label, windows, updatedAt... }
@@ -248,7 +249,7 @@ function saveAgents() {
 // Arquivo ilegível vai para data/corrupt e o resto carrega; a pessoa precisa saber.
 function reportStoreProblems() {
   if (!store.problems.length) return;
-  dialog.showMessageBox(win, {
+  dialog.showMessageBox(mainWindow()?.win, {
     type: 'warning',
     message: t('store.recovered', { count: store.problems.length }),
     detail: t('store.recoveredDetail', { path: path.join(store.root, 'corrupt') }),
@@ -468,6 +469,7 @@ function hookSettings(agent) {
 let uiFile = null;
 let uiState = {};
 let uiTimer = null;
+let restore = createRestore([]); // conversations to reopen at launch
 
 function loadUi() {
   uiFile = path.join(dataDir, 'ui.json');
@@ -477,6 +479,7 @@ function loadUi() {
   } catch {
     uiState = {};
   }
+  restore = createRestore(uiState[OPEN_SESSIONS_KEY]);
 }
 
 function writeUi() {
@@ -515,12 +518,21 @@ function freezeOpenSessions() {
 }
 
 ipcMain.on('ui:load', (e) => {
-  e.returnValue = uiState;
+  const { windows: _saved, ...state } = uiState;
+  for (const key of OWN_KEYS) delete state[key];
+  e.returnValue = { ...state, ...(windows.get(e.sender.id)?.ui || {}) };
 });
 
 // O relógio muda a cada 10 s: junta as mudanças antes de gravar.
-ipcMain.on('ui:set', (_e, key, value) => {
+ipcMain.on('ui:set', (e, key, value) => {
   setUiValue(String(key), value);
+  const w = windows.get(e.sender.id);
+  if (!OWN_KEYS.has(key)) sendOthers(e.sender.id, 'ui:changed', key, value);
+  else if (w) {
+    if (value === null || value === undefined) delete w.ui[key];
+    else w.ui[key] = value;
+    saveWindows();
+  }
   if (!uiTimer) uiTimer = setTimeout(writeUi, 1000);
 });
 
@@ -768,7 +780,8 @@ function moveClaudeProject(from, to) {
 }
 
 // Retorna false se a pasta do agente não existe: ele não inicia em outro lugar.
-function startAgent(agent, cols, rows, { resume = false } = {}) {
+// owner: the window that started it and already shows its terminal. The others are told to open theirs.
+function startAgent(agent, cols, rows, { resume = false, owner = null } = {}) {
   if (running.has(agent.id)) return true;
   if (folderMissing(agent.cwd)) return false;
   const userShell = platform.defaultShell();
@@ -796,7 +809,7 @@ function startAgent(agent, cols, rows, { resume = false } = {}) {
   proc.onData((data) => {
     if (running.get(agent.id) === proc) screens.write(agent.id, data);
     if (custom) customState.get(agent.id) && (customState.get(agent.id).lastOutput = Date.now());
-    send('pty:data', agent.id, data);
+    send('pty:data', agent.id, data, screens.version(agent.id));
     if (startup === null) return;
     // A sequência pode vir partida entre dois pedaços da saída.
     startup = (startup + data).slice(-providers.CODEX_READY_MARK.length * 2);
@@ -818,6 +831,8 @@ function startAgent(agent, cols, rows, { resume = false } = {}) {
   });
 
   running.set(agent.id, proc);
+  if (owner !== null) attached.set(agent.id, new Set([owner, ...(attached.get(agent.id) || [])]));
+  sendOthers(owner, 'agent:started', agent.id);
   saveOpenSessions();
   background.baseline(agent.id, codex ? null : sessionFileOf(agent));
   sendBackground(agent.id);
@@ -911,16 +926,22 @@ function markSeen(id) {
   if (activity.get(id)?.key === 'calling') setActivity(id, seenActivity());
 }
 
-function windowFocused() {
-  return !!win && !win.isDestroyed() && win.isFocused();
+const focusedWindow = () => [...windows.values()].find((w) => w.win.isFocused()) || null;
+const windowFocused = () => !!focusedWindow();
+
+function showWindow(w) {
+  if (!w) return;
+  if (w.win.isMinimized()) w.win.restore();
+  w.win.show();
+  w.win.focus();
 }
 
+// Opens the agent in the window that already shows it, else in the one used last.
 function focusAgent(id) {
-  if (!win || win.isDestroyed()) return;
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
-  send('agent:focus', id);
+  const w = [...windows.values()].reverse().find((x) => x.viewing === id) || mainWindow();
+  if (!w) return;
+  showWindow(w);
+  sendTo(w.id, 'agent:focus', id);
 }
 
 // Modo foco: até essa hora, sem pulo no Dock nem notificação. Não é salvo: reabrir o app desliga.
@@ -929,6 +950,7 @@ let quietUntil = 0;
 ipcMain.handle('alerts:quiet', (_e, minutes) => {
   const n = Number(minutes);
   quietUntil = n > 0 ? Date.now() + Math.min(n, 24 * 60) * 60000 : 0;
+  send('alerts:quiet', quietUntil);
   return quietUntil;
 });
 ipcMain.handle('alerts:quietUntil', () => (Date.now() < quietUntil ? quietUntil : 0));
@@ -937,13 +959,15 @@ ipcMain.handle('alerts:quietUntil', () => (Date.now() < quietUntil ? quietUntil 
 function requestAttention(agent, { kind, urgent, body }) {
   const id = agent.id;
   // Você já está olhando para ele: não precisa avisar.
-  if (windowFocused() && viewingId === id) return;
+  if (focusedWindow()?.viewing === id) return;
   const already = attention.has(id);
   // Um pedido de aprovação vale mais que a resposta nova que já estava marcada.
   if (already && !(urgent && attention.get(id) === 'reply')) return;
   attention.set(id, kind);
   updateBadge();
-  send('agent:attention', id, kind);
+  const front = mainWindow();
+  for (const w of windows.values()) sendTo(w.id, 'agent:attention', id, kind, w === front); // one window plays the sound
+  remoteNotify('agent:attention', [id, kind]);
   if (already) return; // já avisou no Dock e na notificação
 
   if (windowFocused()) return; // com a janela na frente, basta a bolinha na lista
@@ -1427,7 +1451,7 @@ async function deliverReplies() {
 async function deliverToAgent(target, message) {
   if (folderMissing(target.cwd)) return { error: 'folderMissing' };
   const wasRunning = running.has(target.id);
-  if (!wasRunning) send('agent:autostart', target.id); // a interface cria o terminal e inicia
+  if (!wasRunning) sendMain('agent:autostart', target.id); // a interface cria o terminal e inicia
   if (!(await waitUntilReady(target.id))) return { error: 'notReady' };
   if (!wasRunning) await sleep(AFTER_READY_MS);
   if (waitingForUser.has(target.id)) return { error: 'waiting' };
@@ -1702,7 +1726,7 @@ function extensionServices(ext) {
   return {
     appVersion: app.getVersion(),
     send: (channel, payload) => {
-      if (win && !win.isDestroyed()) win.webContents.send('ext:event', ext.id, String(channel), payload);
+      for (const w of windows.values()) sendTo(w.id, 'ext:event', ext.id, String(channel), payload);
       phoneExtEvent(ext.id, channel, payload);
     },
     agents: {
@@ -1887,7 +1911,7 @@ function extensionServices(ext) {
     },
     // System notification, only when the window is not in front (the window shows it already).
     notify: (title, body) => {
-      if (win && !win.isDestroyed() && win.isFocused()) return;
+      if (windowFocused()) return;
       if (settings.notifications && Notification.isSupported()) new Notification({ title: String(title), body: String(body || '') }).show();
     },
   };
@@ -2019,8 +2043,8 @@ async function uninstallExtension(id) {
   return res;
 }
 ipcMain.handle('ext:uninstall', (_e, id) => uninstallExtension(id));
-ipcMain.handle('ext:install', async () => {
-  const result = await dialog.showOpenDialog(win, { title: t('extensions.pickFolder'), properties: ['openDirectory'] });
+ipcMain.handle('ext:install', async (e) => {
+  const result = await dialog.showOpenDialog(windowOf(e), { title: t('extensions.pickFolder'), properties: ['openDirectory'] });
   if (result.canceled || !result.filePaths[0]) return { canceled: true };
   return extensionHost.install(result.filePaths[0]);
 });
@@ -2243,10 +2267,16 @@ function windowChrome() {
   };
 }
 
-function createWindow() {
-  win = new BrowserWindow({
+// Each window is a whole interface of its own: it picks its office, its conversation and its
+// screens. The agents run here, in the main process, so closing or reloading a window doesnt
+// stop them: a window shows the terminal of a working agent from a snapshot (agents:attach).
+// ui: the window's own interface state (OWN_KEYS). restored: it was open when the app closed.
+function createWindow({ bounds = null, maximized = false, ui = {}, restored = false } = {}) {
+  const place = placeOf(bounds, screen.getAllDisplays());
+  const win = new BrowserWindow({
     width: 1300,
     height: 820,
+    ...(place || {}),
     minWidth: 700,
     minHeight: 400,
     backgroundColor: '#1a1b1e',
@@ -2259,6 +2289,10 @@ function createWindow() {
       sandbox: false,
     },
   });
+  const { id } = win.webContents;
+  const entry = { id, win, ui: { ...ui }, viewing: null, ready: false, restored };
+  windows.set(id, entry);
+  if (maximized) win.maximize();
 
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
@@ -2276,36 +2310,144 @@ function createWindow() {
     if (/^https?:\/\//i.test(e.url)) shell.openExternal(e.url);
   });
 
-  // Recarregar a janela (⌘R) recria a interface: encerra os processos
-  // para não deixar sessões do Claude rodando escondidas. Só o frame principal:
-  // o iframe do painel de páginas também carrega e não pode derrubar os agentes.
+  // Gone from the window (closed, or ⌘R building the interface again): its terminals too.
+  const detach = () => {
+    entry.viewing = null;
+    entry.ready = false;
+    for (const set of attached.values()) set.delete(id);
+    stopMemoryWatch(id);
+    viewingChanged();
+  };
   win.webContents.on('did-start-navigation', (e) => {
-    if (e.isMainFrame && !e.isSameDocument) killAll();
+    if (e.isMainFrame && !e.isSameDocument) detach();
   });
 
   // Voltou para a janela: o agente aberto já foi visto.
   win.on('focus', () => {
-    if (viewingId) markSeen(viewingId);
+    // The window used last goes to the end of the list (see mainWindow).
+    windows.delete(id);
+    windows.set(id, entry);
+    saveWindows();
+    if (entry.viewing) markSeen(entry.viewing);
     checkFolders();
   });
 
+  for (const event of ['resize', 'move', 'maximize', 'unmaximize']) win.on(event, saveWindows);
+
   win.on('closed', () => {
-    win = null;
+    windows.delete(id);
+    detach();
+    // The last window stays saved, to come back on the next launch.
+    if (windows.size) return saveWindows();
     // Hidden windows of extensions (the Remote extension's WebRTC) would keep the app open.
     for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.destroy();
   });
+  saveWindows();
+  return entry;
 }
 
+// The windows of the last launch, or the first one.
+function openSavedWindows() {
+  const saved = savedWindows(uiState.windows);
+  if (!saved.length) saved.push({ ui: ownUi() });
+  for (const w of saved) createWindow({ ...w, restored: true });
+}
+
+// The last values of the windows' own interface state (data/ui.json).
+const ownUi = () => Object.fromEntries([...OWN_KEYS].filter((key) => key in uiState).map((key) => [key, uiState[key]]));
+
+// Another window, a little below the one in use and like it. cwd: the office it opens on.
+function openNewWindow(from = mainWindow(), cwd = null) {
+  const ui = { ...(from ? from.ui : ownUi()) };
+  delete ui['ext-view'];
+  delete ui['side-pane'];
+  if (cwd) {
+    ui['current-office'] = cwd;
+    delete ui.lastActive;
+  }
+  const at = from?.win.getNormalBounds();
+  const bounds = at && { ...at, x: at.x + 28, y: at.y + 28 };
+  createWindow({ bounds, ui });
+}
+
+// In ui.json, in the order they were used (the last one opens in front). Not while quitting:
+// the windows close one by one then, and all of them have to come back.
+function saveWindows() {
+  if (quitting || !uiFile || !windows.size) return;
+  uiState.windows = [...windows.values()].map(({ win, ui }) => ({ bounds: win.getNormalBounds(), maximized: win.isMaximized(), ui }));
+  if (!uiTimer) uiTimer = setTimeout(writeUi, 1000);
+}
+
+// The window used last: it gets what only one window should do (start an agent, open a
+// conversation, play a sound). One still loading cant hear yet, so a ready one goes first.
+function mainWindow() {
+  const list = [...windows.values()].reverse();
+  return list.find((w) => w.ready) || list[0] || null;
+}
+
+const windowOf = (e) => BrowserWindow.fromWebContents(e.sender) || mainWindow()?.win;
+
+function sendTo(id, channel, ...args) {
+  const w = windows.get(id);
+  if (w && !w.win.isDestroyed()) w.win.webContents.send(channel, ...args);
+}
+
+// Every window, and the phones.
 function send(channel, ...args) {
-  if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
+  for (const id of windows.keys()) sendTo(id, channel, ...args);
   remoteNotify(channel, args);
+}
+
+function sendOthers(id, channel, ...args) {
+  for (const other of windows.keys()) if (other !== id) sendTo(other, channel, ...args);
+}
+
+function sendMain(channel, ...args) {
+  const w = mainWindow();
+  if (w) sendTo(w.id, channel, ...args);
+}
+
+// Like ipcMain.handle, for what changes the app's data: the window that asked paints the change
+// itself, and the others read the agents, the offices, you and the settings again.
+function handleShared(channel, fn) {
+  ipcMain.handle(channel, async (e, ...args) => {
+    const result = await fn(e, ...args);
+    sendOthers(e.sender.id, 'state:changed');
+    return result;
+  });
+}
+
+ipcMain.on('window:ready', (e) => {
+  const w = windows.get(e.sender.id);
+  if (!w) return;
+  w.ready = true;
+  viewingChanged();
+});
+ipcMain.on('window:new', (e, cwd) => openNewWindow(windows.get(e.sender.id), typeof cwd === 'string' ? cwd : null));
+
+// The system's menu: Electron's usual one, with New window. On the Mac, also in the Dock.
+function buildMenus() {
+  const newWindow = { label: t('menu.newWindow'), click: () => openNewWindow() };
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      ...(platform.isMac ? [{ role: 'appMenu' }] : []),
+      {
+        label: t('menu.file'),
+        submenu: [{ ...newWindow, accelerator: 'CmdOrCtrl+Shift+N' }, { type: 'separator' }, { role: platform.isMac ? 'close' : 'quit' }],
+      },
+      { role: 'editMenu' },
+      { role: 'viewMenu' },
+      { role: 'windowMenu' },
+    ]),
+  );
+  app.dock?.setMenu(Menu.buildFromTemplate([newWindow]));
 }
 
 // ---------- IPC ----------
 
 ipcMain.handle('settings:get', () => publicSettings());
 
-ipcMain.handle('settings:set', (_e, patch) => {
+handleShared('settings:set', (_e, patch) => {
   const before = settings.language;
   settings = cleanSettings(patch || {}, settings);
   saveSettings();
@@ -2345,7 +2487,8 @@ function updateSource() {
 
 // "Update available": asks first, then opens a terminal running update.sh (pull, npm install,
 // build.sh, which closes this app and reopens the new one).
-ipcMain.handle('updates:install', async () => {
+ipcMain.handle('updates:install', async (e) => {
+  const win = windowOf(e);
   const src = updateSource();
   const script = src && path.join(src.repo, 'update.sh');
   if (process.platform === 'win32' || !script || !fs.existsSync(script)) {
@@ -2477,7 +2620,7 @@ ipcMain.handle('git:repos', async (_e, dir) => {
 });
 
 ipcMain.handle('me:get', () => me);
-ipcMain.handle('me:update', (_e, { name, appearance }) => {
+handleShared('me:update', (_e, { name, appearance }) => {
   me = { name: String(name || '').trim().slice(0, 40), appearance };
   saveAgents();
   return me;
@@ -2486,10 +2629,11 @@ ipcMain.handle('me:update', (_e, { name, appearance }) => {
 function changeLanguage() {
   i18n.setLanguage(settings.language);
   send('i18n:changed', i18n.bundle());
+  buildMenus();
 }
 
 // Volta tudo para o config.json do projeto.
-ipcMain.handle('settings:reset', () => {
+handleShared('settings:reset', () => {
   const before = settings.language;
   settings = baseSettings();
   if (settings.language !== before) changeLanguage();
@@ -2510,8 +2654,8 @@ ipcMain.handle('app:about', () => ({
   version: app.getVersion(),
 }));
 
-ipcMain.handle('dialog:pickFolder', async (_e, defaultPath, title) => {
-  const result = await dialog.showOpenDialog(win, {
+ipcMain.handle('dialog:pickFolder', async (e, defaultPath, title) => {
+  const result = await dialog.showOpenDialog(windowOf(e), {
     title: title || t('dialog.pickFolder'),
     defaultPath,
     properties: ['openDirectory', 'createDirectory'],
@@ -2524,7 +2668,7 @@ ipcMain.handle('agents:list', () => agents.map(publicAgent));
 ipcMain.handle('offices:list', () => ({ offices, order: officeOrder }));
 
 // Atualiza só os campos enviados (nome, descrição, recolhido).
-ipcMain.handle('offices:update', (_e, cwd, patch) => {
+handleShared('offices:update', (_e, cwd, patch) => {
   const office = { name: path.basename(cwd), description: '', ...offices[cwd] };
   if (patch.name !== undefined) office.name = patch.name.trim() || path.basename(cwd);
   if (patch.description !== undefined) office.description = patch.description.trim();
@@ -2594,7 +2738,7 @@ ipcMain.handle('mcp:servers', (_e, cwd) => (typeof cwd === 'string' && cwd ? mcp
 
 // A pasta do escritório foi renomeada ou movida: passa os agentes, os dados do escritório
 // e o histórico do Claude Code para o caminho novo.
-ipcMain.handle('offices:relink', (_e, from, to) => {
+handleShared('offices:relink', (_e, from, to) => {
   if (!folderMissing(from)) return { error: 'notMissing' };
   if (typeof to !== 'string' || !path.isAbsolute(to) || folderMissing(to)) return { error: 'notFound' };
   const moved = agents.filter((a) => a.cwd === from);
@@ -2619,13 +2763,13 @@ ipcMain.handle('offices:relink', (_e, from, to) => {
   return { agents: moved.map(publicAgent), offices, order: officeOrder };
 });
 
-ipcMain.handle('offices:reorder', (_e, cwds) => {
+handleShared('offices:reorder', (_e, cwds) => {
   officeOrder = cwds.filter((c) => typeof c === 'string');
   saveAgents();
 });
 
 // Reordena os agentes conforme a lista de ids; quem não estiver nela mantém a posição relativa no fim.
-ipcMain.handle('agents:reorder', (_e, ids) => {
+handleShared('agents:reorder', (_e, ids) => {
   const pos = new Map(ids.map((id, i) => [id, i]));
   agents = agents
     .map((a, i) => ({ a, i }))
@@ -2636,7 +2780,7 @@ ipcMain.handle('agents:reorder', (_e, ids) => {
 
 ipcMain.handle('agents:codexModels', () => providers.codexModels(codexHomes()));
 
-ipcMain.handle('agents:create', (_e, def) => createAgent(def));
+handleShared('agents:create', (_e, def) => createAgent(def));
 
 async function createAgent({ name, cwd, profession, instructions, appearance, provider, model, effort, isolated, command, toolRules: rules, removeFromProject }) {
   const chosen = pick(provider, PROVIDERS) || 'claude';
@@ -2667,7 +2811,7 @@ async function createAgent({ name, cwd, profession, instructions, appearance, pr
 // Retorna a definição atualizada e se é preciso reiniciar a sessão
 // para as mudanças valerem.
 // O visual não exige reinício; nome, instruções, ferramenta, modelo e effort sim.
-ipcMain.handle('agents:update', (_e, id, patch) => updateAgent(id, patch));
+handleShared('agents:update', (_e, id, patch) => updateAgent(id, patch));
 
 async function updateAgent(id, patch) {
   const agent = findAgent(id);
@@ -2967,23 +3111,26 @@ function claudeProfileDirs() {
   });
 }
 
-let memoryWatch = { cwd: null, watchers: [], timer: null };
+const memoryWatches = new Map(); // window id -> { watchers, timer }
 
-function stopMemoryWatch() {
-  clearTimeout(memoryWatch.timer);
-  for (const w of memoryWatch.watchers) w.close();
-  memoryWatch = { cwd: null, watchers: [], timer: null };
+function stopMemoryWatch(windowId) {
+  const watch = memoryWatches.get(windowId);
+  if (!watch) return;
+  clearTimeout(watch.timer);
+  for (const w of watch.watchers) w.close();
+  memoryWatches.delete(windowId);
 }
 
 // Vigia a pasta de memória de cada perfil; se ela ainda não existe, a do projeto,
 // para perceber quando for criada. Avisa a tela uma vez por rajada de mudanças.
-function watchMemory(cwd) {
-  stopMemoryWatch();
+function watchMemory(windowId, cwd) {
+  stopMemoryWatch(windowId);
   if (!cwd) return;
-  memoryWatch.cwd = cwd;
+  const watch = { watchers: [], timer: null };
+  memoryWatches.set(windowId, watch);
   const changed = () => {
-    clearTimeout(memoryWatch.timer);
-    memoryWatch.timer = setTimeout(() => send('memory:changed', cwd), 300);
+    clearTimeout(watch.timer);
+    watch.timer = setTimeout(() => sendTo(windowId, 'memory:changed', cwd), 300);
   };
   for (const configDir of claudeProfileDirs()) {
     const dir = memory.memoryDir(configDir, cwd);
@@ -2991,7 +3138,7 @@ function watchMemory(cwd) {
       try {
         const w = fs.watch(target, changed);
         w.on('error', () => w.close());
-        memoryWatch.watchers.push(w);
+        watch.watchers.push(w);
         break;
       } catch {
         // não existe: tenta a pasta de cima
@@ -3009,7 +3156,7 @@ ipcMain.handle('memory:list', (_e, cwd) => {
   return result;
 });
 
-ipcMain.handle('memory:watch', (_e, cwd) => watchMemory(cwd ? String(cwd) : null));
+ipcMain.handle('memory:watch', (e, cwd) => watchMemory(e.sender.id, cwd ? String(cwd) : null));
 
 const deliveringTo = new Set(); // agents getting a request from an extension right now (a card)
 
@@ -3081,7 +3228,7 @@ function checkHours() {
       if (folderMissing(cwd)) continue;
       for (const a of here) {
         leaving.delete(a.id);
-        if (!running.has(a.id)) send('agent:autostart', a.id);
+        if (!running.has(a.id)) sendMain('agent:autostart', a.id);
       }
     } else if (mins >= end && h.closedOn !== today) {
       h.closedOn = today;
@@ -3133,14 +3280,14 @@ function setAgentTask(agent, task) {
   return agent.task;
 }
 
-ipcMain.handle('agents:setTask', (_e, id, task) => {
+handleShared('agents:setTask', (_e, id, task) => {
   const agent = findAgent(id);
   if (!agent) return null;
   setAgentTask(agent, task);
   return publicAgent(agent);
 });
 
-ipcMain.handle('agents:delete', async (_e, id) => {
+handleShared('agents:delete', async (_e, id) => {
   stopAgent(id);
   const leaving = findAgent(id);
   if (leaving?.worktree) await worktrees.remove(leaving.worktree); // com trabalho sem commit, fica
@@ -3187,10 +3334,26 @@ ipcMain.handle('agents:usage', (_e, id) => {
   return agent ? agentUsage(agent) : null;
 });
 
-ipcMain.handle('agents:start', async (_e, id, cols, rows, resume) => {
+ipcMain.handle('agents:start', async (e, id, cols, rows, resume) => {
   const agent = findAgent(id);
   if (!agent || !(await prepareWorktree(agent))) return false;
-  return startAgent(agent, cols, rows, { resume: !!resume });
+  // Another window started it first: this one shows the terminal that is already there.
+  if (running.has(id)) return 'running';
+  return startAgent(agent, cols, rows, { resume: !!resume, owner: e.sender.id });
+});
+
+// The terminal of a working agent, for a window that opens it now (see screens.snapshot).
+ipcMain.handle('agents:attach', (e, id) => {
+  if (!running.has(id)) return null;
+  if (!attached.has(id)) attached.set(id, new Set());
+  attached.get(id).add(e.sender.id);
+  return screens.snapshot(id);
+});
+
+// The conversations this window reopens at launch (see createRestore in windows.js).
+ipcMain.handle('sessions:claim', (e, active, office) => {
+  if (!windows.get(e.sender.id)?.restored) return [];
+  return restore.claim({ mode: settings.restoreSessions, active, office, officeOf: (id) => findAgent(id)?.cwd });
 });
 
 ipcMain.handle('folders:missing', () => checkFolders());
@@ -3208,32 +3371,54 @@ ipcMain.handle('agents:lastSession', (_e, id) => {
 });
 
 // Finalizar expediente: encerra a sessão do Claude, o agente continua na lista.
-ipcMain.handle('agents:stop', (_e, id) => stopAgent(id));
+ipcMain.handle('agents:stop', (e, id) => {
+  if (!running.has(id)) return;
+  stopAgent(id);
+  sendOthers(e.sender.id, 'agent:shiftEnded', id);
+});
 
-ipcMain.handle('agents:restart', async (_e, id, cols, rows) => {
+ipcMain.handle('agents:restart', async (e, id, cols, rows) => {
   const agent = findAgent(id);
   if (!agent || folderMissing(agent.cwd)) return false; // não derruba a sessão sem poder voltar
   if (!(await prepareWorktree(agent))) return false;
   stopAgent(id);
   // Reinício por mudança no agente: a conversa continua.
-  return startAgent(agent, cols, rows, { resume: true });
+  const started = startAgent(agent, cols, rows, { resume: true, owner: e.sender.id });
+  if (!started) sendOthers(e.sender.id, 'agent:shiftEnded', id);
+  return started;
 });
 
-ipcMain.on('agents:viewing', (_e, id) => {
-  viewingId = id || null;
-  if (viewingId && windowFocused()) markSeen(viewingId);
+ipcMain.on('agents:viewing', (e, id) => {
+  const w = windows.get(e.sender.id);
+  if (!w || w.viewing === (id || null)) return;
+  w.viewing = id || null;
+  if (w.viewing && w.win.isFocused()) markSeen(w.viewing);
+  viewingChanged();
 });
 
-ipcMain.on('pty:write', (_e, id, data) => {
+// A conversation on screen in two windows has one terminal size, the one of the window you are
+// using: each window hears which agents the others show.
+function viewingChanged() {
+  for (const w of windows.values()) {
+    sendTo(w.id, 'windows:viewing', [...windows.values()].filter((x) => x !== w && x.viewing).map((x) => x.viewing));
+  }
+}
+
+ipcMain.on('pty:write', (e, id, data) => {
+  if (isTerminalReply(data)) {
+    const [first] = attached.get(id) || [];
+    if (first !== undefined && first !== e.sender.id) return;
+  }
   noteTyping(id, data);
   running.get(id)?.write(data);
   if (/\r$/.test(data) && data[0] !== '\x1b') customTurnStarted(id, '');
 });
 
-ipcMain.on('pty:resize', (_e, id, cols, rows) => {
+ipcMain.on('pty:resize', (e, id, cols, rows) => {
   if (!(cols > 0 && rows > 0) || !running.has(id)) return;
   running.get(id).resize(cols, rows);
   screens.resize(id, cols, rows);
+  sendOthers(e.sender.id, 'pty:size', id, cols, rows);
 });
 
 ipcMain.on('open:external', (_e, url) => {
@@ -3478,7 +3663,7 @@ function remoteApi() {
       if (!agent) return null;
       const text = cleanTask(rawText);
       if (!text) return { error: 'empty' };
-      if (!running.has(id) && !win) return { error: 'noWindow' };
+      if (!running.has(id) && !mainWindow()) return { error: 'noWindow' };
       if (deliveringTo.has(id)) return { error: 'busy' };
       deliveringTo.add(id);
       try {
@@ -3502,10 +3687,10 @@ function remoteApi() {
       if (!agent) return null;
       if (running.has(id)) return { ok: true };
       if (folderMissing(agent.cwd)) return { error: 'folderMissing' };
-      if (!win) return { error: 'noWindow' };
+      if (!mainWindow()) return { error: 'noWindow' };
       // Não espera o agente ficar pronto: uma pergunta na abertura (confiar na pasta)
       // segura o início, e o celular precisa ver a tela para responder.
-      send('agent:autostart', id, { resume });
+      sendMain('agent:autostart', id, { resume });
       for (let i = 0; i < 30 && !running.has(id); i++) await sleep(100);
       return running.has(id) ? { ok: true } : { error: 'notReady' };
     },
@@ -3541,10 +3726,10 @@ function remoteApi() {
       if (!phoneOffices().includes(cwd)) return { error: 'noOffice' };
       const fields = phoneAgentFields(body);
       if (!fields.name) return { error: 'noName' };
-      if (!win) return { error: 'noWindow' };
+      if (!mainWindow()) return { error: 'noWindow' };
       const def = await createAgent({ ...fields, cwd, isolated: !!settings.worktreeDefault });
       send('agent:added', def);
-      send('agent:autostart', def.id);
+      sendMain('agent:autostart', def.id);
       remoteAgentsChanged();
       return { ok: true, id: def.id };
     },
@@ -3555,7 +3740,9 @@ function remoteApi() {
       const fields = phoneAgentFields(body);
       if (!fields.name) return { error: 'noName' };
       const result = await updateAgent(id, fields);
-      send('agent:updated', result.agent, result.needsRestart);
+      // Every window shows the change; one of them restarts the agent.
+      const front = mainWindow();
+      for (const w of windows.values()) sendTo(w.id, 'agent:updated', result.agent, result.needsRestart && w === front);
       remoteAgentsChanged();
       return { ok: true, restarted: result.needsRestart };
     },
@@ -3623,6 +3810,7 @@ const remoteDispatch = (method, pathname, body) => (remoteDispatcher ||= createR
 // ---------- Ciclo de vida ----------
 
 function runSmoke() {
+  const { win } = mainWindow();
   const errors = [];
   const watch = (wc, label) =>
     wc.on('console-message', (e) => {
@@ -3836,7 +4024,8 @@ app.whenReady().then(async () => {
   await startHookServer();
   loadAgents();
   await startExtensions();
-  createWindow();
+  buildMenus();
+  openSavedWindows();
   reportStoreProblems();
   refreshUsage();
   // Sem agente respondendo (o Codex nunca responde aqui), os números ficariam parados.
@@ -3849,19 +4038,14 @@ app.whenReady().then(async () => {
   if (SMOKE) runSmoke();
   // Not getAllWindows(): an extension's hidden window (Remote) is not the app's window.
   app.on('activate', () => {
-    if (!win || win.isDestroyed()) createWindow();
+    if (!windows.size) openSavedWindows();
   });
 });
 
 // kill -TERM (update.sh, scripts/linux/install.sh): quit normally, saving the state.
 process.on('SIGTERM', () => app.quit());
 
-app.on('second-instance', () => {
-  if (!win || win.isDestroyed()) return;
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
-});
+app.on('second-instance', () => showWindow(mainWindow()));
 
 app.on('window-all-closed', () => {
   freezeOpenSessions();

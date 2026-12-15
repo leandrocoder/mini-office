@@ -3,6 +3,7 @@
 // menu de opções aberto) para o acesso pelo celular. Recebe a mesma saída e o mesmo
 // tamanho do PTY, então as linhas quebram no mesmo lugar.
 const { Terminal } = require('@xterm/headless');
+const { SerializeAddon } = require('@xterm/addon-serialize');
 const { parseMenu } = require('./menu');
 
 const SCROLLBACK = 2000;
@@ -11,7 +12,9 @@ const screens = new Map(); // agentId -> { term, version }
 function open(id, cols, rows) {
   close(id);
   const term = new Terminal({ cols, rows, scrollback: SCROLLBACK, allowProposedApi: true });
-  screens.set(id, { term, version: 0 });
+  const serializer = new SerializeAddon();
+  term.loadAddon(serializer);
+  screens.set(id, { term, serializer, version: 0 });
 }
 
 function write(id, data) {
@@ -35,6 +38,21 @@ function close(id) {
 function settled(id) {
   const s = screens.get(id);
   return s ? new Promise((resolve) => s.term.write('', resolve)) : Promise.resolve();
+}
+
+// The whole terminal as text that draws it again, for a window that opens the agent while it is
+// already working. version: the output in it (each write counts one); what comes after is not.
+function snapshot(id) {
+  const s = screens.get(id);
+  if (!s) return Promise.resolve(null);
+  const at = s.version;
+  return new Promise((resolve) => {
+    // The callback runs right after the output of before, ahead of any write that came later.
+    s.term.write('', () => {
+      if (screens.get(id) !== s) return resolve(null);
+      resolve({ data: s.serializer.serialize(), version: at, cols: s.term.cols, rows: s.term.rows });
+    });
+  });
 }
 
 function lineText(buffer, i) {
@@ -76,4 +94,4 @@ const menu = (id) => parseMenu(viewport(id));
 
 const version = (id) => screens.get(id)?.version ?? 0;
 
-module.exports = { open, write, resize, close, settled, text, viewport, menu, version };
+module.exports = { open, write, resize, close, settled, snapshot, text, viewport, menu, version };

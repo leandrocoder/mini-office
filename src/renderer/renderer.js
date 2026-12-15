@@ -40,7 +40,6 @@ const THEME = {
 };
 
 const LAST_ACTIVE_KEY = 'lastActive';
-const OPEN_SESSIONS_KEY = 'openSessions'; // written by the main process (src/main.js)
 
 // ---------- Idioma ----------
 
@@ -515,6 +514,7 @@ function paintOfficeSwitch() {
   const office = officeOf(cwd);
   switchBtn.querySelector('.os-mark').textContent = officeMark(office.name);
   switchBtn.querySelector('.os-name').textContent = office.name;
+  document.title = `${office.name} - Mini Office`; // tells the windows apart in the system's lists
   const waiting = waitingIn(cwd);
   const badge = switchBtn.querySelector('.os-badge');
   badge.hidden = !waiting;
@@ -578,13 +578,25 @@ function renderOfficeSwitchList() {
     if (waiting) row.append(Object.assign(document.createElement('span'), { className: 'os-waiting', textContent: t('officeSwitch.waiting', { n: waiting }) }));
     const n = all.indexOf(cwd) + 1;
     row.append(Object.assign(document.createElement('kbd'), { className: 'os-key', textContent: n <= 9 ? shortcutLabel(n) : '' }));
-    row.addEventListener('click', () => switchOffice(cwd));
+    // ⌘/Ctrl+click, or the icon: the office in another window.
+    const other = Object.assign(document.createElement('span'), { className: 'os-window', textContent: '⧉', title: t('officeSwitch.newWindow', { key: IS_MAC ? '⌘' : 'Ctrl+' }) });
+    other.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      openInNewWindow(cwd);
+    });
+    row.append(other);
+    row.addEventListener('click', (ev) => (ev.metaKey || ev.ctrlKey ? openInNewWindow(cwd) : switchOffice(cwd)));
     return row;
   });
   if (!rows.length) rows.push(Object.assign(document.createElement('p'), { className: 'os-none', textContent: t('officeSwitch.none') }));
   switchList.replaceChildren(...rows);
   if (switchShown.length) switchSearch.setAttribute('aria-activedescendant', `os-row-${switchIndex}`);
   else switchSearch.removeAttribute('aria-activedescendant');
+}
+
+function openInNewWindow(cwd) {
+  closeOfficeSwitch();
+  window.api.newWindow(cwd);
 }
 
 function openOfficeSwitch() {
@@ -619,7 +631,8 @@ switchSearch.addEventListener('keydown', (ev) => {
     document.getElementById(`os-row-${switchIndex}`)?.scrollIntoView({ block: 'nearest' });
   } else if (ev.key === 'Enter') {
     ev.preventDefault();
-    if (switchShown[switchIndex]) switchOffice(switchShown[switchIndex]);
+    const cwd = switchShown[switchIndex];
+    if (cwd) (ev.metaKey || ev.ctrlKey ? openInNewWindow : switchOffice)(cwd);
   } else if (ev.key === 'Escape') {
     ev.preventDefault();
     ev.stopPropagation();
@@ -791,6 +804,7 @@ function setupAgentDrag(item, agent) {
 }
 
 function addAgent(def) {
+  if (agents.has(def.id)) return agents.get(def.id); // another window's change brought it first
   // Agentes criados antes do editor de visual ganham um visual sorteado.
   if (!def.appearance) {
     def.appearance = Avatar.randomAppearance();
@@ -811,6 +825,72 @@ function addAgent(def) {
 }
 
 // ---------- Terminais ----------
+// The agents run in the main process, and each window has its own terminal for the ones opened
+// in it. One that was already working when the window opened it comes from a snapshot.
+
+let shownElsewhere = new Set(); // agents whose conversation is on screen in another window
+
+// The open terminal takes the size of this window. With the same conversation in two windows,
+// the size is the one of the window in use (the agent draws for one size only).
+function fitActive() {
+  const agent = agents.get(activeId);
+  if (!agent?.fit || convoEl.hidden) return;
+  if (shownElsewhere.has(activeId) && !document.hasFocus()) return;
+  agent.fit.fit();
+}
+
+window.api.onViewing((ids) => {
+  shownElsewhere = new Set(ids);
+  fitActive();
+});
+
+// A size that came from the main process: it is the agent's already, dont send it back.
+function sizeTerminal(agent, cols, rows) {
+  if (!agent.term || (agent.term.cols === cols && agent.term.rows === rows)) return;
+  agent.sizing = true;
+  agent.term.resize(cols, rows);
+  agent.sizing = false;
+}
+
+window.api.onSize((id, cols, rows) => {
+  const agent = agents.get(id);
+  if (agent) sizeTerminal(agent, cols, rows);
+});
+
+// Draws the terminal of an agent that is already working. The output that comes while the
+// snapshot is on its way waits, and only what the snapshot doesnt have is written after it.
+async function attachTerminal(agent) {
+  const mine = { output: [] };
+  agent.attaching = mine;
+  const snap = await window.api.attachAgent(agent.def.id).catch(() => null);
+  if (agent.attaching !== mine) return; // started again meanwhile
+  agent.attaching = null;
+  if (!snap || !agent.term) return;
+  agent.term.reset();
+  sizeTerminal(agent, snap.cols, snap.rows);
+  agent.term.write(snap.data);
+  for (const [data, version] of mine.output) if (version > snap.version) agent.term.write(data);
+  if (agent.def.id === activeId) fitActive();
+}
+
+// An empty terminal for a session this window is about to start.
+function clearTerminal(agent) {
+  ensureTerminal(agent);
+  agent.attaching = null;
+  agent.term.reset();
+}
+
+// Another window (or the app) started the agent.
+window.api.onStarted((id) => {
+  const agent = agents.get(id);
+  if (!agent) return;
+  restoreQueue = restoreQueue.filter((x) => x !== id);
+  agent.running = true;
+  renderItem(agent);
+  if (id === activeId) updateAway();
+  if (agent.term) attachTerminal(agent);
+  else if (id === activeId) ensureTerminal(agent);
+});
 
 function ensureTerminal(agent) {
   if (agent.term) return;
@@ -838,13 +918,14 @@ function ensureTerminal(agent) {
   term.onData((data) => {
     if (agent.running) window.api.write(id, data);
   });
-  term.onResize(({ cols, rows }) => window.api.resize(id, cols, rows));
+  term.onResize(({ cols, rows }) => !agent.sizing && window.api.resize(id, cols, rows));
 
   term.attachCustomKeyEventHandler((ev) => {
     // Atalhos do app não vão para o terminal.
     if (ev.metaKey && ['t', ',', '[', ']', 'k', 'p'].includes(ev.key)) return false;
     if (ev.ctrlKey && ev.key === 'k') return false; // abre a busca de agentes
     if (officeShortcut(ev)) return false; // troca de escritório
+    if ((ev.metaKey || ev.ctrlKey) && ev.shiftKey && ev.code === 'KeyN') return false; // new window (menu)
     // Shift+Enter = nova linha no Claude Code (envia ESC + CR).
     if (ev.key === 'Enter' && ev.shiftKey && !ev.metaKey && !ev.ctrlKey) {
       if (ev.type === 'keydown' && agent.running) window.api.write(id, '\x1b\r');
@@ -855,6 +936,8 @@ function ensureTerminal(agent) {
 
   setupDrop(el, agent);
   Object.assign(agent, { term, fit, el });
+  el.classList.toggle('visible', id === activeId);
+  if (agent.running) attachTerminal(agent);
 }
 
 // A link clicked in the terminal: local HTML opens on the Artifacts screen, the web in the browser.
@@ -950,7 +1033,7 @@ function paintLayout() {
   nothingEl.hidden = convo || hub;
   window.api.setViewing(convo ? activeId : null);
   paintConvoBar();
-  requestAnimationFrame(() => agents.get(activeId)?.fit?.fit());
+  requestAnimationFrame(fitActive);
 }
 
 function setConvoOpen(on) {
@@ -1011,7 +1094,7 @@ document.getElementById('hub-resizer').addEventListener('pointerdown', (ev) => {
     try {
       if (moved) window.api.ui.set(HUB_WIDTH_KEY, width);
     } catch {}
-    agents.get(activeId)?.fit?.fit();
+    fitActive();
   };
   handle.addEventListener('pointermove', move);
   handle.addEventListener('pointerup', up);
@@ -1057,7 +1140,7 @@ function applyTerminalSettings() {
     if (!agent.term) continue;
     Object.assign(agent.term.options, opts);
   }
-  agents.get(activeId)?.fit?.fit();
+  fitActive();
 }
 
 function setupDrop(el, agent) {
@@ -1115,7 +1198,7 @@ async function activate(id, { reveal = true } = {}) {
   if (OfficeHubOpenCwd() && OfficeHubOpenCwd() !== agent.def.cwd) OfficeHub.open(agent.def.cwd);
   paintLayout();
   await new Promise(requestAnimationFrame);
-  agent.fit.fit();
+  fitActive();
   if (agent.running) agent.term.focus();
   else awayStart.focus();
 }
@@ -1248,37 +1331,43 @@ async function startWork(id, resume = false) {
   const agent = agents.get(id);
   if (!agent || agent.running || missingFolders.has(agent.def.cwd)) return;
   restoreQueue = restoreQueue.filter((x) => x !== id); // started by hand: out of the line
-  ensureTerminal(agent);
-  agent.term.reset();
+  clearTerminal(agent);
   agent.running = true;
   renderItem(agent);
   updateAway();
   await new Promise(requestAnimationFrame);
-  agent.fit.fit();
+  fitActive();
   agent.term.focus();
-  if (!(await window.api.startAgent(id, agent.term.cols, agent.term.rows, resume))) await startRefused(agent);
+  await startSession(agent, resume);
+}
+
+async function startSession(agent, resume) {
+  const started = await window.api.startAgent(agent.def.id, agent.term.cols, agent.term.rows, resume);
+  if (started === 'running') return attachTerminal(agent); // another window was faster
+  if (!started) await startRefused(agent);
 }
 
 // Outro agente passou uma tarefa para este, que estava fora: inicia sem tirar você de
 // onde está. O terminal escondido fica do tamanho do que está aberto.
 window.api.onAutoStart((id, { resume = false } = {}) => autoStart(id, resume));
 
+function matchOpenTerminal(agent) {
+  const open = agents.get(activeId)?.term;
+  if (open) sizeTerminal(agent, open.cols, open.rows);
+}
+
 async function autoStart(id, resume) {
   const agent = agents.get(id);
   if (!agent || agent.running) return;
-  ensureTerminal(agent);
-  agent.term.reset();
+  clearTerminal(agent);
   agent.running = true;
   renderItem(agent);
   if (id === activeId) {
     updateAway();
     await new Promise(requestAnimationFrame);
-    agent.fit.fit();
-  } else {
-    const open = agents.get(activeId)?.term;
-    if (open) agent.term.resize(open.cols, open.rows);
-  }
-  if (!(await window.api.startAgent(id, agent.term.cols, agent.term.rows, resume))) await startRefused(agent);
+    fitActive();
+  } else matchOpenTerminal(agent);
+  await startSession(agent, resume);
 }
 
 // Reopens the conversations that were open when the app last closed (quit, update or crash).
@@ -1292,21 +1381,11 @@ const RESTORE_WAIT_MS = 12000; // an agent that doesnt say it is ready doesnt ho
 let restoreQueue = []; // agent ids waiting to reopen, in order
 let restoreBusy = 0;
 
-function restoreOpenSessions() {
-  let ids = [];
-  try {
-    ids = window.api.ui.get(OPEN_SESSIONS_KEY) || [];
-  } catch {}
-  if (!Array.isArray(ids)) return;
-  const mode = settings?.restoreSessions || 'all';
+// With several windows coming back, each conversation is reopened by one of them.
+async function restoreOpenSessions() {
   const office = activeId ? agents.get(activeId)?.def.cwd : currentOfficeCwd();
-  const wanted = ids.filter((id) => {
-    const agent = agents.get(id);
-    if (!agent || missingFolders.has(agent.def.cwd)) return false;
-    if (mode === 'active') return id === activeId;
-    if (mode === 'office') return agent.def.cwd === office;
-    return true;
-  });
+  const ids = await window.api.claimSessions(activeId, office);
+  const wanted = ids.filter((id) => agents.has(id) && !missingFolders.has(agents.get(id).def.cwd));
   const rank = (id) => (id === activeId ? 0 : agents.get(id).def.cwd === office ? 1 : 2);
   restoreQueue = wanted.map((id, i) => [id, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([id]) => id);
   for (const id of restoreQueue) renderItem(agents.get(id));
@@ -1349,9 +1428,11 @@ awayResume.addEventListener('click', () => startWork(activeId, false));
 
 async function restart(id) {
   const agent = agents.get(id);
-  if (!agent?.term || missingFolders.has(agent.def.cwd)) return;
+  if (!agent || (!agent.term && !agent.running) || missingFolders.has(agent.def.cwd)) return;
   const wasRunning = agent.running;
-  agent.term.reset();
+  const fresh = !agent.term; // working, but not opened in this window yet
+  clearTerminal(agent);
+  if (fresh) matchOpenTerminal(agent);
   agent.running = true;
   renderItem(agent);
   if (!(await window.api.restartAgent(id, agent.term.cols, agent.term.rows))) await startRefused(agent, wasRunning);
@@ -1380,7 +1461,11 @@ function removeAgent(id) {
   }
 }
 
-window.api.onData((id, data) => agents.get(id)?.term?.write(data));
+window.api.onData((id, data, version) => {
+  const agent = agents.get(id);
+  if (agent?.attaching) agent.attaching.output.push([data, version]);
+  else agent?.term?.write(data);
+});
 
 window.api.onActivity((id, act) => {
   const agent = agents.get(id);
@@ -1535,7 +1620,8 @@ async function confirmDelete(id) {
 }
 
 // Reajusta o terminal visível quando a janela muda de tamanho.
-new ResizeObserver(() => agents.get(activeId)?.fit?.fit()).observe(termsEl);
+new ResizeObserver(() => fitActive()).observe(termsEl);
+window.addEventListener('focus', () => fitActive());
 
 // ---------- Telas de ajustes em página cheia ----------
 
@@ -3135,6 +3221,58 @@ window.api.onAgentUpdated((def, needsRestart) => {
   if (needsRestart) restart(def.id);
 });
 
+// Another window changed the agents, the offices, you or the settings: read them again. What
+// starts and stops comes in its own events (onStarted, onShiftEnded, onExit).
+let syncing = null;
+let syncAgain = false;
+window.api.onStateChanged(() => {
+  if (!started) return; // still loading: it reads everything anyway
+  if (syncing) return void (syncAgain = true);
+  syncing = syncState()
+    .catch((err) => console.warn('[sync]', err))
+    .finally(() => {
+      syncing = null;
+      if (!syncAgain) return;
+      syncAgain = false;
+      syncState().catch((err) => console.warn('[sync]', err));
+    });
+});
+
+async function syncState() {
+  const [nextSettings, nextMe, officeData, missing, defs] = await Promise.all([
+    window.api.getSettings(),
+    window.api.getMe(),
+    window.api.listOffices(),
+    window.api.missingFolders(),
+    window.api.listAgents(),
+  ]);
+  setSettings(nextSettings);
+  applyTerminalSettings();
+  me = { ...nextMe, appearance: nextMe.appearance && Avatar.normalizeAppearance(nextMe.appearance) };
+  renderMe();
+  ({ offices, order: officeOrder } = officeData);
+  missingFolders = new Set(missing);
+  const ids = new Set(defs.map((def) => def.id));
+  for (const id of [...agents.keys()]) if (!ids.has(id)) removeAgent(id);
+  for (const def of defs) {
+    const agent = agents.get(def.id);
+    if (!agent) {
+      addAgent(def);
+      continue;
+    }
+    agent.def = { ...def, appearance: def.appearance ? Avatar.normalizeAppearance(def.appearance) : agent.def.appearance };
+    // The same order as in the main process.
+    agents.delete(def.id);
+    agents.set(def.id, agent);
+    renderItem(agent);
+  }
+  layoutSidebar();
+  updateAway();
+  paintConvoBar();
+  if (!activeId && agents.size) activate(orderedIds()[0], { reveal: false });
+  ExtensionHost.agentsChanged();
+}
+
 window.api.onTaskChanged((id, task) => {
   const agent = agents.get(id);
   if (!agent) return;
@@ -3861,6 +3999,7 @@ const updatesCheckBtn = document.getElementById('updates-check');
 const updatesChangesBtn = document.getElementById('updates-changes');
 const updatesInstallBtn = document.getElementById('updates-install');
 let updatesState = null;
+let started = false; // the agents and offices were read
 
 const shortWhen = (iso) => new Date(iso).toLocaleString(i18n.locale, { dateStyle: 'short', timeStyle: 'short' });
 
@@ -3934,6 +4073,8 @@ updatesChangesBtn.addEventListener('click', () => updatesState?.url && window.ap
   const team = office ? teamOf(office) : [];
   const lastHere = agents.has(last) && (!office || agents.get(last).def.cwd === office);
   const first = lastHere ? last : team.find((a) => a.attention)?.def.id || team[0]?.def.id || (agents.has(last) ? last : orderedIds()[0]);
+  started = true;
   if (first) activate(first, { reveal: false });
-  restoreOpenSessions();
+  await restoreOpenSessions();
+  window.api.ready();
 })();

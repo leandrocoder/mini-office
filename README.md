@@ -39,11 +39,30 @@ for you there. Click it or press ⌘O (Ctrl+Shift+O on Linux and Windows) to swi
 search, who is waiting in each office and "Open another folder as office", which picks a folder
 and opens the hire form for it. ⌘1 to ⌘9 (Ctrl+1 to Ctrl+9) go straight to an office.
 
-The pick is for the whole window: the side list shows that office's team, and the office panel and
+The pick is for the whole window, and each window has its own: the side list shows that office's team, and the office panel and
 the extensions' screens (Tasks, Notes, Workflows, Artifacts, Employee of the month) show that
 office, so they have no list of offices of their own. Opening an agent of another office (search,
 a notification, the palette) switches to it. The foot of the side list says who waits for you in
 the other offices; clicking it goes there. The app remembers the last office.
+
+## More than one window
+
+**File > New Window** (`⇧⌘N`, `Ctrl+Shift+N` on Linux and Windows), the palette (**New window**) or the
+Dock icon's menu opens another window. To open an office straight in another window, use `⌘`+click
+(`Ctrl`+click) or ⧉ on it in the office list.
+
+- Each window has its own office, conversation, panels and extension screen. The agents, offices and
+  settings are the same in all of them: hiring, editing, starting or stopping someone in one window
+  shows in the others.
+- The agents belong to the app, not to the window. Closing a window (while another is open) or
+  reloading it doesn't stop anyone. Closing the last window quits the app.
+- The same conversation can be open in two windows. The terminal then has the size of the window you
+  are using, and the other one shows it in that size.
+- A window that opens an agent who is already working gets the screen and the last 2000 lines.
+- The app opens again with the same windows, in the same places. Each open conversation comes back
+  once.
+- Sounds play in one window, and a notification opens the window that already shows that agent, or
+  the one used last.
 
 ## Office panel
 
@@ -774,7 +793,7 @@ npm start
 ```
 
 Only one Mini Office runs per profile. Opening it again (or `npm start` while the installed app is
-open, since both use the same data folder) just brings the open window to the front.
+open, since both use the same data folder) just brings its last used window to the front.
 
 To build the `.app` and install it in `/Applications` (closes the open app, swaps in the new one and
 reopens it), in a separate Terminal window:
@@ -979,6 +998,7 @@ Initial setting values (applies to whatever wasn't changed on the settings scree
 ## Structure
 
 - `src/main.js`: window, PTYs and IPC (main process)
+- `src/windows.js`: what each window keeps for itself and which one reopens each conversation
 - `src/i18n.js` and `src/locales/*.json`: app languages
 - `scripts/check-i18n.js`: checks that all languages have the same keys
 - `src/mcp.js`: minimal MCP server for the team tools

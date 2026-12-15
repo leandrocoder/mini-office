@@ -47,7 +47,25 @@ function markPlatform() {
 if (document.documentElement) markPlatform();
 else window.addEventListener('DOMContentLoaded', markPlatform, { once: true });
 
+// Another window changed something that is the same for all of them (the chime, for example).
+ipcRenderer.on('ui:changed', (_e, key, value) => {
+  const all = uiAll();
+  if (value === null || value === undefined) delete all[key];
+  else all[key] = value;
+});
+
 contextBridge.exposeInMainWorld('api', {
+  // Another window of the app; cwd: the office it opens on.
+  newWindow: (cwd) => ipcRenderer.send('window:new', cwd || null),
+  // The interface is up: the main process may send it work (start an agent, open a conversation).
+  ready: () => ipcRenderer.send('window:ready'),
+  claimSessions: (active, office) => ipcRenderer.invoke('sessions:claim', active || null, office || null),
+  attachAgent: (id) => ipcRenderer.invoke('agents:attach', id),
+  // What the other windows do: changed data, agents started, and the conversations they show.
+  onStateChanged: (cb) => ipcRenderer.on('state:changed', () => cb()),
+  onStarted: (cb) => ipcRenderer.on('agent:started', (_e, id) => cb(id)),
+  onSize: (cb) => ipcRenderer.on('pty:size', (_e, id, cols, rows) => cb(id, cols, rows)),
+  onViewing: (cb) => ipcRenderer.on('windows:viewing', (_e, ids) => cb(ids)),
   ui: {
     get: (key) => uiAll()[key] ?? null,
     set: (key, value) => {
@@ -113,7 +131,7 @@ contextBridge.exposeInMainWorld('api', {
   stopAgent: (id) => ipcRenderer.invoke('agents:stop', id),
   recentTasks: (id) => ipcRenderer.invoke('agents:tasks', id),
   onActivity: (cb) => ipcRenderer.on('agent:activity', (_e, id, act) => cb(id, act)),
-  onAttention: (cb) => ipcRenderer.on('agent:attention', (_e, id, kind) => cb(id, kind)),
+  onAttention: (cb) => ipcRenderer.on('agent:attention', (_e, id, kind, loud) => cb(id, kind, loud)),
   onBackground: (cb) => ipcRenderer.on('agent:background', (_e, id, tasks) => cb(id, tasks)),
   onAgentAdded: (cb) => ipcRenderer.on('agent:added', (_e, def) => cb(def)),
   onAgentUpdated: (cb) => ipcRenderer.on('agent:updated', (_e, def, needsRestart) => cb(def, needsRestart)),
@@ -124,7 +142,7 @@ contextBridge.exposeInMainWorld('api', {
 
   write: (id, data) => ipcRenderer.send('pty:write', id, data),
   resize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
-  onData: (cb) => ipcRenderer.on('pty:data', (_e, id, data) => cb(id, data)),
+  onData: (cb) => ipcRenderer.on('pty:data', (_e, id, data, version) => cb(id, data, version)),
   onExit: (cb) => ipcRenderer.on('pty:exit', (_e, id, code) => cb(id, code)),
 
   openExternal: (url) => ipcRenderer.send('open:external', url),
@@ -167,6 +185,7 @@ contextBridge.exposeInMainWorld('api', {
   onStuck: (cb) => ipcRenderer.on('agent:stuck', (_e, id, kind) => cb(id, kind)),
   onShiftEnded: (cb) => ipcRenderer.on('agent:shiftEnded', (_e, id) => cb(id)),
   setQuiet: (minutes) => ipcRenderer.invoke('alerts:quiet', minutes),
+  onQuiet: (cb) => ipcRenderer.on('alerts:quiet', (_e, until) => cb(until)),
   quietUntil: () => ipcRenderer.invoke('alerts:quietUntil'),
 
   // Caminho real de um arquivo solto na janela (drag & drop).

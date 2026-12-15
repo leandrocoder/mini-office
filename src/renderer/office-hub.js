@@ -204,6 +204,12 @@ const OfficeHub = (() => {
     paintQuiet();
   }
 
+  // Turned on or off in another window.
+  window.api.onQuiet((until) => {
+    quietUntil = until || 0;
+    paintQuiet();
+  });
+
   quietBtn.addEventListener('click', () => {
     // Desligado -> 30 min -> 1 h -> 2 h -> desligado
     const left = quietUntil - Date.now();
@@ -643,10 +649,11 @@ const OfficeHub = (() => {
     paintLive();
   });
 
-  window.api.onAttention((id, kind) => {
+  // loud: this window is the one that plays the sound (every window gets the event).
+  window.api.onAttention((id, kind, loud) => {
     const agent = agents.get(id);
     if (!agent || !kind) return paintLive();
-    chime(kind);
+    if (loud) chime(kind);
     paintLive();
   });
 
@@ -692,6 +699,7 @@ const OfficeHub = (() => {
       }
     }
     add('➕', t('palette.newAgent'), () => openForm());
+    add('⧉', t('palette.newWindow'), () => window.api.newWindow());
     add('◧', t('palette.sidebar'), () => setSidebarHidden(!sidebarEl.classList.contains('collapsed')));
     add('🌙', t('palette.quiet', { n: 30 }), () => setQuiet(30));
     add('🌙', t('palette.quiet', { n: 60 }), () => setQuiet(60));
