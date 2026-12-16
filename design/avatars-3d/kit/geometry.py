@@ -3,7 +3,7 @@ down to a triangle budget and copies the dense normals back, so it stays light a
 import math
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 from .colors import material
 from .rig import smoothstep
@@ -36,6 +36,23 @@ def add(name, verts, faces, slot, weights, tris, sub=0):
 
 WEIGHTS = {}
 
+# The pieces are modelled on a head 1.34 wide; everything on it is then narrowed to this share of the
+# width, in one place (the hat sizes in fit.json are in the final width). Small parts of the face only move closer, so eyes and mouth keep their shape.
+HEAD_WIDTH = 0.88
+FACE_PARTS = {"nose", "mouth", "eye", "eyeShine", "cheek", "ear", "earring"}
+
+
+def narrow_head(o, mesh, weights):
+    """Hair, hats, beards and face follow the head; clothes and the neck stay as they are."""
+    name = o.name.split(".")[0]
+    if name == "neck" or not any({"head", "eyes", "mouth"} & weights(v.co).keys() for v in mesh.vertices):
+        return
+    if name in FACE_PARTS:
+        xs = [v.co.x for v in mesh.vertices]
+        mesh.transform(Matrix.Translation(((min(xs) + max(xs)) / 2 * (HEAD_WIDTH - 1), 0, 0)))
+    else:
+        mesh.transform(Matrix.Diagonal((HEAD_WIDTH, 1, 1, 1)))
+
 
 def finish(o, rig):
     """Dense shape -> light mesh with the same normals, bound to the skeleton."""
@@ -45,6 +62,7 @@ def finish(o, rig):
     dg = bpy.context.evaluated_depsgraph_get()
     dense = bpy.data.meshes.new_from_object(o.evaluated_get(dg), depsgraph=dg)
     dense.transform(o.matrix_world)
+    narrow_head(o, dense, weights)
     o.modifiers.clear()
     o.matrix_world.identity()
     old, o.data = o.data, dense

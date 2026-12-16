@@ -54,6 +54,8 @@ def headphones():
   cima tem raio `0,425 x 0,315` em `z 0,68`: a parte de baixo precisa ser menor que isso dali para cima.
 - **Tecido tem espessura:** dobre a borda para dentro no perfil. Nunca deixe uma casca aberta aparecendo.
 - **Cabelo:** barra reta em `z` constante, ou a inclinação leve vira degrau. Transições do recorte com pelo menos 14°.
+- **Largura da cabeça:** modele na cabeça original (`HEAD_S`). No fim, `narrow_head` estreita para 88% da largura tudo o
+  que está preso à cabeça (`HEAD_WIDTH`, em `kit/geometry.py`). As medidas do `fit.json` já são as finais.
 - **Uma peça sobre a outra:** teste a peça nova com todas as que encostam nela. Se uma enterrar a outra, resolva no
   `kit/fit.json` (`squash` aperta o cabelo, `shift` muda um objeto de lugar). Não crie versão da peça para cada caso.
 - **Punho:** prenda à mão (`hand.L`), não ao antebraço, que estica e engole a mão.
