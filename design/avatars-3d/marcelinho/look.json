@@ -1,0 +1,17 @@
+{
+  "name": "Marcelinho",
+  "skin": "#bd8560",
+  "hair": "#3f2c22",
+  "hairStyle": "short",
+  "eyes": "#2b2236",
+  "top": "#36b0b0",
+  "topAccent": "#b04a5a",
+  "topStyle": "tshirt",
+  "bottom": "#2e3e5e",
+  "bottomStyle": "pants",
+  "shoes": "#b88752",
+  "accessory": "none",
+  "accessoryColor": "#2b2b33",
+  "facialHair": "none",
+  "look": "m"
+}

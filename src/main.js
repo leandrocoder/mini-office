@@ -50,8 +50,9 @@ const pages = require('./pages');
 // O protocolo das páginas locais precisa ser registrado antes do app ficar pronto.
 pages.registerScheme(protocol);
 // Files of the extensions (renderer.js, style.css...) reach the window by mo-ext://<id>/<file>.
+// corsEnabled: the window's scripts can also fetch() and import() them.
 const EXT_SCHEME = 'mo-ext';
-protocol.registerSchemesAsPrivileged([{ scheme: EXT_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+protocol.registerSchemesAsPrivileged([{ scheme: EXT_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 const { t } = i18n;
 
 let settings = null; // carregado no app.whenReady (precisa do userData)
@@ -3991,7 +3992,7 @@ function runSmoke() {
 const APP_ICON = path.join(__dirname, '..', 'build', 'icon.png');
 const USAGE_REFRESH_MS = 15 * 60 * 1000;
 
-const EXT_TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.html': 'text/html' };
+const EXT_TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.html': 'text/html', '.glb': 'model/gltf-binary' };
 
 function handleExtensionProtocol() {
   protocol.handle(EXT_SCHEME, async (req) => {
@@ -4005,7 +4006,7 @@ function handleExtensionProtocol() {
       // fs and not net.fetch: bundled extensions live inside the app's asar.
       const body = await fs.promises.readFile(file);
       const type = EXT_TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
-      return new Response(body, { headers: { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-store' } });
+      return new Response(body, { headers: { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' } });
     } catch {
       return new Response('Not found', { status: 404 });
     }

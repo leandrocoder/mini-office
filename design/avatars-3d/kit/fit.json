@@ -1,0 +1,17 @@
+{
+  "_about": "How pieces make room for each other, in Blender units (x to .L, y back, z up). squash: presses the hair into an ellipsoid where the accessory goes. shift: moves an object when another piece is there; on .R objects x is mirrored.",
+  "squash": {
+    "cap": { "center": [0, 0.02, 2.0], "radius": [0.755, 0.715, 0.6], "from": [2.02, 2.12] },
+    "beanie": { "center": [0, 0.02, 2.0], "radius": [0.755, 0.715, 0.6], "from": [2.02, 2.12] },
+    "headphones": { "center": [0, 0.02, 1.9], "radius": [0.76, 0, 0.655], "from": [1.4, 1.5], "slab": [0.11, 0.2] }
+  },
+  "shift": [
+    { "object": "mouth", "key": "facialHair", "values": ["beard"], "by": [0, -0.055, 0] },
+    { "object": "arc", "key": "hairStyle", "values": ["buzz", "bald", "mohawk"], "by": [0, 0, -0.2] },
+    { "object": "bow", "key": "hairStyle", "values": ["afro"], "by": [0.06, -0.06, 0.26] },
+    { "object": "bow", "key": "hairStyle", "values": ["mohawk"], "by": [0.06, 0.0, -0.17] },
+    { "object": "bow", "key": "hairStyle", "values": ["saiyan"], "by": [0.10, -0.29, -0.16] },
+    { "object": "earring", "key": "hairStyle", "values": ["bob"], "by": [-0.05, -0.02, -0.28] },
+    { "object": "earring", "key": "hairStyle", "values": ["long", "wavy"], "by": [0.14, -0.06, 0] }
+  ]
+}

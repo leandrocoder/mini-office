@@ -138,7 +138,7 @@ function smokeTest(appPath) {
     ...(MAC ? {} : { executableName: LINUX_BIN }),
     electronVersion,
     asar: { unpackDir: 'node_modules/node-pty' },
-    ignore: [/^\/dist/, /^\/docs/, /^\/vendor/, /^\/scripts/, /^\/test/, /^\/site/, /^\/\.github/, /^\/README\.md$/],
+    ignore: [/^\/dist/, /^\/docs/, /^\/design/, /^\/vendor/, /^\/scripts/, /^\/test/, /^\/site/, /^\/\.github/, /^\/README\.md$/],
     afterCopy: [prepare],
   });
   const appPath = MAC ? path.join(appDir, 'Mini Office.app') : appDir;

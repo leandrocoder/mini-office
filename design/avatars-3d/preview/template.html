@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Avatares 3D: teste das animações</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: grid; grid-template-columns: 1fr 260px; font: 14px/1.4 system-ui, sans-serif; color: #1f2933; background: #eef2f5; }
+  #view { width: 100%; height: 100vh; display: block; touch-action: none; }
+  aside { overflow: auto; padding: 16px; }
+  h2 { font-size: 13px; margin: 18px 0 8px; }
+  h2:first-child { margin-top: 0; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; }
+  button, select { font: inherit; padding: 6px 10px; border: 1px solid #b8c4cd; border-radius: 6px; background: #fff; color: inherit; cursor: pointer; }
+  button[aria-pressed=true] { background: #1f6f78; border-color: #1f6f78; color: #fff; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid #1f6f78; outline-offset: 2px; }
+  label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 6px 0; }
+  @media (max-width: 700px) { body { grid-template-columns: 1fr; grid-template-rows: 55vh auto; height: auto; } #view { height: 55vh; } }
+</style>
+<canvas id="view"></canvas>
+<aside>
+  <h2>Avatar</h2><div class="row" id="people"></div>
+  <h2>Animação</h2><div class="row" id="clips"></div>
+  <label>Esconder o monitor <input type="checkbox" id="hide" checked></label>
+  <h2>Peças e cores</h2><div id="look"></div>
+</aside>
+<script>/*APP*/</script>
+</html>
