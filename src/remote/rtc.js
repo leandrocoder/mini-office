@@ -206,7 +206,76 @@
     };
   }
 
-  const api = { ICE_SERVERS, CHANNEL, randomId, offerPayload, answerPayload, candidatePayload, fingerprint, SignalingClient, framer };
+  // The same for the desktop mode's channel, where files and terminals share the way: what is sent
+  // waits here in two lines and bulk (files, big answers) only goes while the other one is empty,
+  // so typing stays quick in the middle of a download. onPressure(true) when the connection cant
+  // keep up with what is urgent, and (false) when it can again.
+  const DESKTOP_CHANNEL = 'mini-office-desktop';
+  const WIDE_PARTS = 8000; // ~96 MB
+  const HIGH_WATER = 64 * 1024; // in the browser's own buffer
+  const BULK_WATER = 32 * 1024;
+  const PRESSURE = 192 * 1024;
+
+  function lanes(channel, onText, { onPressure = () => {}, maxParts = WIDE_PARTS } = {}) {
+    const urgent = [];
+    const bulk = [];
+    const parts = new Map();
+    let waiting = 0; // characters in the urgent line
+    let pressed = false;
+    let seq = 0;
+    channel.bufferedAmountLowThreshold = BULK_WATER / 2;
+
+    function pump() {
+      if (channel.readyState !== 'open') return;
+      while (urgent.length && channel.bufferedAmount < HIGH_WATER) {
+        const piece = urgent.shift();
+        waiting -= piece.length;
+        channel.send(piece);
+      }
+      while (!urgent.length && bulk.length && channel.bufferedAmount < BULK_WATER) channel.send(bulk.shift());
+      if (pressed ? waiting < PRESSURE / 8 : waiting > PRESSURE) onPressure((pressed = !pressed));
+    }
+
+    channel.addEventListener('bufferedamountlow', pump);
+    channel.addEventListener('message', (e) => {
+      const data = String(e.data);
+      if (data[0] !== '~') return onText(data);
+      const m = data.slice(0, 64).match(/^~(\d+) (\d+) (\d+) /);
+      if (!m) return;
+      const [id, i, n] = [m[1], Number(m[2]), Number(m[3])];
+      if (n < 1 || n > maxParts || i >= n) return;
+      let entry = parts.get(id);
+      if (!entry) {
+        if (parts.size >= 64) return; // nobody sends that many at once
+        parts.set(id, (entry = { got: 0, list: new Array(n) }));
+      }
+      if (entry.list.length !== n || entry.list[i] !== undefined) return;
+      entry.list[i] = data.slice(m[0].length);
+      if (++entry.got === n) {
+        parts.delete(id);
+        onText(entry.list.join(''));
+      }
+    });
+
+    return {
+      send(text, isBulk = false) {
+        if (channel.readyState !== 'open') return false;
+        const n = Math.ceil(text.length / CHUNK) || 1;
+        if (n > maxParts) return false;
+        const line = isBulk ? bulk : urgent;
+        const id = ++seq;
+        for (let i = 0; i < n; i++) {
+          const piece = n === 1 && text[0] !== '~' ? text : `~${id} ${i} ${n} ${text.slice(i * CHUNK, (i + 1) * CHUNK)}`;
+          line.push(piece);
+          if (!isBulk) waiting += piece.length;
+        }
+        pump();
+        return true;
+      },
+    };
+  }
+
+  const api = { ICE_SERVERS, CHANNEL, randomId, offerPayload, answerPayload, candidatePayload, fingerprint, SignalingClient, framer, DESKTOP_CHANNEL, lanes };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.MoRtc = api;
 })();

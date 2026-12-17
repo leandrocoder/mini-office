@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#141517" />
+    <link rel="icon" href="icon.png" />
+    <!-- The interface comes from the computer and runs in a frame with its own policy
+         (remotePage in src/remote-window.js). -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data:; connect-src 'self' wss://0.peerjs.com; frame-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <link rel="stylesheet" href="loader.css" />
+    <title>Mini Office</title>
+  </head>
+  <body>
+    <div id="boot" class="boot"></div>
+    <div id="lost" role="status" hidden></div>
+
+    <script src="rtc.js"></script>
+    <script src="loader.js"></script>
+  </body>
+</html>

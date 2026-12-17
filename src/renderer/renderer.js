@@ -904,6 +904,7 @@ function ensureTerminal(agent) {
     if (ev.ctrlKey && ev.key === 'k') return false; // abre a busca de agentes
     if (officeShortcut(ev)) return false; // troca de escritório
     if ((ev.metaKey || ev.ctrlKey) && ev.shiftKey && ev.code === 'KeyN') return false; // new window (menu)
+    if (remoteClipboardKey(agent, ev)) return false;
     // Shift+Enter = nova linha no Claude Code (envia ESC + CR).
     if (ev.key === 'Enter' && ev.shiftKey && !ev.metaKey && !ev.ctrlKey) {
       if (ev.type === 'keydown' && agent.running) window.api.write(id, '\x1b\r');
@@ -1136,17 +1137,51 @@ function setupDrop(el, agent) {
   el.addEventListener('drop', (ev) => {
     ev.preventDefault();
     el.classList.remove('dragover');
-    const paths = [...ev.dataTransfer.files]
-      .map((f) => window.api.pathForFile(f))
-      .filter(Boolean)
-      .map(shellEscape);
-    if (paths.length && agent.running) {
-      // Entrega como colagem (bracketed paste), igual ao Terminal.app.
-      // É assim que o Claude Code reconhece imagens e mostra [Image #N].
-      agent.term.paste(paths.join(' '));
-      agent.term.focus();
-    }
+    pasteFiles(agent, [...ev.dataTransfer.files]);
   });
+  if (window.RemoteDesktop) {
+    // In a browser: an image copied on this computer goes along, the agent cant see the clipboard.
+    el.addEventListener(
+      'paste',
+      (ev) => {
+        const files = [...(ev.clipboardData?.files || [])];
+        if (!files.length || ev.clipboardData.getData('text')) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        pasteFiles(agent, files);
+      },
+      true,
+    );
+  }
+}
+
+async function pasteFiles(agent, files) {
+  if (!agent.running) return;
+  const paths = (await Promise.all(files.map((f) => window.api.pathForFile(f, agent.def.id)))).filter(Boolean).map(shellEscape);
+  if (!paths.length || !agent.running) return;
+  // Entrega como colagem (bracketed paste), igual ao Terminal.app.
+  // É assim que o Claude Code reconhece imagens e mostra [Image #N].
+  agent.term.paste(paths.join(' '));
+  agent.term.focus();
+}
+
+// In a browser, the keys of the terminal that mean this computer's clipboard. Returns true when
+// the key is dealt with here (false for the terminal).
+function remoteClipboardKey(agent, ev) {
+  if (!window.RemoteDesktop || !ev.ctrlKey || ev.metaKey || ev.altKey) return false;
+  const copy = ev.code === 'KeyC';
+  if (!copy && ev.code !== 'KeyV') return false;
+  if (!window.RemoteDesktop.isMac) {
+    // Windows and Linux: Ctrl+V pastes, and Ctrl+C copies when there is a selection.
+    return !copy || agent.term.hasSelection();
+  }
+  if (copy) return false;
+  // Ctrl+V on a Mac is how Claude Code takes an image.
+  if (ev.type === 'keydown') {
+    ev.preventDefault();
+    window.RemoteDesktop.clipboardImages().then((files) => (files.length ? pasteFiles(agent, files) : agent.running && window.api.write(agent.def.id, '\x16')));
+  }
+  return true;
 }
 
 // reveal: false when the app picks the agent by itself (start, a removed agent): then Extensions

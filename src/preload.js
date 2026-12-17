@@ -193,6 +193,7 @@ contextBridge.exposeInMainWorld('api', {
   onQuiet: (cb) => ipcRenderer.on('alerts:quiet', (_e, until) => cb(until)),
   quietUntil: () => ipcRenderer.invoke('alerts:quietUntil'),
 
-  // Caminho real de um arquivo solto na janela (drag & drop).
-  pathForFile: (file) => webUtils.getPathForFile(file),
+  // Caminho real de um arquivo solto na janela (drag & drop). In a browser the file is sent to the
+  // agent's computer first, so it is a promise there (src/renderer/remote-shim.js).
+  pathForFile: (file, agentId) => webUtils.getPathForFile(file, agentId),
 });

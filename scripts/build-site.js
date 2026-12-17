@@ -33,14 +33,22 @@ for (const [name, from] of Object.entries(files)) {
   fs.copyFileSync(src, path.join(app, name));
 }
 
+// Desktop mode (the whole window in a browser): the same idea, the interface comes from the computer.
+const desktop = path.join(out, 'desktop');
+fs.mkdirSync(desktop, { recursive: true });
+for (const name of ['index.html', 'loader.js', 'loader.css', 'sw.js']) fs.copyFileSync(path.join(root, 'src/remote/desktop', name), path.join(desktop, name));
+for (const name of ['rtc.js', 'view.html', 'icon.png']) fs.copyFileSync(path.join(app, name), path.join(desktop, name));
+
 // Hora e commit do build, mostrados nas telas do carregador.
 const { execSync } = require('child_process');
 let commit = '';
 try {
   commit = execSync('git rev-parse --short HEAD', { cwd: root }).toString().trim();
 } catch {}
-const appFile = path.join(app, 'loader.js');
-fs.writeFileSync(appFile, fs.readFileSync(appFile, 'utf8').replace('__SITE_BUILD__', `${new Date().toISOString()}|${commit}`));
+for (const dir of [app, desktop]) {
+  const file = path.join(dir, 'loader.js');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('__SITE_BUILD__', `${new Date().toISOString()}|${commit}`));
+}
 
 // version.json: the last commit on main. The desktop app checks it to show that there is an
 // update (src/updates.js). A merged PR shows its title and branch.
@@ -69,8 +77,7 @@ try {
 
 // O código da página do celular é público no Pages: vai ofuscado.
 const JavaScriptObfuscator = require('javascript-obfuscator');
-for (const name of ['loader.js', 'rtc.js']) {
-  const file = path.join(app, name);
+for (const file of [app, desktop].flatMap((dir) => ['loader.js', 'rtc.js'].map((name) => path.join(dir, name)))) {
   const code = fs.readFileSync(file, 'utf8');
   const out = JavaScriptObfuscator.obfuscate(code, {
     compact: true,

@@ -16,7 +16,11 @@ const ExtensionHost = (() => {
   let pending = new Map(); // script url -> id, while the script loads
 
   const fmt = (text, vars) => (vars ? String(text).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? String(vars[k]) : m)) : text);
-  const urlOf = (id, file) => `${SCHEME}://${id}/${file.split('/').map(encodeURIComponent).join('/')}?v=${Date.now()}`;
+  // In a browser the files come through the connection (window.RemoteDesktop, remote-shim.js).
+  const urlOf = (id, file) => {
+    const rel = file.split('/').map(encodeURIComponent).join('/');
+    return `${window.RemoteDesktop ? window.RemoteDesktop.fileUrl(id, rel) : `${SCHEME}://${id}/${rel}`}?v=${Date.now()}`;
+  };
 
   const agentInfo = (a) => ({
     id: a.def.id,
@@ -882,6 +886,9 @@ const ExtensionHost = (() => {
           return own(() => hitOpeners.get(id) === fn && hitOpeners.delete(id));
         },
       },
+      // The window is in a browser on another computer (Remote's desktop mode): hide what opens
+      // something on this one. showPage(iframe, url) shows an artifact:// page there. null here.
+      remote: window.RemoteDesktop ? { showPage: window.RemoteDesktop.showPage } : null,
       // Your name and picture (you are a column on the task board, for example).
       me: () => ({ name: meName(), avatar: typeof meAvatarSrc !== 'undefined' ? meAvatarSrc : '' }),
       // The app's drawing kits: the office room (walls, floor, desks) and the pixel avatars.

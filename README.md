@@ -360,6 +360,8 @@ Tasks and Notes expose their boards and notes) and give MCP tools to only some a
 can also list npm packages in its own `package.json`: the app installs them into that extension's
 folder with the computer's npm (`--omit=dev --ignore-scripts`) before it starts, with no rebuild of
 the app (`src/extension-deps.js`). And it can have a screen on the phone (`phone.js`, see Mobile).
+In a window in a browser `ext.remote` is set (null otherwise): hide there what opens something on the
+computer, and show `artifact://` pages with `ext.remote.showPage(iframe, url)`.
 
 The host is `src/extensions.js` (main process: discovery, on/off state in `data/extensions.json`,
 `ctx` and storage in `data/extension-data/<id>/`), `src/extension-sources.js` (clones in
@@ -539,6 +541,44 @@ midway, the choice is canceled and the page tells you. Works with Claude Code me
 questions, unnumbered menus) and Codex menus.
 
 The page needs the Mini Office window open on the computer to start an agent that is out.
+
+## Desktop mode in a browser
+
+The whole window (agents and their terminals, the office panel, settings, themes, the extensions) in a
+browser on another computer. In the **Remote** extension, turn on **Allow access from a browser**, copy
+the link and open it there. A new browser waits until it is approved on the Remote screen of this
+computer, where both sides show the same code. This computer has to be awake, with the app open.
+
+It is one more window of the app (see [More than one window](#more-than-one-window)): same data, same
+sessions, and the last one that resized a terminal sets its size. What is different there:
+
+- Folders are picked in a dialog of the app. Files dropped on a terminal and images pasted in it are
+  sent to this computer first (up to 20 MB) and the agent gets their path.
+- Links open in that browser. An address like `localhost` only exists on this computer.
+- What opens something here is hidden: the Finder and editor buttons, and the app's own update.
+- The browser keeps ⌘T, ⌘N and ⌘W. Use ⌥⌘T (hire) and ⌥⌘N (new window), or Alt+Shift+T and
+  Alt+Shift+N on Windows and Linux. In full screen (menu on the green dot) Chrome and Edge pass the
+  original ones. Closing the tab asks first.
+- A lost connection comes back by itself, with what was typed meanwhile. After 10 minutes out the page
+  loads again. On a slow one the terminals skip output and catch up with the current screen.
+
+How it works:
+
+- `src/remote/desktop/` is the page (`https://leandrocoder.github.io/mini-office/desktop/`). It connects
+  like the phone's (WebRTC, see the Remote extension) and runs the app's own `src/renderer` in a frame.
+  A service worker answers for its files: they come from this computer through the connection and stay
+  in the browser until they change.
+- `src/renderer/remote-shim.js` takes Electron's place under `src/preload.js` in that frame.
+- `src/remote-window.js` is the window on this side: it runs the same IPC channels as a local one, except
+  those that open something on this computer. Nothing runs twice when the connection comes back.
+  `src/wire.js` is the format of the messages.
+- Artifacts go as one text with the files next to them inside (`inline` in `src/pages.js`) and run in a
+  frame isolated from the page.
+- Who gets in is decided by the extension (`remote/desktop.js`). **An approved browser can do everything
+  you do here**, commands in the terminal included. Only the approvals themselves stay on this computer.
+
+To test it without publishing: `scripts/try-remote.sh` opens a second Mini Office with empty data, the
+extensions of the clone next to this repo and the page on localhost. Open the link on the same computer.
 
 ## Current task
 
@@ -1009,6 +1049,7 @@ Initial setting values (applies to whatever wasn't changed on the settings scree
 - `src/mcp.js`: minimal MCP server for the team tools
 - `src/updates.js`: checks `version.json` on GitHub Pages and tells the window when main is newer
 - `src/remote-api.js` and `src/remote/`: the API the phone uses and the phone page's loader (the connection is the Remote extension's)
+- `src/remote-window.js`, `src/wire.js`, `src/renderer/remote-shim.js` and `src/remote/desktop/`: the window in a browser (see [Desktop mode in a browser](#desktop-mode-in-a-browser))
 - `src/tokens.js`, `src/checkpoints.js`, `src/triggers.js`, `src/search.js`: usage, checkpoints, GitHub triggers and history search
 - `src/runs.js`: tracked runs (card status and the `send_task` reply)
 - `src/extensions.js` and `src/renderer/extensions.js`: extension host (see [Extensions](#extensions))

@@ -1,0 +1,162 @@
+/* Only in a browser (see remote-shim.js): what it adds, and what makes no sense there. */
+
+.tb-left {
+  padding-left: 0;
+}
+
+#s-reveal,
+#update-badge,
+#updates-install,
+.on-computer {
+  display: none !important;
+}
+
+.rd-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.rd-dot.off {
+  background: var(--accent);
+}
+
+.rd-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  padding: 4px;
+  background: var(--sidebar-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 35%);
+}
+
+.rd-menu button {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 10px;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  font: inherit;
+  text-align: left;
+}
+
+.rd-menu button:hover,
+.rd-menu button:focus-visible {
+  background: var(--hover, rgb(128 128 128 / 18%));
+  outline: none;
+}
+
+.rd-menu kbd {
+  color: var(--muted);
+  font: inherit;
+}
+
+.rd-back {
+  position: fixed;
+  z-index: 70;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 55%);
+}
+
+.rd-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+  width: min(560px, calc(100vw - 32px));
+  height: min(560px, calc(100vh - 32px));
+  padding: 18px;
+  color: var(--text);
+  background: var(--sidebar-bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.rd-dialog h2,
+.rd-dialog p {
+  margin: 0;
+}
+
+.rd-dialog h2 {
+  font-size: 15px;
+}
+
+.rd-dialog input {
+  padding: 8px 10px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: 12px Menlo, Consolas, monospace;
+}
+
+.rd-error {
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.rd-folders {
+  flex: 1;
+  overflow-y: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.rd-folder {
+  overflow: hidden;
+  padding: 6px 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rd-folder:hover,
+.rd-folder.on {
+  background: var(--hover, rgb(128 128 128 / 18%));
+}
+
+.rd-empty {
+  padding: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.rd-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.rd-space {
+  flex: 1;
+}
+
+.rd-actions button {
+  padding: 7px 14px;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: inherit;
+}
+
+.rd-actions button.primary {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.rd-actions button:disabled {
+  opacity: 0.5;
+}

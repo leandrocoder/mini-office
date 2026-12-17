@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, ipcMain, screen, dialog, shell, Notification, powerSaveBlocker, protocol, net, nativeTheme, safeStorage } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain: electronIpc, screen, dialog, shell, Notification, powerSaveBlocker, protocol, net, nativeTheme, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -30,6 +30,7 @@ const i18n = require('./i18n');
 const platform = require('./platform');
 const screens = require('./screens');
 const Themes = require('./renderer/themes');
+const { createRemoteWindows, createFiles, listFolder, makeFolder } = require('./remote-window');
 const { OWN_KEYS, placeOf, savedWindows, isTerminalReply, createRestore } = require('./windows');
 const worktrees = require('./worktrees');
 const tokens = require('./tokens');
@@ -55,6 +56,21 @@ pages.registerScheme(protocol);
 const EXT_SCHEME = 'mo-ext';
 protocol.registerSchemesAsPrivileged([{ scheme: EXT_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 const { t } = i18n;
+
+// The channels of the windows. They are also kept here, for the windows that are not in Electron:
+// the ones the Remote extension opens in a browser (src/remote-window.js).
+const ipcHandlers = new Map();
+const ipcListeners = new Map();
+const ipcMain = {
+  handle(channel, fn) {
+    ipcHandlers.set(channel, fn);
+    electronIpc.handle(channel, fn);
+  },
+  on(channel, fn) {
+    ipcListeners.set(channel, fn);
+    electronIpc.on(channel, fn);
+  },
+};
 
 let settings = null; // carregado no app.whenReady (precisa do userData)
 let dataDir = null; // <userData>/data: tudo que o app grava (ver data-dir.js)
@@ -253,7 +269,7 @@ function saveAgents() {
 // Arquivo ilegível vai para data/corrupt e o resto carrega; a pessoa precisa saber.
 function reportStoreProblems() {
   if (!store.problems.length) return;
-  dialog.showMessageBox(mainWindow()?.win, {
+  dialog.showMessageBox(localWindow()?.win, {
     type: 'warning',
     message: t('store.recovered', { count: store.problems.length }),
     detail: t('store.recoveredDetail', { path: path.join(store.root, 'corrupt') }),
@@ -951,7 +967,8 @@ function markSeen(id) {
   if (activity.get(id)?.key === 'calling') setActivity(id, seenActivity());
 }
 
-const focusedWindow = () => [...windows.values()].find((w) => w.win.isFocused()) || null;
+const windowInUse = (w) => (w.win ? w.win.isFocused() : w.focused);
+const focusedWindow = () => [...windows.values()].find(windowInUse) || null;
 const windowFocused = () => !!focusedWindow();
 
 function showWindow(w) {
@@ -963,7 +980,7 @@ function showWindow(w) {
 
 // Opens the agent in the window that already shows it, else in the one used last.
 function focusAgent(id) {
-  const w = [...windows.values()].reverse().find((x) => x.viewing === id) || mainWindow();
+  const w = localWindows().reverse().find((x) => x.viewing === id) || localWindow();
   if (!w) return;
   showWindow(w);
   sendTo(w.id, 'agent:focus', id);
@@ -1904,6 +1921,16 @@ function extensionServices(ext) {
       // For the extension that carries the phone connection (Remote): it says how to reach the
       // phones ({ clients(), broadcast(event, data) }) and passes their requests to the app's API.
       serve: (link) => serveRemote(ext, link),
+      // Desktop mode: a whole window of the app in a browser. allow: the calls to this extension
+      // it may make. open(link, { browser, allow }) -> { id,
+      // message(text), pressure(high), down(), resume(link, seen), close() }.
+      desktop: {
+        open: (link, opts) => {
+          const w = openRemoteWindow(ext.id, link, opts);
+          ext.disposers.push(() => w.close());
+          return w;
+        },
+      },
       request: (method, pathname, body) => remoteDispatch(String(method), String(pathname), body),
       // The pixel avatar script the phone page draws the agents with.
       avatarScript: () => avatarScript(),
@@ -2287,7 +2314,7 @@ function applyTheme() {
   const changed = shownTheme !== state.id;
   shownTheme = state.id;
   if (changed) {
-    for (const { win } of windows.values()) {
+    for (const { win } of localWindows()) {
       if (win.isDestroyed()) continue;
       win.setBackgroundColor(currentTheme().ui.bg);
       if (!platform.isMac) win.setTitleBarOverlay(titleBarColors());
@@ -2373,13 +2400,7 @@ function createWindow({ bounds = null, maximized = false, ui = {}, restored = fa
   });
 
   // Gone from the window (closed, or ⌘R building the interface again): its terminals too.
-  const detach = () => {
-    entry.viewing = null;
-    entry.ready = false;
-    for (const set of attached.values()) set.delete(id);
-    stopMemoryWatch(id);
-    viewingChanged();
-  };
+  const detach = () => detachWindow(entry);
   win.webContents.on('did-start-navigation', (e) => {
     if (e.isMainFrame && !e.isSameDocument) detach();
   });
@@ -2400,12 +2421,20 @@ function createWindow({ bounds = null, maximized = false, ui = {}, restored = fa
     windows.delete(id);
     detach();
     // The last window stays saved, to come back on the next launch.
-    if (windows.size) return saveWindows();
+    if (localWindows().length) return saveWindows();
     // Hidden windows of extensions (the Remote extension's WebRTC) would keep the app open.
     for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.destroy();
   });
   saveWindows();
   return entry;
+}
+
+function detachWindow(entry) {
+  entry.viewing = null;
+  entry.ready = false;
+  for (const set of attached.values()) set.delete(entry.id);
+  stopMemoryWatch(entry.id);
+  viewingChanged();
 }
 
 // The windows of the last launch, or the first one.
@@ -2419,7 +2448,7 @@ function openSavedWindows() {
 const ownUi = () => Object.fromEntries([...OWN_KEYS].filter((key) => key in uiState).map((key) => [key, uiState[key]]));
 
 // Another window, a little below the one in use and like it. cwd: the office it opens on.
-function openNewWindow(from = mainWindow(), cwd = null) {
+function openNewWindow(from = localWindow(), cwd = null) {
   const ui = { ...(from ? from.ui : ownUi()) };
   delete ui['ext-view'];
   delete ui['side-pane'];
@@ -2435,8 +2464,9 @@ function openNewWindow(from = mainWindow(), cwd = null) {
 // In ui.json, in the order they were used (the last one opens in front). Not while quitting:
 // the windows close one by one then, and all of them have to come back.
 function saveWindows() {
-  if (quitting || !uiFile || !windows.size) return;
-  uiState.windows = [...windows.values()].map(({ win, ui }) => ({ bounds: win.getNormalBounds(), maximized: win.isMaximized(), ui }));
+  const local = localWindows();
+  if (quitting || !uiFile || !local.length) return;
+  uiState.windows = local.map(({ win, ui }) => ({ bounds: win.getNormalBounds(), maximized: win.isMaximized(), ui }));
   if (!uiTimer) uiTimer = setTimeout(writeUi, 1000);
 }
 
@@ -2447,11 +2477,20 @@ function mainWindow() {
   return list.find((w) => w.ready) || list[0] || null;
 }
 
-const windowOf = (e) => BrowserWindow.fromWebContents(e.sender) || mainWindow()?.win;
+// The ones on this computer; the others are in a browser (src/remote-window.js) and have no win.
+const localWindows = () => [...windows.values()].filter((w) => w.win);
+
+function localWindow() {
+  const list = localWindows().reverse();
+  return list.find((w) => w.ready) || list[0] || null;
+}
+
+const windowOf = (e) => BrowserWindow.fromWebContents(e.sender) || localWindow()?.win;
 
 function sendTo(id, channel, ...args) {
   const w = windows.get(id);
-  if (w && !w.win.isDestroyed()) w.win.webContents.send(channel, ...args);
+  if (w?.remote) w.remote.event(channel, args);
+  else if (w && !w.win.isDestroyed()) w.win.webContents.send(channel, ...args);
 }
 
 // Every window, and the phones.
@@ -3456,7 +3495,7 @@ ipcMain.on('agents:viewing', (e, id) => {
   const w = windows.get(e.sender.id);
   if (!w || w.viewing === (id || null)) return;
   w.viewing = id || null;
-  if (w.viewing && w.win.isFocused()) markSeen(w.viewing);
+  if (w.viewing && windowInUse(w)) markSeen(w.viewing);
   viewingChanged();
 });
 
@@ -3464,7 +3503,7 @@ ipcMain.on('agents:viewing', (e, id) => {
 // using: each window hears which agents the others show.
 function viewingChanged() {
   for (const w of windows.values()) {
-    sendTo(w.id, 'windows:viewing', [...windows.values()].filter((x) => x !== w && x.viewing).map((x) => x.viewing));
+    sendTo(w.id, 'windows:viewing', [...windows.values()].filter((x) => x !== w && x.viewing && !x.away).map((x) => x.viewing));
   }
 }
 
@@ -3488,6 +3527,72 @@ ipcMain.on('pty:resize', (e, id, cols, rows) => {
 ipcMain.on('open:external', (_e, url) => {
   if (/^https?:\/\//.test(url)) shell.openExternal(url);
 });
+
+// ---------- Windows in a browser ----------
+// The Remote extension's desktop mode: it carries the connection (ctx.remote.desktop), and each
+// browser is one more window here. See src/remote-window.js.
+
+const remoteUi = new Map(); // browser -> its windows' own interface state, for the next one it opens
+let remoteWindowsHost = null;
+
+function remoteWindows() {
+  return (remoteWindowsHost ||= createRemoteWindows({
+    handlers: ipcHandlers,
+    listeners: ipcListeners,
+    open(entry) {
+      entry.attachedTo = () => [...attached].filter(([, set]) => set.has(entry.id)).map(([id]) => id);
+      windows.set(entry.id, entry);
+    },
+    reset: detachWindow,
+    // Without a connection it cant be the one that starts an agent or plays the sound.
+    away(entry, gone) {
+      if (gone) entry.wasReady = entry.ready;
+      entry.away = gone;
+      entry.ready = gone ? false : entry.wasReady;
+      if (gone) entry.focused = false;
+      viewingChanged();
+    },
+    close(entry) {
+      windows.delete(entry.id);
+      detachWindow(entry);
+    },
+    isAttached: (agentId, windowId) => !!attached.get(agentId)?.has(windowId),
+    boot(entry) {
+      const { windows: _saved, ...state } = uiState;
+      for (const key of OWN_KEYS) delete state[key];
+      return { ui: { ...state, ...entry.ui, importedLocalStorage: true }, theme: themeState(), platform: process.platform, home: os.homedir() };
+    },
+    // The extension that carries the connection decides who gets in: that is done on this computer.
+    refuses: (entry, channel, args) => (channel === 'ext:invoke' || channel === 'ext:call') && args[0] === entry.carrier && !entry.allow.includes(args[1]),
+    readFile: createFiles({ root: app.getAppPath(), extFile: (id, rel) => extensionHost?.fileFor(id, rel) || null }),
+    own: {
+      // The page is in front and someone is using it.
+      'remote:focus': (entry, on) => {
+        entry.focused = !!on;
+        if (!on) return;
+        windows.delete(entry.id); // the window used last goes to the end (see mainWindow)
+        windows.set(entry.id, entry);
+        if (entry.viewing) markSeen(entry.viewing);
+        checkFolders();
+      },
+      'remote:folder': (_entry, dir) => listFolder(dir ? expandHome(String(dir)) : '', os.homedir()),
+      'remote:newFolder': (_entry, dir, name) => makeFolder(dir, name),
+      'remote:upload': (_entry, agentId, chunk) => (findAgent(agentId) ? uploads().chunk(agentId, chunk || {}) : { error: 'left' }),
+      'remote:installExtension': (_entry, dir) => extensionHost.install(String(dir)),
+      'remote:page': (_entry, url) => pages.inline(String(url)),
+      'remote:pageFile': (_entry, url, rel) => pages.fileNextTo(String(url), String(rel)),
+    },
+  }));
+}
+
+// For ctx.remote.desktop: link is { send(text, bulk) }; browser: an id of the one connecting.
+function openRemoteWindow(carrier, link, { browser = '', allow = [] } = {}) {
+  const ui = remoteUi.get(browser) || { ...(localWindow()?.ui || ownUi()) };
+  const w = remoteWindows().create(link, { ui, allow });
+  w.entry.carrier = carrier;
+  remoteUi.set(browser, w.entry.ui);
+  return w;
+}
 
 // ---------- Phone access ----------
 // The connection to the phones (WebRTC, pairing by QR code, notifications and the phone page's
@@ -3874,7 +3979,7 @@ const remoteDispatch = (method, pathname, body) => (remoteDispatcher ||= createR
 // ---------- Ciclo de vida ----------
 
 function runSmoke() {
-  const { win } = mainWindow();
+  const { win } = localWindow();
   const errors = [];
   const watch = (wc, label) =>
     wc.on('console-message', (e) => {
@@ -4103,14 +4208,14 @@ app.whenReady().then(async () => {
   if (SMOKE) runSmoke();
   // Not getAllWindows(): an extension's hidden window (Remote) is not the app's window.
   app.on('activate', () => {
-    if (!windows.size) openSavedWindows();
+    if (!localWindows().length) openSavedWindows();
   });
 });
 
 // kill -TERM (update.sh, scripts/linux/install.sh): quit normally, saving the state.
 process.on('SIGTERM', () => app.quit());
 
-app.on('second-instance', () => showWindow(mainWindow()));
+app.on('second-instance', () => showWindow(localWindow()));
 
 app.on('window-all-closed', () => {
   freezeOpenSessions();

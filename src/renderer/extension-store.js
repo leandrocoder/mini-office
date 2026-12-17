@@ -335,7 +335,7 @@ const ExtensionStore = (() => {
         readmeFor = null;
         return act(() => window.api.extensions.reload(ext.id));
       }, t('extensions.reloadHint')),
-      button('store-btn', t('extensions.reveal'), () => window.api.extensions.reveal(ext.id)),
+      button('store-btn on-computer', t('extensions.reveal'), () => window.api.extensions.reveal(ext.id)),
     );
     info.append(actions);
     head.append(info);
@@ -643,11 +643,11 @@ const ExtensionStore = (() => {
         t('extensions.install'),
         installFromFolder,
       ),
-      headerButton(
+      ...(window.RemoteDesktop ? [] : [headerButton(
         '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" /></svg>',
         t('extensions.openFolder'),
         () => window.api.extensions.reveal(null),
-      ),
+      )]),
       headerButton(
         '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3" /></svg>',
         t('store.refresh'),

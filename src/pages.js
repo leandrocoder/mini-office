@@ -65,6 +65,94 @@ function handleProtocol(protocol, net) {
   });
 }
 
+// ---------- For a window in a browser ----------
+// There is no artifact:// there. The page goes as one text, with the files next to it inside, and
+// runs in a frame without this origin's access (src/remote/desktop/view.html). What its scripts
+// fetch by a relative address is asked to the window (PAGE_SCRIPT).
+
+const MAX_INLINE = 24 * 1024 * 1024;
+const MIME = {
+  '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.csv': 'text/csv', '.txt': 'text/plain', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf',
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.mp4': 'video/mp4', '.webm': 'video/webm', '.pdf': 'application/pdf',
+};
+
+const PAGE_SCRIPT = `<script>(()=>{const rel=(u)=>{u=String(u);return u&&!/^(?:[a-z][\\w+.-]*:|\\/\\/|#)/i.test(u)};let n=0;const wait=new Map();addEventListener('message',(e)=>{const m=e.data;if(e.source!==parent||!m||m.type!=='page-file')return;const w=wait.get(m.id);wait.delete(m.id);w&&w(m)});const ask=(path)=>new Promise((r)=>{wait.set(++n,r);parent.postMessage({type:'page-file',id:n,path},'*')});const real=window.fetch;window.fetch=(input,init)=>{const u=typeof input==='string'?input:input&&input.url;if(typeof input!=='string'||!rel(u))return real(input,init);return ask(u).then((m)=>m.body?new Response(m.body,{headers:{'Content-Type':m.mime}}):new Response('Not found',{status:404}))};document.addEventListener('click',(e)=>{const a=e.target.closest&&e.target.closest('a[href]');if(!a||e.defaultPrevented)return;const h=a.getAttribute('href').trim();if(!rel(h))return;e.preventDefault();parent.postMessage({type:'page-open',path:h},'*')})})();</script>`;
+
+// The file a page's address points to, only inside the folders that were opened.
+function nextTo(file, ref) {
+  const clean = String(ref).trim().split(/[?#]/)[0];
+  if (!clean || /^(?:[a-z][\w+.-]*:|\/\/)/i.test(clean)) return null;
+  let rel;
+  try {
+    rel = decodeURIComponent(clean);
+  } catch {
+    return null;
+  }
+  const target = path.resolve(path.dirname(file), rel);
+  return isAllowed(target) && fs.statSync(target, { throwIfNoEntry: false })?.isFile() ? target : null;
+}
+
+const mimeOf = (file) => MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
+
+function inline(url) {
+  const file = fromUrl(url);
+  if (!file || !isAllowed(path.resolve(file)) || !HTML_RE.test(file)) return { error: 'notFound' };
+  let html;
+  try {
+    html = fs.readFileSync(file, 'utf8');
+  } catch {
+    return { error: 'notFound' };
+  }
+  let left = MAX_INLINE;
+  const data = (target, body = null) => {
+    const buf = body ?? fs.readFileSync(target);
+    if (buf.length > left) return null;
+    left -= buf.length;
+    return `data:${mimeOf(target)};base64,${buf.toString('base64')}`;
+  };
+  // A style sheet's own url(...) and @import are relative to it.
+  const css = (text, from, depth = 0) =>
+    text.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)|@import\s+(["'])([^"']+)\3/g, (all, _q, u, _q2, imported) => {
+      const target = nextTo(from, u || imported);
+      if (!target || depth > 4) return all;
+      const body = /\.css$/i.test(target) ? Buffer.from(css(fs.readFileSync(target, 'utf8'), target, depth + 1)) : null;
+      const uri = data(target, body);
+      return uri ? (imported ? `@import "${uri}"` : `url("${uri}")`) : all;
+    });
+  const attr = (tag, name, target, body) => {
+    const uri = target && data(target, body);
+    return uri ? tag.replace(new RegExp(`(\\s${name}\\s*=\\s*)(?:"[^"]*"|'[^']*'|[^\\s>]+)`, 'i'), (_m, head) => `${head}"${uri}"`) : tag;
+  };
+  const valueOf = (tag, name) => {
+    const m = tag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i'));
+    return m ? (m[1] ?? m[2] ?? m[3]) : null;
+  };
+  html = html
+    .replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (_m, a, text, b) => a + css(text, file) + b)
+    .replace(/<link\b[^>]*>/gi, (tag) => {
+      const target = nextTo(file, valueOf(tag, 'href') || '');
+      if (!target) return tag;
+      return attr(tag, 'href', target, /\.css$/i.test(target) ? Buffer.from(css(fs.readFileSync(target, 'utf8'), target)) : null);
+    })
+    .replace(/<(?:script|img|source|audio|video|embed)\b[^>]*>/gi, (tag) => {
+      const out = attr(tag, 'src', nextTo(file, valueOf(tag, 'src') || ''));
+      return /^<video/i.test(tag) ? attr(out, 'poster', nextTo(file, valueOf(tag, 'poster') || '')) : out;
+    });
+  // First thing in the page, so its own scripts already find it; the doctype stays on top.
+  const at = html.match(/^\s*(?:<!--[\s\S]*?-->\s*)*(?:<!doctype[^>]*>)?/i)[0].length;
+  return { html: html.slice(0, at) + PAGE_SCRIPT + withLinkScript(html.slice(at)), name: path.basename(file) };
+}
+
+// A file by its relative address: { url } of another page, or its bytes.
+function fileNextTo(url, rel) {
+  const file = fromUrl(url);
+  const target = file && isAllowed(path.resolve(file)) && nextTo(file, rel);
+  if (!target) return { error: 'notFound' };
+  if (fs.statSync(target).size > MAX_INLINE) return { error: 'tooBig' };
+  return { url: toUrl(target), page: HTML_RE.test(target), mime: mimeOf(target), body: fs.readFileSync(target) };
+}
+
 // Resolve o caminho que o agente passou (relativo à pasta dele, ~ ou file://).
 // Devolve o caminho absoluto, ou lança um erro com o motivo.
 function resolvePage(input, cwd, home) {
@@ -110,4 +198,4 @@ function unwatch(agentId) {
   watchers.delete(agentId);
 }
 
-module.exports = { SCHEME, withLinkScript, registerScheme, handleProtocol, resolvePage, allow, watch, unwatch, toUrl, fromUrl };
+module.exports = { SCHEME, withLinkScript, registerScheme, handleProtocol, resolvePage, allow, watch, unwatch, toUrl, fromUrl, inline, fileNextTo };
