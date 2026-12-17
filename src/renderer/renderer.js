@@ -16,29 +16,6 @@ const listEl = document.getElementById('agent-list');
 const termsEl = document.getElementById('terminals');
 const emptyEl = document.getElementById('empty');
 
-const THEME = {
-  background: '#1a1b1e',
-  foreground: '#d8dae0',
-  cursor: '#d8dae0',
-  selectionBackground: '#3b4252',
-  black: '#1a1b1e',
-  red: '#e06c75',
-  green: '#98c379',
-  yellow: '#e5c07b',
-  blue: '#61afef',
-  magenta: '#c678dd',
-  cyan: '#56b6c2',
-  white: '#d8dae0',
-  brightBlack: '#5c6370',
-  brightRed: '#ef8891',
-  brightGreen: '#b5e08f',
-  brightYellow: '#f0d197',
-  brightBlue: '#84c2f5',
-  brightMagenta: '#d79ee8',
-  brightCyan: '#7fd0da',
-  brightWhite: '#ffffff',
-};
-
 const LAST_ACTIVE_KEY = 'lastActive';
 
 // ---------- Idioma ----------
@@ -905,7 +882,6 @@ function ensureTerminal(agent) {
     lineHeight: 1.15,
     allowProposedApi: true,
     macOptionClickForcesSelection: true,
-    theme: THEME,
     // Links OSC 8 (o Claude Code manda assim, com a URL inteira mesmo quando ela quebra de linha).
     linkHandler: { activate: (_e, uri) => openUri(agent, uri), allowNonHttpProtocols: true },
   });
@@ -913,6 +889,8 @@ function ensureTerminal(agent) {
   term.loadAddon(fit);
   term.loadAddon(new WebLinksAddon.WebLinksAddon((_e, uri) => openUri(agent, uri)));
   term.registerLinkProvider(pageLinkProvider(term, agent));
+  // What the program asks about the colors is answered once, in the main process (screens.js).
+  for (const code of [10, 11]) term.parser.registerOscHandler(code, (data) => data.split(';').includes('?'));
   term.open(el);
 
   term.onData((data) => {
@@ -1130,8 +1108,14 @@ function terminalOptions() {
     fontSize: settings.fontSize,
     cursorBlink: settings.cursorBlink,
     scrollback: settings.scrollback,
+    ...Themes.xterm(AppTheme.current()),
   };
 }
+
+AppTheme.onChange(() => {
+  if (settings) applyTerminalSettings();
+  paintThemes();
+});
 
 // Ajustes do terminal mudam na hora em todos os terminais já abertos.
 function applyTerminalSettings() {
@@ -2777,8 +2761,76 @@ function fillLanguages() {
   );
 }
 
+// The theme is not part of the form: a click applies it, in every window.
+const sThemes = document.getElementById('s-themes');
+
+const themeName = (id) => (id === Themes.SYSTEM ? t('settings.themeSystem') : Themes.get(id).name);
+const themeChoices = () => [Themes.SYSTEM, ...Themes.THEMES.map((th) => th.id)];
+
+function themeSample({ ui, term }) {
+  const half = document.createElement('span');
+  half.className = 'theme-half';
+  half.style.background = ui.bg;
+  const side = document.createElement('i');
+  side.style.background = ui.sidebar;
+  const lines = document.createElement('span');
+  for (const [color, width] of [[ui.accent, 45], [ui.text, 85], [term.green, 60], [term.blue, 70]]) {
+    const line = document.createElement('b');
+    line.style.background = color;
+    line.style.width = `${width}%`;
+    lines.append(line);
+  }
+  half.append(side, lines);
+  return half;
+}
+
+function paintThemes() {
+  if (!sThemes.childElementCount) return;
+  for (const card of sThemes.children) {
+    const on = card.dataset.theme === AppTheme.choice();
+    card.setAttribute('aria-checked', String(on));
+    card.tabIndex = on ? 0 : -1;
+  }
+}
+
+function fillThemes() {
+  sThemes.replaceChildren(
+    ...themeChoices().map((id) => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'theme-card';
+      card.dataset.theme = id;
+      card.setAttribute('role', 'radio');
+      const sample = document.createElement('span');
+      sample.className = 'theme-sample';
+      sample.append(...(id === Themes.SYSTEM ? ['light', 'dark'] : [id]).map((x) => themeSample(Themes.get(x))));
+      const name = document.createElement('span');
+      name.className = 'theme-name';
+      name.textContent = themeName(id);
+      card.append(sample, name);
+      return card;
+    }),
+  );
+  paintThemes();
+}
+
+sThemes.addEventListener('click', (ev) => {
+  const id = ev.target.closest('.theme-card')?.dataset.theme;
+  if (id) AppTheme.choose(id);
+});
+sThemes.addEventListener('keydown', (ev) => {
+  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key];
+  if (!step) return;
+  ev.preventDefault();
+  const cards = [...sThemes.children];
+  const next = cards[(cards.indexOf(document.activeElement) + step + cards.length) % cards.length];
+  next.focus();
+  AppTheme.choose(next.dataset.theme);
+});
+
 function fillSettingsForm(s) {
   fillLanguages();
+  fillThemes();
   sLanguage.value = s.language;
   sCommand.value = s.agentCommand;
   sCodexCommand.value = s.codexCommand;

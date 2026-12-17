@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, ipcMain, screen, dialog, shell, Notification, powerSaveBlocker, protocol, net, safeStorage } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, screen, dialog, shell, Notification, powerSaveBlocker, protocol, net, nativeTheme, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -29,6 +29,7 @@ const usageProbe = require('./usage-probe');
 const i18n = require('./i18n');
 const platform = require('./platform');
 const screens = require('./screens');
+const Themes = require('./renderer/themes');
 const { OWN_KEYS, placeOf, savedWindows, isTerminalReply, createRestore } = require('./windows');
 const worktrees = require('./worktrees');
 const tokens = require('./tokens');
@@ -94,6 +95,7 @@ function bundledConfig() {
 
 const SETTINGS_DEFAULTS = {
   language: i18n.FALLBACK,
+  theme: Themes.DEFAULT, // a theme of renderer/themes.js, or 'system' (light or dark, as the computer)
   agentCommand: 'claude {args}',
   codexCommand: 'codex {args}',
   customCommand: 'gemini -m {model}', // comando padrão de "Outra CLI"; cada agente pode ter o seu
@@ -139,6 +141,7 @@ function cleanSettings(raw, base) {
     if (raw[k] !== undefined && raw[k] !== '' && Number.isFinite(n)) out[k] = Math.round(Math.min(max, Math.max(min, n)));
   };
   if (typeof raw.language === 'string' && i18n.has(raw.language)) out.language = raw.language;
+  if (Themes.has(raw.theme)) out.theme = raw.theme;
   str('agentCommand');
   str('codexCommand');
   str('customCommand');
@@ -431,6 +434,24 @@ function mcpConfig(agent) {
 
 // Hooks que avisam o Mini Office do que o agente está fazendo. A saída vai
 // para /dev/null: no UserPromptSubmit ela entraria no contexto do Claude.
+// Claude Code's "auto" theme takes the terminal's colors and changes with them. A theme of the
+// person's own (colorblind, ANSI, custom) stays; plain dark or light gives way to the app's.
+function followsAppTheme(cwd) {
+  const files = [
+    ...[...claudeConfigDirs()].flatMap((dir) => [path.join(dir, 'settings.json'), path.join(dir, '.claude.json')]),
+    path.join(os.homedir(), '.claude.json'),
+    path.join(cwd, '.claude', 'settings.json'),
+    path.join(cwd, '.claude', 'settings.local.json'),
+  ];
+  return files.every((file) => {
+    try {
+      return [undefined, 'auto', 'dark', 'light'].includes(JSON.parse(fs.readFileSync(file, 'utf8')).theme);
+    } catch {
+      return true;
+    }
+  });
+}
+
 function hookSettings(agent) {
   const command = `curl -s -m 2 -o /dev/null -X POST -H 'Content-Type: application/json' --data-binary @- ${hookUrl(agent)} >/dev/null 2>&1 || true`;
   const hook = [{ hooks: [{ type: 'command', command }] }];
@@ -450,6 +471,7 @@ function hookSettings(agent) {
       additionalDirectories: [uploads().ensureDir(agent.id), ensureArtifactsDir(agent)],
     },
     ...(disabledMcpjsonServers ? { disabledMcpjsonServers } : {}),
+    ...(followsAppTheme(agent.cwd) ? { theme: 'auto' } : {}),
     disableAgentView: true, // a sessão fica neste terminal (ver CLAUDE_CODE_DISABLE_AGENT_VIEW)
     hooks: {
       SessionStart: hook,
@@ -803,7 +825,9 @@ function startAgent(agent, cols, rows, { resume = false, owner = null } = {}) {
     env,
   });
 
-  screens.open(agent.id, cols || 100, rows || 30);
+  screens.open(agent.id, cols || 100, rows || 30, {
+    onColorQuery: (code, data) => running.get(agent.id) === proc && proc.write(Themes.colorReply(currentTheme(), code, data)),
+  });
   let startup = codex ? '' : null; // saída do Codex até ele avisar que está pronto
   const custom = providerOf(agent) === 'custom';
   if (custom) customState.set(agent.id, { lastOutput: 0, turnAt: 0 });
@@ -2249,6 +2273,43 @@ function killAll() {
 
 // ---------- Janela ----------
 
+const currentTheme = () => Themes.resolve(settings.theme, nativeTheme.shouldUseDarkColors);
+const titleBarColors = () => ({ color: currentTheme().ui.sidebar, symbolColor: currentTheme().ui.text, height: 39 });
+const themeState = () => ({ choice: settings.theme, id: currentTheme().id });
+
+let shownTheme = null; // the theme on screen now
+
+// Everything that isn't the page: the system's menus and dialogs, the window frame, and the tools
+// in the terminals that follow the theme (they ask for the new colors and repaint).
+function applyTheme() {
+  nativeTheme.themeSource = settings.theme === Themes.SYSTEM ? 'system' : currentTheme().dark ? 'dark' : 'light';
+  const state = themeState();
+  const changed = shownTheme !== state.id;
+  shownTheme = state.id;
+  if (changed) {
+    for (const { win } of windows.values()) {
+      if (win.isDestroyed()) continue;
+      win.setBackgroundColor(currentTheme().ui.bg);
+      if (!platform.isMac) win.setTitleBarOverlay(titleBarColors());
+    }
+  }
+  send('theme:changed', state);
+  if (changed) for (const [id, proc] of running) if (screens.followsTheme(id)) proc.write(Themes.changeReport(currentTheme()));
+}
+
+// The computer went dark or light.
+nativeTheme.on('updated', () => {
+  if (settings?.theme === Themes.SYSTEM && shownTheme && currentTheme().id !== shownTheme) applyTheme();
+});
+
+ipcMain.on('theme:get', (e) => (e.returnValue = themeState()));
+ipcMain.handle('theme:set', (_e, id) => {
+  if (!Themes.has(id) || id === settings.theme) return;
+  settings = { ...settings, theme: id };
+  saveSettings();
+  applyTheme();
+});
+
 // The app's own top bar (#topbar, 40px) takes the place of the system title bar.
 // Mac: traffic lights inside the bar. Linux/Windows: no system frame, and the window
 // buttons (minimize, maximize, close) are drawn over the right end of the bar in its colors,
@@ -2263,7 +2324,7 @@ function windowChrome() {
   return {
     titleBarStyle: 'hidden',
     // 39px: leaves the bar's 1px bottom border visible under the buttons.
-    titleBarOverlay: { color: '#141517', symbolColor: '#d8dae0', height: 39 },
+    titleBarOverlay: titleBarColors(),
     autoHideMenuBar: true,
   };
 }
@@ -2280,7 +2341,7 @@ function createWindow({ bounds = null, maximized = false, ui = {}, restored = fa
     ...(place || {}),
     minWidth: 700,
     minHeight: 400,
-    backgroundColor: '#1a1b1e',
+    backgroundColor: currentTheme().ui.bg,
     ...windowChrome(),
     icon: APP_ICON,
     webPreferences: {
@@ -2456,6 +2517,7 @@ handleShared('settings:set', (_e, patch) => {
   updateKeepAwake();
   if (settings.language !== before) changeLanguage();
   updates?.setEnabled(settings.updateCheck);
+  if (patch?.theme) applyTheme();
   return publicSettings();
 });
 
@@ -2638,6 +2700,7 @@ handleShared('settings:reset', () => {
   const before = settings.language;
   settings = baseSettings();
   if (settings.language !== before) changeLanguage();
+  applyTheme();
   try {
     fs.rmSync(settingsFile, { force: true });
   } catch {}
@@ -4019,6 +4082,7 @@ app.whenReady().then(async () => {
   dataDir = prepareDataDir(app.getPath('userData'));
   loadUi();
   loadSettings();
+  applyTheme();
   loadUsage();
   pages.handleProtocol(protocol, net);
   handleExtensionProtocol();

@@ -975,7 +975,12 @@ The ⚙︎ at the top of the list (or `⌘,`) opens the app settings:
   model/effort preselected in the new agent form.
 - **Terminal**: font, size, scrollback lines and blinking cursor. Changes right away in every open
   terminal.
-- **General**: language and **Keep the Mac awake** while there are recurring or triggered tasks in an
+- **General**: **Theme** (Mini Office, Mini Office Light, Dracula, Nord, Gruvbox, Catppuccin, Solarized
+  Dark and Light, or System, which follows the computer's light/dark). A click applies it right away in
+  every window, the extensions and the agents' terminals; also in the palette (`⌘P`, "Theme: ..."). The
+  agents keep working: Claude Code runs with its `auto` theme and repaints itself (unless you picked a
+  theme of your own there, such as a colorblind one); Codex takes the new colors the next time its
+  session starts. The themes are in `src/renderer/themes.js`. Also here: language and **Keep the Mac awake** while there are recurring or triggered tasks in an
   agent's column (only prevents idle sleep; closing the lid still puts it to sleep).
 - **Git**: whether new agents start on a separate branch, the worktrees folder (applies to new
   copies), the branch prefix (`mini-office/` by default; applies to new branches), opening PRs as

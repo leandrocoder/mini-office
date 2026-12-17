@@ -9,12 +9,28 @@ const { parseMenu } = require('./menu');
 const SCROLLBACK = 2000;
 const screens = new Map(); // agentId -> { term, version }
 
-function open(id, cols, rows) {
+// onColorQuery(code, data): the program asked for the terminal's text (10) or background (11) color.
+function open(id, cols, rows, { onColorQuery } = {}) {
   close(id);
   const term = new Terminal({ cols, rows, scrollback: SCROLLBACK, allowProposedApi: true });
   const serializer = new SerializeAddon();
   term.loadAddon(serializer);
-  screens.set(id, { term, serializer, version: 0 });
+  const s = { term, serializer, version: 0, followsTheme: false };
+  for (const code of [10, 11]) {
+    term.parser.registerOscHandler(code, (data) => {
+      if (!data.split(';').includes('?')) return false;
+      onColorQuery?.(code, data);
+      return true;
+    });
+  }
+  // Mode 2031: the program wants to know when the terminal turns dark or light.
+  for (const [final, on] of [['h', true], ['l', false]]) {
+    term.parser.registerCsiHandler({ prefix: '?', final }, (params) => {
+      if (params.includes(2031)) s.followsTheme = on;
+      return false;
+    });
+  }
+  screens.set(id, s);
 }
 
 function write(id, data) {
@@ -92,6 +108,8 @@ function viewport(id) {
 
 const menu = (id) => parseMenu(viewport(id));
 
+const followsTheme = (id) => !!screens.get(id)?.followsTheme;
+
 const version = (id) => screens.get(id)?.version ?? 0;
 
-module.exports = { open, write, resize, close, settled, snapshot, text, viewport, menu, version };
+module.exports = { open, write, resize, close, settled, snapshot, text, viewport, menu, version, followsTheme };

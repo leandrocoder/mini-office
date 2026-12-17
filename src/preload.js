@@ -75,6 +75,11 @@ contextBridge.exposeInMainWorld('api', {
       ipcRenderer.send('ui:set', key, value ?? null);
     },
   },
+  theme: {
+    get: () => ipcRenderer.sendSync('theme:get'),
+    set: (id) => ipcRenderer.invoke('theme:set', id),
+    onChange: (cb) => ipcRenderer.on('theme:changed', (_e, state) => cb(state)),
+  },
   getI18n: () => ipcRenderer.invoke('i18n:get'),
   onI18n: (cb) => ipcRenderer.on('i18n:changed', (_e, bundle) => cb(bundle)),
   getSettings: () => ipcRenderer.invoke('settings:get'),

@@ -9,6 +9,9 @@
     <title>Mini Office</title>
     <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css" />
     <link rel="stylesheet" href="styles.css" />
+    <!-- In the head: the theme is on before the first paint. -->
+    <script src="themes.js"></script>
+    <script src="theme.js"></script>
   </head>
   <body>
     <header id="topbar">
@@ -491,6 +494,9 @@
         <section class="settings-pane" data-pane="general">
           <label for="s-language" data-i18n="settings.language"></label>
           <select id="s-language"></select>
+          <label id="s-theme-label" data-i18n="settings.theme"></label>
+          <div id="s-themes" class="theme-list" role="radiogroup" aria-labelledby="s-theme-label"></div>
+          <p class="hint" data-i18n="settings.themeHint"></p>
           <label class="check"><input id="s-keep-awake" type="checkbox" /> <span data-i18n="settings.keepAwake"></span></label>
           <p class="hint" data-i18n="settings.keepAwakeHint"></p>
           <p class="hint" data-i18n="settings.languageHint"></p>

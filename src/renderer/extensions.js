@@ -134,6 +134,10 @@ const ExtensionHost = (() => {
   // Where an extension shows up in the window. Each one can be hidden per extension in
   // the Extensions screen (options in data/extensions.json). Registering in a place is a
   // contribution: attach() puts it on screen and returns how to take it off.
+  const themeInfo = () => {
+    const { id, dark, ui, term } = AppTheme.current();
+    return { id, dark, colors: { ui: { ...ui }, term: { ...term } } };
+  };
   const PLACES = ['view', 'buttons', 'palette', 'agentBar'];
   const placeOn = (entry, place) => entry.info.options?.[place] !== false;
 
@@ -744,6 +748,12 @@ const ExtensionHost = (() => {
           ),
         rerender: () => sideOf(pane) === id && renderSide(),
         isShown: () => sideOf(pane) === id && !sideHidden(),
+      },
+      // The app's theme, for what CSS variables don't reach: { id, dark, colors } (colors: the
+      // theme's ui and term). onChange(fn) runs when it changes.
+      theme: {
+        get: () => themeInfo(),
+        onChange: (fn) => own(AppTheme.onChange(() => fn(themeInfo()))),
       },
       palette: { add: (provider) => own(contribute(entry, 'palette', () => OfficeHub.addCommands(provider))) },
       agentBar: {

@@ -711,6 +711,7 @@ const OfficeHub = (() => {
     });
     add('🎉', t('palette.party'), confetti);
     add('⚙︎', t('palette.settings'), () => openSettings());
+    for (const id of themeChoices()) if (id !== AppTheme.choice()) add('🎨', t('palette.theme', { name: themeName(id) }), () => AppTheme.choose(id));
     for (const provider of extCommands) {
       try {
         for (const c of provider() || []) if (c && typeof c.run === 'function') add(c.icon || '🧩', String(c.label || ''), c.run, String(c.hint || ''));

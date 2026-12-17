@@ -9,14 +9,14 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { tags } from '@lezer/highlight';
 
 const colors = {
-  mark: '#7d818c', // the marks themselves (#, **, `, -, >)
-  heading: '#e8a07f',
-  strong: '#f0f1f4',
-  emphasis: '#c9b6ff',
-  code: '#8fd6a9',
-  link: '#7fb4ff',
-  url: '#6b8fc7',
-  quote: '#a3a7b1',
+  mark: 'var(--syn-muted, #7d818c)', // the marks themselves (#, **, `, -, >)
+  heading: 'var(--syn-heading, #e8a07f)',
+  strong: 'var(--syn-strong, #f0f1f4)',
+  emphasis: 'var(--syn-keyword, #c9b6ff)',
+  code: 'var(--syn-string, #8fd6a9)',
+  link: 'var(--syn-link, #7fb4ff)',
+  url: 'var(--syn-link, #6b8fc7)',
+  quote: 'var(--syn-muted, #a3a7b1)',
 };
 
 const highlight = HighlightStyle.define([
@@ -43,18 +43,18 @@ const theme = EditorView.theme(
     '.cm-content': { padding: '0', caretColor: 'var(--text)' },
     '.cm-line': { padding: '0' },
     '.cm-cursor': { borderLeftColor: 'var(--text)' },
-    '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: '#3a3f4b !important' },
+    '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: 'var(--syn-selection, #3a3f4b) !important' },
     '.cm-placeholder': { color: 'var(--muted)' },
     // Find and replace (⌘F / Ctrl+F): the panel on top of the text.
     '.cm-searchMatch': { backgroundColor: '#e8a07f40', outline: '1px solid #e8a07f80' },
     '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: '#e8a07f80' },
-    '.cm-selectionMatch': { backgroundColor: '#ffffff14' },
+    '.cm-selectionMatch': { backgroundColor: 'color-mix(in srgb, var(--text) 8%, transparent)' },
     '.cm-panels': { backgroundColor: 'var(--sidebar-bg, #17181b)', color: 'var(--text)', fontFamily: 'inherit' },
     '.cm-panels.cm-panels-top': { borderBottom: '1px solid var(--border)', marginBottom: '8px' },
     '.cm-panel.cm-search': { padding: '6px 8px', fontSize: '12px' },
     '.cm-panel.cm-search input, .cm-panel.cm-search button, .cm-panel.cm-search label': { fontSize: '12px' },
     '.cm-textfield': { backgroundColor: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--text)', borderRadius: '5px' },
-    '.cm-button': { backgroundImage: 'none', backgroundColor: '#2a2d33', border: '1px solid var(--border)', color: 'var(--text)', borderRadius: '5px' },
+    '.cm-button': { backgroundImage: 'none', backgroundColor: 'var(--raised, #2a2d33)', border: '1px solid var(--border)', color: 'var(--text)', borderRadius: '5px' },
   },
   { dark: true },
 );
