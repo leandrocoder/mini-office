@@ -3693,15 +3693,13 @@ button.hub-tile:hover {
   color: var(--ok);
 }
 
-.hub-cards,
-.hub-prs {
+.hub-cards {
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-.hub-cards li,
-.hub-prs li {
+.hub-cards li {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3711,13 +3709,11 @@ button.hub-tile:hover {
   min-width: 0;
 }
 
-.hub-cards li:hover,
-.hub-prs li:hover {
+.hub-cards li:hover {
   background: var(--hover);
 }
 
-.hub-card-title,
-.hub-pr-title {
+.hub-card-title {
   flex: 1;
   min-width: 0;
   white-space: nowrap;
@@ -3725,24 +3721,10 @@ button.hub-tile:hover {
   text-overflow: ellipsis;
 }
 
-.hub-card-col,
-.hub-pr-status {
+.hub-card-col {
   font-size: 11px;
   color: var(--muted);
   white-space: nowrap;
-}
-
-.hub-pr-num {
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-}
-
-.hub-prs li.checks-failing .hub-pr-num {
-  color: var(--danger);
-}
-
-.hub-prs li.checks-passing .hub-pr-num {
-  color: var(--ok);
 }
 
 .hub-notes {

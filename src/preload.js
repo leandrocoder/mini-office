@@ -154,7 +154,6 @@ contextBridge.exposeInMainWorld('api', {
 
   getChanges: (id, root) => ipcRenderer.invoke('changes:get', id, root || null),
   runChanges: (id, action, arg, root) => ipcRenderer.invoke('changes:run', id, action, arg, root || null),
-  listPrs: (id, force) => ipcRenderer.invoke('prs:list', id, force),
   listCheckpoints: (id) => ipcRenderer.invoke('checkpoints:list', id),
   restoreCheckpoint: (id, checkpointId) => ipcRenderer.invoke('checkpoints:restore', id, checkpointId),
 

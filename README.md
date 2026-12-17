@@ -81,13 +81,13 @@ and a × that closes the conversation.
 
 - **Top**: the room drawn with the office colors, greeting, name, description and folder. With the
   Office map extension on, clicking the room opens the map focused on this office.
-- **Numbers**: who is working, open PRs (warns if CI fails) and hours worked today with the day's
-  tokens. Extensions add their own: the Tasks extension shows open tasks and tasks done today.
+- **Numbers**: who is working and hours worked today with the day's tokens. Extensions add their
+  own: the Tasks extension shows open tasks and tasks done today, Pull requests the open PRs.
 - **Overview**: one card per employee with status, what they are doing, hours today and tokens.
   **Message** sends a text straight to them without opening the conversation (it arrives as a
   request from you). Next to it, the boxes extensions add (the board summary with Tasks on, the
   latest notes with Notes on, the latest artifacts with Artifacts on, who leads the month with
-  Employee of the month on) and the PRs. **Changes** opens the employee's diff.
+  Employee of the month on, the open PRs with Pull requests on). **Changes** opens the employee's diff.
 
 The time clock counts 10 s for every 10 s the employee is working (same rule as the map) and keeps
 70 days in `data/ui.json`.
@@ -327,7 +327,7 @@ trust.
 ### Where extensions come from
 
 The app has no extensions of its own. The official ones (Tasks, Notes, Artifacts, Workflows, Office
-map, Employee of the month) live in their own repo, [mini-office-extensions](https://github.com/leandrocoder/mini-office-extensions). None of them
+map, Employee of the month, Pull requests) live in their own repo, [mini-office-extensions](https://github.com/leandrocoder/mini-office-extensions). None of them
 is installed by default. The app clones that repo in the background (`git clone --depth 1`, so git
 must be installed) and the Extensions list shows the ones you don't have under **Recommended**, each
 with an **Install** button (icon, name and description come from the clone). It checks the repo when

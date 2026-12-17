@@ -35,7 +35,6 @@ const { OWN_KEYS, placeOf, savedWindows, isTerminalReply, createRestore } = requ
 const worktrees = require('./worktrees');
 const tokens = require('./tokens');
 const checkpoints = require('./checkpoints');
-const prs = require('./prs');
 const search = require('./search');
 const mcpAccess = require('./mcp-access');
 const toolRules = require('./tool-rules');
@@ -3162,13 +3161,6 @@ async function changesAction(id, action, arg, root) {
 }
 
 ipcMain.handle('changes:get', (_e, id, root) => agentChanges(id, root));
-
-// PRs abertos em seu nome no repositório do escritório do agente (barra da direita).
-ipcMain.handle('prs:list', async (_e, id, force) => {
-  const agent = findAgent(id);
-  if (!agent?.cwd) return { error: 'notFound', prs: [] };
-  return prs.list(agent.cwd, await toolEnv(), { force: !!force });
-});
 
 // ---------- Checkpoints: foto da pasta de trabalho a cada pedido ----------
 

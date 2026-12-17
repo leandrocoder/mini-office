@@ -280,8 +280,6 @@ const OfficeHub = (() => {
   let hubTab = store.get(HUB_TAB_KEY, 'overview');
   // The day summary and the timeline left; the board and the notes are extension screens now.
   if (!TABS.includes(hubTab)) hubTab = 'overview';
-  let prsFor = null;
-  let prs = null; // null = carregando
   let usageToday = new Map(); // id -> tokens hoje
 
   function greeting() {
@@ -307,11 +305,7 @@ const OfficeHub = (() => {
       hubTab = tab;
       store.set(HUB_TAB_KEY, tab);
     }
-    if (changed) {
-      prs = null;
-      prsFor = null;
-      usageToday = new Map();
-    }
+    if (changed) usageToday = new Map();
     hubEl.classList.remove('hidden');
     paintLayout();
     paintSidebarMark();
@@ -332,20 +326,6 @@ const OfficeHub = (() => {
 
   async function loadExtras(cwd) {
     const list = officeAgents(cwd);
-    const first = list[0];
-    if (first && prsFor !== cwd) {
-      prsFor = cwd;
-      window.api
-        .listPrs(first.def.id)
-        .then((r) => {
-          if (hubCwd !== cwd) return;
-          prs = r?.prs || [];
-          render();
-        })
-        .catch(() => {
-          prs = [];
-        });
-    } else if (!first) prs = [];
     const usages = await Promise.all(list.map((a) => window.api.agentUsage(a.def.id).catch(() => null)));
     if (hubCwd !== cwd) return;
     usageToday = new Map(list.map((a, i) => [a.def.id, usages[i]?.today?.tokens || 0]));
@@ -438,7 +418,6 @@ const OfficeHub = (() => {
     tilesEl.replaceChildren(
       tile('👥', `${working}/${list.length}`, t('hub.tile.working'), calling ? t('hub.tile.calling', { n: calling }) : t('hub.tile.inOffice', { n: inOffice })),
       ...(ext()?.hubTiles(cwd) || []).map((x) => tile(x.icon || '', String(x.value ?? ''), x.label || '', x.sub || '', x.open)),
-      tile('🔀', prs === null ? '…' : String(prs.length), t('hub.tile.prs'), prs?.some((p) => p.checks === 'failing') ? t('hub.tile.prsFailing') : ''),
       tile('⏱', duration(worked), t('hub.tile.worked'), tokens ? t('hub.tile.tokens', { n: shortTokens(tokens) }) : ''),
     );
   }
@@ -619,28 +598,11 @@ const OfficeHub = (() => {
     }
     left.append(team);
 
-    right.append(...(ext()?.hubSections(cwd) || []), prsBox());
+    right.append(...(ext()?.hubSections(cwd) || []));
     grid.append(left, right);
     bodyEl.append(grid);
   }
 
-  function prsBox() {
-    const box = section(`🔀 ${t('hub.prs.title')}`);
-    if (prs === null) box.append(el('p', 'hint', t('hub.prs.loading')));
-    else if (!prs.length) box.append(el('p', 'hint', t('hub.prs.empty')));
-    else {
-      const ul = el('ul', 'hub-prs');
-      for (const pr of prs) {
-        const li = el('li', `checks-${pr.checks}`);
-        li.append(el('span', 'hub-pr-num', `#${pr.number}`), el('span', 'hub-pr-title', pr.title), el('span', 'hub-pr-status', prStatus(pr)));
-        li.title = [pr.title, pr.branch].filter(Boolean).join('\n');
-        li.addEventListener('click', () => window.api.openExternal(pr.url));
-        ul.append(li);
-      }
-      box.append(ul);
-    }
-    return box;
-  }
 
   // ---------- Eventos dos agentes ----------
 
@@ -843,11 +805,6 @@ const OfficeHub = (() => {
   setInterval(tickClock, CLOCK_TICK_MS);
   setInterval(() => hubCwd && hubTab === 'overview' && paintLive(), 60000);
 
-  function refreshPrs() {
-    if (!hubCwd) return;
-    prsFor = null;
-    loadExtras(hubCwd);
-  }
 
   return {
     open,
@@ -868,7 +825,6 @@ const OfficeHub = (() => {
     // Milliseconds the agent worked in the month ('YYYY-MM'), from the time clock.
     workedInMonth,
     openPalette,
-    refreshPrs,
     // For extensions (see extensions.js in the renderer).
     addCommands(provider) {
       extCommands.add(provider);

@@ -2380,7 +2380,6 @@ async function runChanges(action, arg, okKey) {
   } else {
     setChangesStatus(t(okKey, { url: result.url || '' }));
     if (result.url) window.api.openExternal(result.url);
-    if (action === 'pr' && typeof OfficeHub !== 'undefined') OfficeHub.refreshPrs();
   }
   return result;
 }
