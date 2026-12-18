@@ -13,6 +13,16 @@ Agents and offices are saved in `~/Library/Application Support/mini-office/data/
 when the app reopens (see [Where the data lives](#where-the-data-lives)). The instructions go to
 Claude via `--append-system-prompt`, together with the name and job title.
 
+The job title is picked from a list of ready-made roles (`src/roles.js`): **Software Engineer**
+(fullstack, frontend + backend + DevOps, draws implementation diagrams), **QA / Code Reviewer**
+(hunts for flaws, writes tests, reproduces bugs, says clearly whether it approves), **Product
+Manager** (clears up the request, rewrites it as a prompt for an Engineer and distributes the
+team's work), **Artist** (images with Codex; hiring one picks Codex) and **Designer** (mockups
+with Claude). Each role adds its own line of thought to the prompt, written in English only in
+`prompt` in `src/roles.js` (the name and description in the form are in the locales); the
+instructions still go on top. **Custom** keeps a free-text job title. Agents whose
+typed title matched a role's name become that role.
+
 When the agent has a previous conversation that still exists, the main button is **Continue the
 last session where it left off** (`--resume`), and the link below it, **Start a new session**,
 starts a new conversation. Without one, the button is **Start working** (new conversation). The app saves the ID of the agent's current session on every hook

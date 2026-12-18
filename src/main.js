@@ -21,6 +21,7 @@ const mcp = require('./mcp');
 const { openStore } = require('./store');
 const { prepareDataDir } = require('./data-dir');
 const providers = require('./providers');
+const roles = require('./roles');
 const { MODELS, EFFORTS, PROVIDERS, providerOf } = providers;
 const workdir = require('./workdir');
 const memory = require('./memory');
@@ -237,7 +238,17 @@ function loadAgents() {
       tagsGone = true;
     }
   }
-  if (toolRules.migrate(offices, agents) || notesMoved || tagsGone) saveAgents();
+  // Profession typed by hand with the name of a ready-made role: becomes that role.
+  let rolesSet = false;
+  for (const agent of agents) {
+    const role = agent.role ? '' : roles.roleFromText(agent.profession, (id) => i18n.everywhere(`role.${id}.name`));
+    if (role) {
+      agent.role = role;
+      agent.profession = '';
+      rolesSet = true;
+    }
+  }
+  if (toolRules.migrate(offices, agents) || notesMoved || tagsGone || rolesSet) saveAgents();
 }
 
 // Notas antigas: um texto por escritório e um por agente. Viram notas da lista do escritório,
@@ -288,12 +299,16 @@ function findAgent(id) {
   return agents.find((a) => a.id === id);
 }
 
+// Name shown for the agent's profession: the ready-made role in the app's language, or the free text.
+const professionOf = (a) => (roles.cleanRole(a.role) ? t(`role.${a.role}.name`) : a.profession || '');
+
 function publicAgent(a) {
   return {
     id: a.id,
     name: a.name,
     cwd: a.cwd,
-    profession: a.profession || '',
+    role: roles.cleanRole(a.role),
+    profession: professionOf(a),
     instructions: a.instructions,
     appearance: a.appearance || null,
     provider: providerOf(a),
@@ -414,10 +429,12 @@ const CURRENT_TASK_MAX = 20;
 
 // Texto que vai para --append-system-prompt ('' = nenhum).
 function buildPersona(agent) {
-  const profession = (agent.profession || '').trim();
+  const role = roles.cleanRole(agent.role);
+  const profession = professionOf(agent).trim();
   const instructions = (agent.instructions || '').trim();
   const lines = [t('persona.intro', { name: agent.name })];
   if (profession) lines.push(t('persona.profession', { profession }));
+  if (role) lines.push(roles.promptOf(role));
   if (hookPort && providerOf(agent) !== 'custom') {
     // a outra CLI não tem as ferramentas
     lines.push(t('persona.team'));
@@ -1358,7 +1375,7 @@ function teamMember(a) {
   return {
     id: a.id,
     name: a.name,
-    profession: a.profession || '',
+    profession: professionOf(a),
     office: officeName(a.cwd),
     folder: a.cwd,
     tool: providerOf(a),
@@ -2218,7 +2235,7 @@ function teamTools(me) {
   ];
 }
 
-const mcpCaller = (agent) => ({ id: agent.id, name: agent.name, cwd: agent.cwd, profession: agent.profession || '' });
+const mcpCaller = (agent) => ({ id: agent.id, name: agent.name, cwd: agent.cwd, profession: professionOf(agent) });
 
 function toolVisible(tool, caller) {
   if (typeof tool.visible !== 'function') return true;
@@ -2916,14 +2933,15 @@ ipcMain.handle('agents:codexModels', () => providers.codexModels(codexHomes()));
 
 handleShared('agents:create', (_e, def) => createAgent(def));
 
-async function createAgent({ name, cwd, profession, instructions, appearance, provider, model, effort, isolated, command, toolRules: rules, removeFromProject }) {
+async function createAgent({ name, cwd, role, profession, instructions, appearance, provider, model, effort, isolated, command, toolRules: rules, removeFromProject }) {
   const chosen = pick(provider, PROVIDERS) || 'claude';
   const agent = {
     id: crypto.randomUUID(),
     sessionId: null, // criado quando o agente inicia
     name: name.trim() || path.basename(cwd),
     cwd,
-    profession: (profession || '').trim(),
+    role: roles.cleanRole(role),
+    profession: roles.cleanRole(role) ? '' : (profession || '').trim(),
     instructions: instructions || '',
     appearance: appearance || null,
     provider: chosen,
@@ -2952,7 +2970,8 @@ async function updateAgent(id, patch) {
   if (!agent) return null;
   const name = patch.name !== undefined ? patch.name.trim() || agent.name : agent.name;
   const instructions = patch.instructions ?? agent.instructions;
-  const profession = patch.profession !== undefined ? patch.profession.trim() : agent.profession || '';
+  const role = patch.role !== undefined ? roles.cleanRole(patch.role) : roles.cleanRole(agent.role);
+  const profession = role ? '' : patch.profession !== undefined ? patch.profession.trim() : agent.profession || '';
   const provider = pick(patch.provider, PROVIDERS) || providerOf(agent);
   const switching = provider !== providerOf(agent);
   const previous = switching ? agent.parked?.[provider] || {} : agent;
@@ -2976,6 +2995,7 @@ async function updateAgent(id, patch) {
       agent.name !== name ||
       agent.instructions !== instructions ||
       (agent.profession || '') !== profession ||
+      roles.cleanRole(agent.role) !== role ||
       (agent.model || '') !== model ||
       (agent.effort || '') !== effort);
   providers.switchProvider(agent, provider);
@@ -2983,6 +3003,8 @@ async function updateAgent(id, patch) {
   agent.model = model;
   agent.effort = effort;
   agent.profession = profession;
+  if (role) agent.role = role;
+  else delete agent.role;
   agent.instructions = instructions;
   agent.command = command;
   if (ownRules.length) agent.toolRules = ownRules;
@@ -3723,7 +3745,8 @@ function remoteAgent(a) {
   return {
     id: a.id,
     name: a.name,
-    profession: a.profession || '',
+    role: roles.cleanRole(a.role),
+    profession: professionOf(a),
     cwd: a.cwd,
     office: officeName(a.cwd),
     provider: providerOf(a),
@@ -3801,6 +3824,7 @@ function phoneAgentFields(body) {
   return {
     name: text(body.name, 80).trim(),
     profession: text(body.profession, 120),
+    ...(body.role !== undefined ? { role: text(body.role, 20) } : {}),
     instructions: text(body.instructions, 20000),
     provider: text(body.provider, 20),
     model: text(body.model, 80),
@@ -3919,7 +3943,7 @@ function remoteApi() {
       const agent = findAgent(id);
       if (!agent) return null;
       const a = publicAgent(agent);
-      const fields = ['name', 'cwd', 'profession', 'instructions', 'appearance', 'provider', 'model', 'effort', 'command', 'parked'];
+      const fields = ['name', 'cwd', 'role', 'profession', 'instructions', 'appearance', 'provider', 'model', 'effort', 'command', 'parked'];
       return { ...Object.fromEntries(fields.map((k) => [k, a[k]])), office: officeName(a.cwd) };
     },
 
@@ -3939,9 +3963,12 @@ function remoteApi() {
 
     // Só mexe no que o formulário do celular mostra: worktree e bloqueios ficam como estão.
     async update(id, body) {
-      if (!findAgent(id)) return null;
+      const agent = findAgent(id);
+      if (!agent) return null;
       const fields = phoneAgentFields(body);
       if (!fields.name) return { error: 'noName' };
+      // A phone that only knows the free text: a different text there means a custom profession.
+      if (fields.role === undefined && agent.role && fields.profession.trim() !== professionOf(agent)) fields.role = '';
       const result = await updateAgent(id, fields);
       // Every window shows the change; one of them restarts the agent.
       const front = mainWindow();

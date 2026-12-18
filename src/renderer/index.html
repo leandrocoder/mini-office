@@ -234,8 +234,18 @@
 
                 <p class="hint me-only" data-i18n="me.hint"></p>
 
-                <label for="f-profession" class="agent-only" data-i18n="form.profession"></label>
-                <input id="f-profession" class="agent-only" type="text" data-i18n-placeholder="form.professionPlaceholder" maxlength="60" />
+                <label for="f-role" class="agent-only" data-i18n="form.profession"></label>
+                <!-- data-provider: tool suggested when hiring someone with this role (src/roles.js) -->
+                <select id="f-role" class="agent-only">
+                  <option value="engineer" data-i18n="role.engineer.name"></option>
+                  <option value="qa" data-i18n="role.qa.name"></option>
+                  <option value="pm" data-i18n="role.pm.name"></option>
+                  <option value="artist" data-provider="codex" data-i18n="role.artist.name"></option>
+                  <option value="designer" data-provider="claude" data-i18n="role.designer.name"></option>
+                  <option value="" data-i18n="form.roleCustom"></option>
+                </select>
+                <input id="f-profession" class="agent-only role-custom" type="text" data-i18n-placeholder="form.professionPlaceholder" maxlength="60" />
+                <p id="f-role-hint" class="hint agent-only"></p>
 
                 <label for="f-instructions" class="agent-only" data-i18n="form.instructions"></label>
                 <textarea

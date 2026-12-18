@@ -1668,6 +1668,8 @@ const fCwd = document.getElementById('f-cwd');
 const fPick = document.getElementById('f-pick');
 const fInstr = document.getElementById('f-instructions');
 const fProfession = document.getElementById('f-profession');
+const fRole = document.getElementById('f-role');
+const fRoleHint = document.getElementById('f-role-hint');
 const fHint = document.getElementById('f-hint');
 const fModel = document.getElementById('f-model');
 const fEffort = document.getElementById('f-effort');
@@ -1687,10 +1689,24 @@ const cardDetails = document.getElementById('card-details');
 // O cartão da esquerda (visual, nome, nível) acompanha o que se digita em qualquer aba.
 function paintCard() {
   cardName.textContent = fName.value.trim() || (editingMe ? meName() : t('form.namePlaceholder'));
-  cardProfession.textContent = fProfession.value.trim();
+  cardProfession.textContent = editingMe ? '' : fRole.value ? t(`role.${fRole.value}.name`) : fProfession.value.trim();
 }
 fName.addEventListener('input', paintCard);
 fProfession.addEventListener('input', paintCard);
+
+// Profession: a ready-made role (its line of thought goes into the prompt) or "Custom", with free text.
+function paintRole() {
+  fProfession.hidden = !!fRole.value;
+  fRoleHint.textContent = t(fRole.value ? `role.${fRole.value}.desc` : 'form.roleCustomHint');
+  paintCard();
+}
+fRole.addEventListener('change', () => {
+  paintRole();
+  // Hiring: the role's tool comes already picked (the Artist draws with Codex); it can be changed.
+  const provider = fRole.selectedOptions[0]?.dataset.provider;
+  if (!editingId && provider && provider !== fProvider.value) showFormProvider(provider);
+  if (!fRole.value) fProfession.focus();
+});
 
 // ---------- Aba "Cérebro": de onde vem a senioridade ----------
 
@@ -1962,7 +1978,9 @@ function openForm(id = null, presetCwd = null) {
   fName.value = def?.name || suggestName();
   fInstr.value = def?.instructions || '';
   fCommand.value = def?.command || '';
-  fProfession.value = def?.profession || '';
+  fRole.value = def ? def.role || '' : 'engineer';
+  fProfession.value = def && !def.role ? def.profession || '' : '';
+  paintRole();
   showFormProvider(def ? def.provider : settings.defaultProvider);
   formCwd = def?.cwd || presetCwd || lastCwd || defaultCwd;
   draftLook = def ? { ...def.appearance } : Avatar.randomAppearance();
@@ -2080,7 +2098,8 @@ form.addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const name = fName.value.trim();
   const instructions = fInstr.value;
-  const profession = fProfession.value.trim();
+  const role = fRole.value;
+  const profession = role ? '' : fProfession.value.trim();
   const provider = fProvider.value;
   const model = provider === 'custom' ? fModelText.value.trim() : fModel.value;
   const effort = fEffort.value;
@@ -2098,6 +2117,7 @@ form.addEventListener('submit', async (ev) => {
     const id = editingId;
     const { agent: def, needsRestart, worktreeError, affected, projectError } = await window.api.updateAgent(id, {
       name,
+      role,
       profession,
       instructions,
       provider,
@@ -2125,6 +2145,7 @@ form.addEventListener('submit', async (ev) => {
     const def = await window.api.createAgent({
       name,
       cwd: formCwd,
+      role,
       profession,
       instructions,
       provider,

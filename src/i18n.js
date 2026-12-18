@@ -63,4 +63,7 @@ function languages() {
 
 load();
 
-module.exports = { load, setLanguage, t, bundle, languages, has, FALLBACK, current: () => current };
+// O texto da chave em todos os idiomas (sem repetir).
+const everywhere = (key) => [...new Set(Object.values(catalogs).map((c) => c[key]).filter((v) => typeof v === 'string'))];
+
+module.exports = { load, setLanguage, t, bundle, languages, has, everywhere, FALLBACK, current: () => current };

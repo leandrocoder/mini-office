@@ -2018,6 +2018,15 @@ button.sb-item[aria-expanded='true'] {
   border-color: var(--accent);
 }
 
+/* Free text of a custom profession, under the role list. */
+#f-profession.role-custom {
+  margin-top: 6px;
+}
+
+#f-role-hint {
+  margin-top: 6px;
+}
+
 /* ---------- Tag da tarefa atual ---------- */
 
 .task-tag {
