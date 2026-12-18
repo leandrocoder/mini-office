@@ -77,14 +77,13 @@ function seniority(def) {
   return level('junior', 'J');
 }
 
-// Tag da tarefa atual: "🔗 texto" quando tem link, "🏷️ texto" quando não tem.
+// Tag da tarefa atual, escrita pelo próprio agente (set_current_task, até 20 caracteres).
 function paintTask(el, task) {
   el.hidden = !task;
   el.classList.toggle('hidden', !task);
   if (!task) return;
-  el.textContent = `${task.url ? '🔗' : '🏷️'} ${task.text}`;
-  el.classList.toggle('linked', !!task.url);
-  el.title = task.url ? `${task.text}\n${task.url}` : task.text;
+  el.textContent = `🏷️ ${task.text}`;
+  el.title = t('task.byAgent');
 }
 
 function paintLevel(el, def) {
@@ -147,15 +146,8 @@ function renderItem(agent) {
     item.addEventListener('dblclick', (ev) => {
       // Fora do escritório, o duplo clique começa uma sessão nova; sem poder iniciar, abre a edição.
       if (agent.running || missingFolders.has(agent.def.cwd)) return openForm(agent.def.id);
-      // Estes dois têm clique próprio e não ativam o card.
-      if (!ev.target.closest('.more, .task-tag.linked')) startWork(agent.def.id);
-    });
-    item.querySelector('.task-tag').addEventListener('click', (ev) => {
-      ev.preventDefault();
-      const url = agent.def.task?.url;
-      if (!url) return; // sem link: o clique segue para o card
-      ev.stopPropagation();
-      window.api.openExternal(url);
+      // O ⋯ tem clique próprio e não ativa o card.
+      if (!ev.target.closest('.more')) startWork(agent.def.id);
     });
     item.querySelector('.more').addEventListener('click', (ev) => {
       ev.stopPropagation();
@@ -1573,7 +1565,6 @@ menuEl.addEventListener('click', (ev) => {
   const id = menuFor;
   closeMenu();
   if (btn.dataset.action === 'edit') openForm(id);
-  else if (btn.dataset.action === 'task') openTaskForm(id);
   else if (btn._extRun) btn._extRun(id);
   else if (btn.dataset.action === 'changes') openChanges(id);
   else if (btn.dataset.action === 'run') runAgentApp(id);
@@ -2396,71 +2387,6 @@ changesModal.addEventListener('mousedown', (ev) => {
 });
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && !changesModal.classList.contains('hidden')) closeChanges();
-});
-
-// ---------- Tarefa atual (tag com link) ----------
-
-const taskModal = document.getElementById('task-modal');
-const taskForm = document.getElementById('task-form');
-const tText = document.getElementById('t-text');
-const tUrl = document.getElementById('t-url');
-let taskFor = null;
-
-function openTaskForm(id) {
-  const agent = agents.get(id);
-  if (!agent) return;
-  taskFor = id;
-  document.getElementById('t-title').textContent = t('task.titleFor', { name: agent.def.name });
-  tText.value = agent.def.task?.text || '';
-  tUrl.value = agent.def.task?.url || '';
-  document.getElementById('t-clear').hidden = !agent.def.task;
-  taskModal.classList.remove('hidden');
-  tText.focus();
-  tText.select();
-}
-
-function closeTaskForm() {
-  taskModal.classList.add('hidden');
-  taskFor = null;
-  agents.get(activeId)?.term?.focus();
-}
-
-async function saveTask(task) {
-  const id = taskFor;
-  const agent = agents.get(id);
-  if (!agent) return closeTaskForm();
-  const def = await window.api.setTask(id, task);
-  if (def) agent.def = { ...agent.def, task: def.task };
-  renderItem(agent);
-  if (id === activeId) updateAway();
-  closeTaskForm();
-}
-
-// Colar só um link no campo da tarefa preenche os dois campos.
-tText.addEventListener('paste', (ev) => {
-  const pasted = ev.clipboardData.getData('text').trim();
-  if (!/^https?:\/\/\S+$/i.test(pasted) || tText.value.trim()) return;
-  ev.preventDefault();
-  tUrl.value = pasted;
-  const tail = pasted.replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop();
-  tText.value = decodeURIComponent(tail || pasted).slice(0, 60);
-  tText.select();
-});
-
-taskForm.addEventListener('submit', (ev) => {
-  ev.preventDefault();
-  saveTask({ text: tText.value, url: tUrl.value });
-});
-document.getElementById('t-clear').addEventListener('click', () => saveTask(null));
-document.getElementById('t-cancel').addEventListener('click', closeTaskForm);
-taskModal.addEventListener('mousedown', (ev) => {
-  if (ev.target === taskModal) closeTaskForm();
-});
-
-document.getElementById('away-task').addEventListener('click', (ev) => {
-  ev.preventDefault();
-  const url = agents.get(activeId)?.def.task?.url;
-  if (url) window.api.openExternal(url);
 });
 
 // ---------- Formulário do escritório ----------
@@ -3365,10 +3291,6 @@ document.addEventListener('keydown', (ev) => {
   if (!modal.classList.contains('hidden')) {
     if (ev.key === 'Escape') closeForm();
     if (ev.key === 'Enter' && ev.metaKey) form.requestSubmit();
-    return;
-  }
-  if (!taskModal.classList.contains('hidden')) {
-    if (ev.key === 'Escape') closeTaskForm();
     return;
   }
   if (!officeModal.classList.contains('hidden')) {

@@ -2039,15 +2039,6 @@ button.sb-item[aria-expanded='true'] {
   vertical-align: top;
 }
 
-.task-tag.linked {
-  cursor: pointer;
-}
-
-.task-tag.linked:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
 .task-tag.hidden,
 .task-tag[hidden] {
   display: none;
@@ -2058,12 +2049,6 @@ button.sb-item[aria-expanded='true'] {
   font-size: 13px;
   padding: 4px 10px;
   max-width: 420px;
-}
-
-#task-form {
-  width: min(440px, calc(100vw - 32px));
-  display: flex;
-  flex-direction: column;
 }
 
 /* ---------- Ajustes ---------- */

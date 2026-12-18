@@ -591,10 +591,11 @@ extensions of the clone next to this repo and the page on localhost. Open the li
 
 ## Current task
 
-In `⋯` → **Current task…** you put a tag on the agent with a text and, optionally, a link (e.g. the
-Linear card or the PR). The tag shows on the list card and on the away screen, and clicking it opens
-the link in the browser. If you paste only the link in the task field, the text is suggested from
-it. The tag is saved with the agent and doesn't restart the session.
+Under each agent's name (on the list card and on its page) there is a short label, up to 20
+characters, with what it is doing right now (e.g. "Fixing login bug"). The agent writes it itself
+with the `set_current_task` tool, when it starts a request and whenever its focus changes. Too long
+is refused and the agent writes it shorter. Agents with a custom command don't get the tool. Tags
+from older versions (typed by hand, with a link, or longer than 20 characters) are removed.
 
 ## Me
 
@@ -822,9 +823,8 @@ Each agent gets these Mini Office tools (MCP, no approval needed):
   replaces the whole text, appends to the end or deletes (empty text). With the Notes extension on;
   on its screen you pick whether the agent edits only the notes it wrote, all notes in its office or
   the ones in any office.
-- `set_current_task`: sets the current task (short text + optional link) shown below an agent's
-  name. Without `agent_id` it is the agent's own; with the id, a coworker's. Empty text and link
-  clear it.
+- `set_current_task`: the agent's own label under its name, what it is doing now, up to 20
+  characters. Empty text clears it.
 
 In **Settings → Agents** you pick whether each agent sees every agent or only the ones in the same
 folder (which notes it can read and edit is on the Notes screen). Agents that

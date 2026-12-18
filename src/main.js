@@ -228,7 +228,16 @@ function loadAgents() {
   ({ agents, offices, officeOrder, boards, me, notes: projectNotes } = store.data);
   if (!me.name || PLACEHOLDER_ME_NAMES.includes(me.name)) me.name = systemFirstName();
   const notesMoved = migrateNotes();
-  if (toolRules.migrate(offices, agents) || notesMoved) saveAgents();
+  // Old current-task tags (typed by hand, with a link, up to 60 characters): the agents write
+  // their own now.
+  let tagsGone = false;
+  for (const agent of agents) {
+    if (agent.task && (agent.task.url || String(agent.task.text || '').length > CURRENT_TASK_MAX)) {
+      agent.task = null;
+      tagsGone = true;
+    }
+  }
+  if (toolRules.migrate(offices, agents) || notesMoved || tagsGone) saveAgents();
 }
 
 // Notas antigas: um texto por escritório e um por agente. Viram notas da lista do escritório,
@@ -398,8 +407,10 @@ function agentSessionFiles(agent) {
 
 const agentUsage = (agent) => tokens.agentSummary(agentSessionFiles(agent));
 
-// Tamanho máximo do resumo do que o agente vem trabalhando (set_work_summary).
+// Tamanho máximo do resumo do que o agente vem trabalhando (set_work_summary) e do rótulo da
+// tarefa atual sob o nome dele (set_current_task), os dois escritos pelo próprio agente.
 const WORK_SUMMARY_MAX = 256;
+const CURRENT_TASK_MAX = 20;
 
 // Texto que vai para --append-system-prompt ('' = nenhum).
 function buildPersona(agent) {
@@ -410,6 +421,7 @@ function buildPersona(agent) {
   if (hookPort && providerOf(agent) !== 'custom') {
     // a outra CLI não tem as ferramentas
     lines.push(t('persona.team'));
+    lines.push(t('persona.current', { max: CURRENT_TASK_MAX }));
     lines.push(t('persona.summary', { max: WORK_SUMMARY_MAX }));
   }
   if (instructions) {
@@ -1795,15 +1807,6 @@ function extensionServices(ext) {
         if (!a) return null;
         return { running: running.has(id), ready: readyAgents.has(id), leaving: leaving.has(id), free: freeForRecurring(id) };
       },
-      // Sets the current task shown under the agent's name ({ text, url }; empty clears it), like
-      // the set_current_task tool. Returns the task kept, or null.
-      setTask: (id, task) => {
-        const a = findAgent(id);
-        if (!a) return null;
-        const saved = setAgentTask(a, task || {});
-        send('agent:task', a.id, saved);
-        return saved;
-      },
       // The agent's last answer in its conversation.
       lastReply: (id) => {
         const a = findAgent(id);
@@ -2177,18 +2180,16 @@ function teamTools(me) {
     },
     {
       name: 'set_current_task',
-      description:
-        "Set the current task tag of an agent: the short label (and optional link) shown under the agent's name in Mini Office, telling the user what it is working on. With no agent_id it sets your own. Pass text and/or url; both empty clears the tag. This only changes the label, it does not send or start anything. Only set another agent's tag when the user asked for it.",
+      description: `Set the label under your name in Mini Office: what you are doing right now, written by you, at most ${CURRENT_TASK_MAX} characters, in the user's language (e.g. "Fixing login bug", "Waiting for review"). Call it when you start a request and whenever your focus changes, so it stays up to date. An empty text clears it.`,
       inputSchema: {
         type: 'object',
         properties: {
-          agent_id: { type: 'string', description: 'Optional. The agent id, from list_agents. Leave it out to set your own.' },
-          text: { type: 'string', description: 'Short label, up to 60 characters (e.g. a ticket key and title).' },
-          url: { type: 'string', description: 'Optional. Link for the task (ticket, PR). Must be http(s) or a domain.' },
+          text: { type: 'string', description: `What you are doing now, at most ${CURRENT_TASK_MAX} characters.` },
         },
+        required: ['text'],
         additionalProperties: false,
       },
-      run: (args) => setCurrentTask(me, args),
+      run: ({ text }) => setCurrentTask(me, text),
     },
     {
       name: 'set_work_summary',
@@ -2229,17 +2230,14 @@ function toolVisible(tool, caller) {
   }
 }
 
-function setCurrentTask(caller, { agent_id, text, url }) {
-  const id = String(agent_id || '').trim();
-  const target = !id || id === caller.id ? caller : visibleTo(caller).find((a) => a.id === id);
-  if (!target) throw new Error(`No agent with id "${id}" is visible to you. Use list_agents to get the ids.`);
-  const rawUrl = String(url || '').trim();
-  if (rawUrl && !normalizeUrl(rawUrl)) throw new Error(`"${rawUrl}" is not a valid link. Use an http(s) URL.`);
-  const task = setAgentTask(target, { text, url });
-  send('agent:task', target.id, task);
-  const who = target === caller ? 'your' : `${target.name}'s`;
-  if (!task) return `Cleared ${who} current task.`;
-  return `Set ${who} current task to "${task.text}"${task.url ? ` (${task.url})` : ''}.`;
+// The label under the agent's name, written by the agent itself. Too long is refused, so it
+// rewrites it shorter instead of the app cutting it in the middle.
+function setCurrentTask(agent, raw) {
+  const text = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (text.length > CURRENT_TASK_MAX) throw new Error(`"${text}" has ${text.length} characters; the limit is ${CURRENT_TASK_MAX}. Write it shorter.`);
+  const task = setAgentTask(agent, text);
+  send('agent:task', agent.id, task);
+  return task ? `Set your current task to "${task.text}".` : 'Cleared your current task.';
 }
 
 // The agent's own summary of its work (set_work_summary). Too long is refused, so the agent
@@ -3392,29 +3390,12 @@ function updateKeepAwake() {
   }
 }
 
-// Tag da tarefa em que o agente está (texto + link opcional). Não reinicia a sessão.
-function normalizeUrl(raw) {
-  const url = String(raw || '').trim();
-  if (!url) return '';
-  if (/^https?:\/\//i.test(url)) return url;
-  if (/^[\w.-]+\.[a-z]{2,}(\/|$|:)/i.test(url)) return `https://${url}`;
-  return '';
-}
-
-function setAgentTask(agent, task) {
-  const text = String(task?.text || '').trim().slice(0, 60);
-  const url = normalizeUrl(task?.url);
-  agent.task = text || url ? { text: text || url, url } : null;
+function setAgentTask(agent, text) {
+  text = String(text || '').trim().slice(0, CURRENT_TASK_MAX);
+  agent.task = text ? { text } : null;
   saveAgents();
   return agent.task;
 }
-
-handleShared('agents:setTask', (_e, id, task) => {
-  const agent = findAgent(id);
-  if (!agent) return null;
-  setAgentTask(agent, task);
-  return publicAgent(agent);
-});
 
 handleShared('agents:delete', async (_e, id) => {
   stopAgent(id);

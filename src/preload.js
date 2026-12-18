@@ -114,7 +114,6 @@ contextBridge.exposeInMainWorld('api', {
   codexModels: () => ipcRenderer.invoke('agents:codexModels'),
   createAgent: (def) => ipcRenderer.invoke('agents:create', def),
   updateAgent: (id, patch) => ipcRenderer.invoke('agents:update', id, patch),
-  setTask: (id, task) => ipcRenderer.invoke('agents:setTask', id, task),
   deleteAgent: (id) => ipcRenderer.invoke('agents:delete', id),
   createNote: (cwd, text) => ipcRenderer.invoke('notes:create', cwd, text),
   updateNote: (cwd, id, text) => ipcRenderer.invoke('notes:update', cwd, id, text),

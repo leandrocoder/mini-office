@@ -123,7 +123,7 @@
             <span class="role-row"><span id="away-level" class="level"></span><span id="away-provider" class="provider-tag"></span><span id="away-role" class="profession"></span></span>
             <span id="away-office"></span>
           </p>
-          <a id="away-task" class="task-tag hidden"></a>
+          <span id="away-task" class="task-tag hidden"></span>
           <p id="away-usage" class="away-usage"></p>
           <p id="away-missing" role="alert" hidden></p>
           <button id="away-relink" type="button" data-i18n="away.relink" hidden></button>
@@ -344,7 +344,6 @@
 
     <div id="agent-menu" class="menu hidden" role="menu">
       <button type="button" role="menuitem" data-action="edit" data-i18n="menu.edit"></button>
-      <button type="button" role="menuitem" data-action="task" data-i18n="menu.task"></button>
       <div class="menu-ext"></div>
       <button type="button" role="menuitem" data-action="changes" data-i18n="menu.changes"></button>
       <button type="button" role="menuitem" data-action="run" data-i18n="menu.run"></button>
@@ -352,26 +351,6 @@
       <div class="menu-sep"></div>
       <button type="button" role="menuitem" data-action="delete" class="danger" data-i18n="menu.fire"></button>
     </div>
-
-    <div id="task-modal" class="modal hidden">
-      <form id="task-form" class="dialog" autocomplete="off">
-        <h2 id="t-title" data-i18n="task.title"></h2>
-
-        <label for="t-text" data-i18n="task.text"></label>
-        <input id="t-text" type="text" maxlength="60" data-i18n-placeholder="task.textPlaceholder" />
-
-        <label for="t-url" data-i18n="task.url"></label>
-        <input id="t-url" type="text" data-i18n-placeholder="task.urlPlaceholder" />
-
-        <div class="form-actions">
-          <button type="button" id="t-clear" class="danger" data-i18n="task.clear"></button>
-          <span class="spacer"></span>
-          <button type="button" id="t-cancel" data-i18n="form.cancel"></button>
-          <button type="submit" class="primary" data-i18n="form.save"></button>
-        </div>
-      </form>
-    </div>
-
 
     <div id="office-modal" class="modal page hidden">
       <form id="office-form" class="dialog page-dialog" autocomplete="off">
