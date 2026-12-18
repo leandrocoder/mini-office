@@ -1247,7 +1247,7 @@ function updateAway() {
   awayStart.hidden = missing;
   awayRelink.hidden = !missing;
   paintTask(document.getElementById('away-task'), def.task);
-  loadAwayTasks(agent);
+  paintAwaySummary(def);
   loadAwayResume(agent);
   loadAwayUsage(agent);
   const canvas = document.getElementById('away-avatar');
@@ -1294,33 +1294,14 @@ function whenLabel(iso) {
   return `${d.toLocaleDateString(i18n.locale, { day: '2-digit', month: '2-digit' })} ${hm}`;
 }
 
-let awayTasksFor = null;
-
-async function loadAwayTasks(agent) {
-  const box = document.getElementById('away-tasks');
-  const id = agent.def.id;
-  awayTasksFor = id;
-  box.classList.add('hidden');
-  const tasks = await window.api.recentTasks(id);
-  if (awayTasksFor !== id || activeId !== id) return; // trocou de agente no meio
-  box.querySelector('ul').replaceChildren(
-    ...tasks.map((t) => {
-      const li = document.createElement('li');
-      const emoji = document.createElement('span');
-      emoji.className = 'task-emoji';
-      emoji.textContent = t.emoji || '⚡';
-      const text = document.createElement('span');
-      text.className = 'task-text';
-      text.textContent = t.text;
-      text.title = t.text;
-      const when = document.createElement('span');
-      when.className = 'task-when';
-      when.textContent = whenLabel(t.at);
-      li.append(emoji, text, when);
-      return li;
-    }),
-  );
-  box.classList.toggle('hidden', tasks.length === 0);
+// The agent's own summary of what it worked on (the set_work_summary tool).
+function paintAwaySummary(def) {
+  const box = document.getElementById('away-summary');
+  const summary = def.summary;
+  box.classList.toggle('hidden', !summary?.text);
+  if (!summary?.text) return;
+  box.querySelector('.away-summary-text').textContent = summary.text;
+  box.querySelector('.away-summary-when').textContent = summary.at ? t('away.summaryWhen', { when: whenLabel(summary.at) }) : '';
 }
 
 // "Continuar a última sessão": só aparece se a conversa anterior ainda existe.
@@ -3367,6 +3348,13 @@ window.api.onTaskChanged((id, task) => {
   if (id === activeId) updateAway();
 });
 
+
+window.api.onSummaryChanged((id, summary) => {
+  const agent = agents.get(id);
+  if (!agent) return;
+  agent.def = { ...agent.def, summary };
+  if (id === activeId) paintAwaySummary(agent.def);
+});
 
 // ---------- Atalhos ----------
 

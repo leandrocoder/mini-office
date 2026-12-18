@@ -121,6 +121,7 @@ contextBridge.exposeInMainWorld('api', {
   setNoteAuthor: (cwd, id, author) => ipcRenderer.invoke('notes:setAuthor', cwd, id, author),
   deleteNote: (cwd, id) => ipcRenderer.invoke('notes:delete', cwd, id),
   onTaskChanged: (cb) => ipcRenderer.on('agent:task', (_e, id, task) => cb(id, task)),
+  onSummaryChanged: (cb) => ipcRenderer.on('agent:summary', (_e, id, summary) => cb(id, summary)),
   listMemory: (cwd) => ipcRenderer.invoke('memory:list', cwd),
   watchMemory: (cwd) => ipcRenderer.invoke('memory:watch', cwd),
   onMemoryChanged: (cb) => ipcRenderer.on('memory:changed', (_e, cwd) => cb(cwd)),

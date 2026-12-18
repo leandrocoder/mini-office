@@ -298,6 +298,15 @@ Each agent has its own port. The agent, the setup script and the run script get 
 `MINI_OFFICE_ROOT` (the repository's main folder) and `MINI_OFFICE_AGENT`; the run script also gets
 `PORT`.
 
+## Work summary
+
+When an agent finishes a request it saves a summary of what it has been working on with the
+`set_work_summary` tool: free text it writes itself, up to 256 characters, about the work as a
+whole and where it stands (done, waiting for you, blocked, next step). Each new summary replaces
+the previous one. The agent's page shows it under **What they were working on**, with when it was
+written, in place of the list of your last requests. A summary over 256 characters is refused and
+the agent writes it shorter. Agents with a custom command don't get the tool.
+
 ## Extensions
 
 Extensions add features without rebuilding the app. The **activity bar**, the thin bar on the left

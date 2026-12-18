@@ -297,6 +297,7 @@ function publicAgent(a) {
       Object.entries(a.parked || {}).map(([provider, p]) => [provider, { model: p.model || '', effort: p.effort || '' }]),
     ),
     task: a.task || null,
+    summary: a.summary || null,
     isolated: !!a.isolated,
     worktree: a.isolated && a.worktree ? { branch: a.worktree.branch, base: a.worktree.base, path: a.worktree.path } : null,
     running: running.has(a.id),
@@ -397,13 +398,20 @@ function agentSessionFiles(agent) {
 
 const agentUsage = (agent) => tokens.agentSummary(agentSessionFiles(agent));
 
+// Tamanho máximo do resumo do que o agente vem trabalhando (set_work_summary).
+const WORK_SUMMARY_MAX = 256;
+
 // Texto que vai para --append-system-prompt ('' = nenhum).
 function buildPersona(agent) {
   const profession = (agent.profession || '').trim();
   const instructions = (agent.instructions || '').trim();
   const lines = [t('persona.intro', { name: agent.name })];
   if (profession) lines.push(t('persona.profession', { profession }));
-  if (hookPort && providerOf(agent) !== 'custom') lines.push(t('persona.team')); // a outra CLI não tem as ferramentas
+  if (hookPort && providerOf(agent) !== 'custom') {
+    // a outra CLI não tem as ferramentas
+    lines.push(t('persona.team'));
+    lines.push(t('persona.summary', { max: WORK_SUMMARY_MAX }));
+  }
   if (instructions) {
     lines.push(
       '',
@@ -433,6 +441,7 @@ const TEAM_TOOLS = [
   'read_notes',
   'edit_notes',
   'set_current_task',
+  'set_work_summary',
   'open_page',
 ];
 
@@ -2181,6 +2190,19 @@ function teamTools(me) {
       },
       run: (args) => setCurrentTask(me, args),
     },
+    {
+      name: 'set_work_summary',
+      description: `Save a short summary of what you have been working on, shown to the user on your page in Mini Office when they open it. Write it yourself, in free text and in the user's language, at most ${WORK_SUMMARY_MAX} characters: what you worked on and where it stands (done, waiting for the user, blocked, next step). It replaces the previous summary, so cover the work as a whole, not only the last message. Call it when you finish a request, before your final answer.`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          summary: { type: 'string', description: `The summary, at most ${WORK_SUMMARY_MAX} characters.` },
+        },
+        required: ['summary'],
+        additionalProperties: false,
+      },
+      run: ({ summary }) => setWorkSummary(me, summary),
+    },
     // Tools from extensions (the Tasks extension adds the board tools).
     ...mcpExtTools.filter((tool) => toolVisible(tool, mcpCaller(me))).map((tool) => ({
       name: tool.name,
@@ -2218,6 +2240,18 @@ function setCurrentTask(caller, { agent_id, text, url }) {
   const who = target === caller ? 'your' : `${target.name}'s`;
   if (!task) return `Cleared ${who} current task.`;
   return `Set ${who} current task to "${task.text}"${task.url ? ` (${task.url})` : ''}.`;
+}
+
+// The agent's own summary of its work (set_work_summary). Too long is refused, so the agent
+// rewrites it shorter instead of the app cutting it in the middle.
+function setWorkSummary(agent, summary) {
+  const text = String(summary || '').replace(/\s+/g, ' ').trim();
+  if (!text) throw new Error('The summary is empty.');
+  if (text.length > WORK_SUMMARY_MAX) throw new Error(`The summary has ${text.length} characters; the limit is ${WORK_SUMMARY_MAX}. Write it shorter.`);
+  agent.summary = { text, at: new Date().toISOString() };
+  saveAgents();
+  send('agent:summary', agent.id, agent.summary);
+  return 'Saved your work summary.';
 }
 
 // ---------- Old notes (only to convert them, see migrateNotes) ----------
@@ -3670,6 +3704,7 @@ function remoteNotify(channel, args) {
     case 'agent:activity':
     case 'agent:attention':
     case 'agent:task':
+    case 'agent:summary':
     case 'agent:background':
     case 'pty:exit':
       return remoteAgentsChanged();

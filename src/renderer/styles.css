@@ -1884,17 +1884,17 @@ button.sb-item[aria-expanded='true'] {
   display: none;
 }
 
-#away-tasks {
+#away-summary {
   margin-top: 34px;
   width: min(520px, 100%);
   text-align: left;
 }
 
-#away-tasks.hidden {
+#away-summary.hidden {
   display: none;
 }
 
-#away-tasks h3 {
+#away-summary h3 {
   margin: 0 0 8px;
   font-size: 11px;
   font-weight: 700;
@@ -1903,25 +1903,21 @@ button.sb-item[aria-expanded='true'] {
   color: var(--muted);
 }
 
-#away-tasks ul {
-  list-style: none;
+.away-summary-text {
   margin: 0;
-  padding: 0;
+  padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  overflow: hidden;
-}
-
-#away-tasks li {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
   background: var(--sidebar-bg);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
-#away-tasks li + li {
-  border-top: 1px solid var(--border);
+.away-summary-when {
+  margin: 6px 2px 0;
+  font-size: 11px;
+  color: var(--muted);
 }
 
 .task-emoji {
