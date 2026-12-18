@@ -724,5 +724,9 @@
   "remoteDesktop.localAddressDetail": "{url} solo abre allí.",
   "remoteDesktop.popupBlocked": "El navegador bloqueó la nueva pestaña",
   "remoteDesktop.open": "Abrir",
-  "remoteDesktop.pageFailed": "No se pudo abrir esta página."
+  "remoteDesktop.pageFailed": "No se pudo abrir esta página.",
+  "convo.clear": "Nueva conversación",
+  "convo.clearBusy": "{name} está en medio de una tarea. ¿Detener y limpiar la conversación de todos modos? Se perderá el contexto.",
+  "convo.clearWaiting": "{name} está esperando tu respuesta. Responde antes de empezar una nueva conversación.",
+  "palette.clear": "Nueva conversación: {name}"
 }

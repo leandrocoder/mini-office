@@ -112,6 +112,8 @@
             <!-- Buttons from extensions (ext.agentBar), next to the agent's name. -->
             <div id="convo-ext"></div>
             <span class="spacer"></span>
+            <!-- Nova conversa: o mesmo que digitar /clear (Claude) ou /new (Codex). -->
+            <button id="convo-clear" type="button" data-i18n-aria-label="convo.clear" hidden><span aria-hidden="true">⟲</span> <span data-i18n="convo.clear"></span></button>
             <button id="convo-close" type="button" data-i18n-title="convo.close" data-i18n-aria-label="convo.close">×</button>
           </div>
           <div id="convo-body">
@@ -347,6 +349,7 @@
       <div class="menu-ext"></div>
       <button type="button" role="menuitem" data-action="changes" data-i18n="menu.changes"></button>
       <button type="button" role="menuitem" data-action="run" data-i18n="menu.run"></button>
+      <button type="button" role="menuitem" data-action="clear" data-i18n="convo.clear"></button>
       <button type="button" role="menuitem" data-action="stop" data-i18n="menu.stop"></button>
       <div class="menu-sep"></div>
       <button type="button" role="menuitem" data-action="delete" class="danger" data-i18n="menu.fire"></button>

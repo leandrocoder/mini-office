@@ -4130,6 +4130,30 @@ canvas.confetti {
   text-decoration-color: currentColor;
 }
 
+#convo-clear {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  flex-shrink: 0;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+#convo-clear[hidden] {
+  display: none;
+}
+
+#convo-clear:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
 #convo-close {
   width: 26px;
   height: 26px;

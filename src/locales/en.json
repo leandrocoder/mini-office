@@ -724,5 +724,9 @@
   "remoteDesktop.localAddressDetail": "{url} only opens there.",
   "remoteDesktop.popupBlocked": "The browser blocked the new tab",
   "remoteDesktop.open": "Open",
-  "remoteDesktop.pageFailed": "Could not open this page."
+  "remoteDesktop.pageFailed": "Could not open this page.",
+  "convo.clear": "New conversation",
+  "convo.clearBusy": "{name} is in the middle of a task. Stop and clear the conversation anyway? The context will be lost.",
+  "convo.clearWaiting": "{name} is waiting for your answer. Answer before starting a new conversation.",
+  "palette.clear": "New conversation: {name}"
 }

@@ -3498,6 +3498,32 @@ ipcMain.handle('agents:restart', async (e, id, cols, rows) => {
   return started;
 });
 
+// "Nova conversa": digita o comando que limpa o contexto (o mesmo que o usuário digitaria).
+// O programa continua aberto; a troca de sessão chega pelos hooks, como num /clear digitado.
+const CLEAR_COMMANDS = { claude: '/clear', codex: '/new' };
+ipcMain.handle('agents:clear', async (e, id, interrupt) => {
+  const agent = findAgent(id);
+  const command = agent && CLEAR_COMMANDS[providerOf(agent)];
+  if (!command) return { error: 'unsupported' };
+  const proc = running.get(id);
+  if (!proc) return { error: 'notRunning' };
+  if (waitingForUser.has(id)) return { error: 'waiting' }; // um Enter responderia à pergunta aberta
+  // Trabalhando, o comando entraria na fila: Esc para a tarefa antes (o usuário confirmou).
+  if (interrupt) {
+    proc.write('\x1b');
+    await sleep(400);
+    if (running.get(id) !== proc) return { error: 'notRunning' };
+  }
+  // Ctrl+U apaga o que estiver no campo, para o comando não grudar num rascunho.
+  proc.write('\x15');
+  await sleep(60);
+  proc.write(command);
+  await sleep(150); // a lista de comandos abre antes do Enter
+  if (running.get(id) !== proc) return { error: 'notRunning' };
+  proc.write('\r');
+  return { ok: true };
+});
+
 ipcMain.on('agents:viewing', (e, id) => {
   const w = windows.get(e.sender.id);
   if (!w || w.viewing === (id || null)) return;

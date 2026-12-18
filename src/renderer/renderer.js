@@ -896,6 +896,7 @@ function ensureTerminal(agent) {
     if (ev.ctrlKey && ev.key === 'k') return false; // abre a busca de agentes
     if (officeShortcut(ev)) return false; // troca de escritório
     if ((ev.metaKey || ev.ctrlKey) && ev.shiftKey && ev.code === 'KeyN') return false; // new window (menu)
+    if (clearShortcut(ev)) return false; // nova conversa
     if (remoteClipboardKey(agent, ev)) return false;
     // Shift+Enter = nova linha no Claude Code (envia ESC + CR).
     if (ev.key === 'Enter' && ev.shiftKey && !ev.metaKey && !ev.ctrlKey) {
@@ -1023,6 +1024,7 @@ function paintConvoBar() {
   if (img.src !== src) img.src = src;
   document.getElementById('convo-name').textContent = agent.def.name;
   document.getElementById('convo-office').textContent = officeOf(agent.def.cwd).name;
+  paintClearButton();
   // Loaded after this file.
   if (typeof ExtensionHost !== 'undefined') ExtensionHost.paintAgentBar();
 }
@@ -1032,6 +1034,31 @@ document.getElementById('convo-office').addEventListener('click', () => {
   if (cwd) OfficeHub.open(cwd);
 });
 document.getElementById('convo-close').addEventListener('click', () => setConvoOpen(false));
+document.getElementById('convo-clear').addEventListener('click', () => clearConversation(activeId));
+
+// ---------- Nova conversa ----------
+
+// Claude Code limpa com /clear e o Codex com /new; um programa próprio não tem comando conhecido.
+const canClear = (agent) => !!agent?.running && (agent.def.provider || 'claude') !== 'custom';
+// ⌘⇧K no Mac, Ctrl+Shift+K no Windows e no Linux (no navegador, o teclado é o da máquina dele).
+const macKeys = window.RemoteDesktop ? window.RemoteDesktop.isMac : document.documentElement.classList.contains('platform-darwin');
+const clearShortcut = (ev) => (macKeys ? ev.metaKey : ev.ctrlKey) && ev.shiftKey && !ev.altKey && ev.code === 'KeyK';
+const clearShortcutLabel = macKeys ? '⌘⇧K' : 'Ctrl+Shift+K';
+const paintClearButton = () => {
+  const btn = document.getElementById('convo-clear');
+  btn.hidden = !canClear(agents.get(activeId));
+  btn.title = `${t('convo.clear')} (${clearShortcutLabel})`;
+};
+
+async function clearConversation(id) {
+  const agent = agents.get(id);
+  if (!canClear(agent)) return;
+  const working = mapStatus(agent) === 'working';
+  if (working && !confirm(t('convo.clearBusy', { name: agent.def.name }))) return;
+  const result = await window.api.clearAgent(id, working);
+  if (result?.error === 'waiting') alert(t('convo.clearWaiting', { name: agent.def.name }));
+  if (id === activeId) focusActive();
+}
 
 function focusActive() {
   if (!convoOpen || !convoAllowed()) return;
@@ -1529,6 +1556,7 @@ function toggleMenu(id, anchor) {
   const stop = menuEl.querySelector('[data-action="stop"]');
   stop.disabled = !agent.running;
   stop.title = agent.running ? '' : t('menu.stopDisabled');
+  menuEl.querySelector('[data-action="clear"]').hidden = !canClear(agent);
   const run = menuEl.querySelector('[data-action="run"]');
   run.hidden = !officeOf(agent.def.cwd).runScript;
   // Items from extensions (Notes: "Notes…"), after "Current task".
@@ -1569,6 +1597,7 @@ menuEl.addEventListener('click', (ev) => {
   else if (btn.dataset.action === 'changes') openChanges(id);
   else if (btn.dataset.action === 'run') runAgentApp(id);
   else if (btn.dataset.action === 'stop') endShift(id);
+  else if (btn.dataset.action === 'clear') clearConversation(id);
   else if (btn.dataset.action === 'delete') confirmDelete(id);
 });
 
@@ -3304,6 +3333,11 @@ document.addEventListener('keydown', (ev) => {
     return;
   }
   if (memoryCwd && ev.key === 'Escape') return closeMemory();
+  if (clearShortcut(ev)) {
+    ev.preventDefault();
+    if (convoOpen) clearConversation(activeId);
+    return;
+  }
   if ((ev.metaKey || ev.ctrlKey) && ev.key === 'k') {
     ev.preventDefault();
     closeMenu();

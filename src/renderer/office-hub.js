@@ -659,6 +659,7 @@ const OfficeHub = (() => {
           activate(agent.def.id).then(() => startWork(agent.def.id));
         }, office);
       }
+      if (canClear(agent)) add('⟲', t('palette.clear', { name: agent.def.name }), () => clearConversation(agent.def.id), office);
     }
     add('➕', t('palette.newAgent'), () => openForm());
     add('⧉', t('palette.newWindow'), () => window.api.newWindow());

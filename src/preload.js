@@ -144,6 +144,7 @@ contextBridge.exposeInMainWorld('api', {
   onFocusAgent: (cb) => ipcRenderer.on('agent:focus', (_e, id) => cb(id)),
   setViewing: (id) => ipcRenderer.send('agents:viewing', id),
   restartAgent: (id, cols, rows) => ipcRenderer.invoke('agents:restart', id, cols, rows),
+  clearAgent: (id, interrupt) => ipcRenderer.invoke('agents:clear', id, !!interrupt),
 
   write: (id, data) => ipcRenderer.send('pty:write', id, data),
   resize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
