@@ -1108,6 +1108,8 @@ function onHook(agentId, rawEvent) {
     if (codex && typeof event.transcript_path === 'string') sessionFiles.set(event.session_id, event.transcript_path);
   }
   checkBackground(agent);
+  // /clear digitado no terminal (o botão já cuidou disso; sem rótulo, não faz nada).
+  if (event.hook_event_name === 'SessionStart' && event.source === 'clear') currentTaskToCard(agent);
   trackTeamState(agentId, event);
   trackWorkRepo(agent, event);
   trackTouched(agent, event);
@@ -2255,6 +2257,35 @@ function setCurrentTask(agent, raw) {
   const task = setAgentTask(agent, text);
   send('agent:task', agent.id, task);
   return task ? `Set your current task to "${task.text}".` : 'Cleared your current task.';
+}
+
+// New conversation (button or a /clear typed by hand): the current task would be lost with the
+// context, so it becomes a card in the agent's To do on the office's board (Tasks extension),
+// with what is known about it, and the label is cleared. Runs once: the label is gone after.
+function currentTaskToCard(agent) {
+  const label = agent.task?.text;
+  if (!label) return;
+  setAgentTask(agent, '');
+  send('agent:task', agent.id, null);
+  const add = mcpExtTools.find((tool) => tool.name === 'add_task');
+  const caller = mcpCaller(agent);
+  if (!add || !toolVisible(add, caller)) return;
+  try {
+    // Already on the board (the agent made the card itself): no copy.
+    const list = mcpExtTools.find((tool) => tool.name === 'list_tasks');
+    const cards = list ? JSON.parse(list.run(caller, {})).cards || [] : [];
+    if (cards.some((c) => c.assignee?.id === agent.id && c.status !== 'done' && c.title.trim().toLowerCase() === label.toLowerCase())) return;
+  } catch (err) {
+    console.warn('[clear] list_tasks', err.message);
+  }
+  const lines = [t('clearCard.intro', { name: agent.name })];
+  if (agent.summary?.text) lines.push('', `**${t('clearCard.summary')}:** ${agent.summary.text}`);
+  if (agent.tasks?.[0]?.text) lines.push('', `**${t('clearCard.lastRequest')}:** ${agent.tasks[0].text}`);
+  try {
+    add.run(caller, { title: label, details: lines.join('\n'), assignee: agent.id });
+  } catch (err) {
+    console.warn('[clear] add_task', err.message);
+  }
 }
 
 // The agent's own summary of its work (set_work_summary). Too long is refused, so the agent
@@ -3543,6 +3574,7 @@ ipcMain.handle('agents:clear', async (e, id, interrupt) => {
   await sleep(150); // a lista de comandos abre antes do Enter
   if (running.get(id) !== proc) return { error: 'notRunning' };
   proc.write('\r');
+  currentTaskToCard(agent);
   return { ok: true };
 });
 

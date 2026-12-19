@@ -607,6 +607,11 @@ with the `set_current_task` tool, when it starts a request and whenever its focu
 is refused and the agent writes it shorter. Agents with a custom command don't get the tool. Tags
 from older versions (typed by hand, with a link, or longer than 20 characters) are removed.
 
+Clearing the conversation (the New conversation button, ⌘⇧K, or a `/clear` typed in the terminal)
+would lose that task with the context, so it becomes a card in the agent's To do on the office's
+board, with the work summary and the last request in its details, and the label is cleared. If the
+agent already has an open card with the same title, no copy is made.
+
 ## Me
 
 You also have an avatar, in the side list footer. Clicking it opens the name and look editor. The

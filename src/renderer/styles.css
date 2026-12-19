@@ -525,7 +525,9 @@ button {
 
 .agent {
   display: flex;
-  align-items: center;
+  /* Avatar no topo: com a tag da tarefa o card cresce, e o avatar fica na linha do nome,
+     alinhado com o dos outros cards (centralizado, ele descia). */
+  align-items: flex-start;
   gap: 9px;
   padding: 7px 8px;
   border-radius: 7px;
@@ -710,6 +712,7 @@ button {
 /* Resposta nova / pedido do agente: ícone do lado direito do card. */
 .agent .news {
   flex-shrink: 0;
+  align-self: center;
   display: grid;
   place-items: center;
   width: 22px;
@@ -752,6 +755,7 @@ button {
 }
 
 .agent .more {
+  align-self: center;
   border: none;
   background: transparent;
   color: var(--muted);
@@ -2033,14 +2037,13 @@ button.sb-item[aria-expanded='true'] {
   display: inline-block;
   max-width: 100%;
   box-sizing: border-box;
-  margin-top: 4px;
-  padding: 2px 7px;
-  border-radius: 5px;
+  margin-top: 2px;
+  padding: 0 6px;
+  border-radius: 4px;
   font-size: 11px;
-  line-height: 1.5;
+  line-height: 17px;
   color: var(--text);
-  background: var(--raised);
-  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
   text-decoration: none;
   white-space: nowrap;
   overflow: hidden;
