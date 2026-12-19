@@ -188,7 +188,7 @@ contextBridge.exposeInMainWorld('api', {
   pendingTool: (id) => ipcRenderer.invoke('agents:pendingTool', id),
   stuckAgents: () => ipcRenderer.invoke('agents:stuck'),
   onStuck: (cb) => ipcRenderer.on('agent:stuck', (_e, id, kind) => cb(id, kind)),
-  onShiftEnded: (cb) => ipcRenderer.on('agent:shiftEnded', (_e, id) => cb(id)),
+  onShiftEnded: (cb) => ipcRenderer.on('agent:shiftEnded', (_e, id, reason) => cb(id, reason)),
   setQuiet: (minutes) => ipcRenderer.invoke('alerts:quiet', minutes),
   onQuiet: (cb) => ipcRenderer.on('alerts:quiet', (_e, until) => cb(until)),
   quietUntil: () => ipcRenderer.invoke('alerts:quietUntil'),

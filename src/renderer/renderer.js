@@ -1509,14 +1509,15 @@ window.api.onStuck((id, kind) => {
   renderItem(agent);
 });
 
-// O expediente do escritório acabou e ele estava livre: saiu como no "Finalizar expediente".
-window.api.onShiftEnded((id) => {
+// O expediente do escritório acabou e ele estava livre, ou ficou ocioso por tempo demais ('idle'):
+// saiu como no "Finalizar expediente".
+window.api.onShiftEnded((id, reason) => {
   const agent = agents.get(id);
   if (!agent) return;
   agent.running = false;
   agent.stuck = null;
   renderItem(agent);
-  agent.term?.write(`\r\n\x1b[90m${t('term.shiftEnded')}\x1b[0m\r\n`);
+  agent.term?.write(`\r\n\x1b[90m${t(reason === 'idle' ? 'term.idleLeft' : 'term.shiftEnded')}\x1b[0m\r\n`);
   if (id === activeId) updateAway();
 });
 
@@ -2719,6 +2720,8 @@ const sFont = document.getElementById('s-font');
 const sSize = document.getElementById('s-size');
 const sScrollback = document.getElementById('s-scrollback');
 const sRestore = document.getElementById('s-restore');
+const sIdleLeave = document.getElementById('s-idle-leave');
+const sIdleHours = document.getElementById('s-idle-hours');
 const sBlink = document.getElementById('s-blink');
 const sBadge = document.getElementById('s-badge');
 const sBounce = document.getElementById('s-bounce');
@@ -2829,6 +2832,9 @@ function fillSettingsForm(s) {
   sProvider.value = s.defaultProvider;
   sVisibility.value = s.agentVisibility;
   sRestore.value = s.restoreSessions || 'all';
+  sIdleLeave.checked = s.idleLeave;
+  sIdleHours.value = s.idleLeaveHours;
+  sIdleHours.disabled = !s.idleLeave;
   draftCwd = s.defaultCwd;
   sCwd.textContent = s.defaultCwd.startsWith('~') ? s.defaultCwd : tildify(s.defaultCwd);
   sCwd.title = s.defaultCwdPath || s.defaultCwd;
@@ -2895,6 +2901,8 @@ settingsForm.addEventListener('submit', async (ev) => {
       defaultProvider: sProvider.value,
       agentVisibility: sVisibility.value,
       restoreSessions: sRestore.value,
+      idleLeave: sIdleLeave.checked,
+      idleLeaveHours: sIdleHours.value,
       defaultCwd: draftCwd,
       defaultModel: sModel.value,
       defaultEffort: sEffort.value,
@@ -2933,6 +2941,7 @@ document.getElementById('s-worktree-pick').addEventListener('click', async () =>
   if (dir) paintWorktreeDir(dir);
 });
 document.getElementById('s-worktree-reset').addEventListener('click', () => paintWorktreeDir(''));
+sIdleLeave.addEventListener('change', () => (sIdleHours.disabled = !sIdleLeave.checked));
 sCheckpoints.addEventListener('change', () => (sCheckpointsKeep.disabled = !sCheckpoints.checked));
 
 // Só preenche o formulário com os padrões; vale quando você salvar.

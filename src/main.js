@@ -40,6 +40,7 @@ const search = require('./search');
 const mcpAccess = require('./mcp-access');
 const toolRules = require('./tool-rules');
 const { createRuns, lastAssistantText, clip } = require('./runs');
+const { createIdle } = require('./idle');
 const { createExtensionHost } = require('./extensions');
 const { createExtensionSources, OFFICIAL_REPO } = require('./extension-sources');
 const { ensureDeps } = require('./extension-deps');
@@ -75,6 +76,7 @@ const ipcMain = {
 let settings = null; // carregado no app.whenReady (precisa do userData)
 let dataDir = null; // <userData>/data: tudo que o app grava (ver data-dir.js)
 const running = new Map(); // agentId -> pty
+const idle = createIdle(); // since when each working agent has nothing going on
 let agents = []; // definições persistidas
 let offices = {}; // cwd -> { name, description, collapsed }: cada pasta é um escritório
 let officeOrder = []; // ordem dos escritórios na lista (cwds)
@@ -119,6 +121,8 @@ const SETTINGS_DEFAULTS = {
   // Which conversations come back when the app opens: 'all', 'office' (the office picked last
   // time) or 'active' (only the one that was on screen). The rest stay paused.
   restoreSessions: 'all',
+  idleLeave: true, // an agent with nothing going on for idleLeaveHours leaves the office
+  idleLeaveHours: 4,
   defaultProvider: 'claude',
   defaultCwd: '~',
   defaultModel: '',
@@ -171,6 +175,8 @@ function cleanSettings(raw, base) {
   if (PROVIDERS.includes(raw.defaultProvider)) out.defaultProvider = raw.defaultProvider;
   if (raw.defaultModel !== undefined) out.defaultModel = pick(raw.defaultModel, MODELS);
   if (raw.defaultEffort !== undefined) out.defaultEffort = pick(raw.defaultEffort, EFFORTS);
+  bool('idleLeave');
+  num('idleLeaveHours', 1, 168);
   num('fontSize', 9, 28);
   num('scrollback', 1000, 100000);
   bool('cursorBlink');
@@ -909,6 +915,7 @@ function startAgent(agent, cols, rows, { resume = false, owner = null } = {}) {
   });
 
   running.set(agent.id, proc);
+  idle.touch(agent.id);
   if (owner !== null) attached.set(agent.id, new Set([owner, ...(attached.get(agent.id) || [])]));
   sendOthers(owner, 'agent:started', agent.id);
   saveOpenSessions();
@@ -1107,6 +1114,8 @@ function onHook(agentId, rawEvent) {
     rememberSession(agent, event.session_id);
     if (codex && typeof event.transcript_path === 'string') sessionFiles.set(event.session_id, event.transcript_path);
   }
+  // "Waiting for your input" comes by itself when nobody does anything.
+  if (event.hook_event_name !== 'Notification' || !/waiting for your input/i.test(event.message || '')) idle.touch(agentId);
   checkBackground(agent);
   // /clear digitado no terminal (o botão já cuidou disso; sem rótulo, não faz nada).
   if (event.hook_event_name === 'SessionStart' && event.source === 'clear') currentTaskToCard(agent);
@@ -1186,6 +1195,7 @@ const DELEGATION_MARK = '[Mini Office]';
 const ASKS_USER = new Set(['AskUserQuestion', 'ExitPlanMode']);
 
 function agentGone(id) {
+  idle.gone(id);
   for (const run of runs.drop(id)) runEnded(id, run, 'stopped');
   resetStuck(id);
   leaving.delete(id);
@@ -3351,6 +3361,8 @@ const DRAFT_HOLD_MS = 5 * 60 * 1000;
 // Enter e Ctrl+C encerram o que você estava digitando. Setas e outras sequências não são texto,
 // mas a colagem e o Shift+Enter (\x1b\r, uma linha nova no rascunho) são.
 function noteTyping(id, data) {
+  // Focus and mouse reports are not you doing something with the agent.
+  if (!isTerminalReply(data) && !/^\x1b\[[IO<]/.test(data)) idle.touch(id);
   const escaped = data[0] === '\x1b';
   if (!escaped && /[\r\x03]$/.test(data)) draftUntil.delete(id);
   else if (!escaped || data === '\x1b\r' || data.startsWith('\x1b[200~')) draftUntil.set(id, Date.now() + DRAFT_HOLD_MS);
@@ -3426,6 +3438,29 @@ function checkHours() {
     leaving.delete(id);
     stopAgent(id);
     send('agent:shiftEnded', id);
+  }
+}
+
+// ---------- Idle for too long ----------
+// Whoever has nothing going on for the hours in Settings leaves, like at the end of the work hours;
+// the conversation continues from where it was. A request being worked on, a background task or a
+// colleague's answer on the way count as something going on. Who waits for an approval or an answer
+// of yours stays: leaving would lose the question.
+function occupied(id) {
+  if (deliveringTo.has(id) || background.list(id).length) return true;
+  if (openTurns.has(id) && WORKING_ON_SCREEN.test(screens.text(id))) return true; // a long command gives no sign
+  return replies.some((r) => r.to === id) || agents.some((a) => runs.list(a.id).some((run) => run.replyTo === id));
+}
+
+function checkIdle() {
+  for (const id of [...running.keys()]) {
+    if (occupied(id)) {
+      idle.touch(id);
+      continue;
+    }
+    if (!settings.idleLeave || waitingForUser.has(id) || !idle.over(id, settings.idleLeaveHours)) continue;
+    stopAgent(id);
+    send('agent:shiftEnded', id, 'idle');
   }
 }
 
@@ -4296,6 +4331,7 @@ app.whenReady().then(async () => {
   // Começa depois da janela carregar: a interface é quem inicia um agente que está fora.
   setTimeout(checkHours, 15000); // a interface precisa estar pronta para iniciar quem está fora
   setInterval(checkHours, HOURS_TICK_MS);
+  setInterval(checkIdle, HOURS_TICK_MS);
   setInterval(deliverReplies, 3000);
   startUpdateCheck();
   if (SMOKE) runSmoke();

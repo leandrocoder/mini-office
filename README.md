@@ -133,6 +133,12 @@ Other features tied to the panel:
   the end, whoever is free leaves and whoever is in the middle of a request leaves when done. Each
   end fires once a day, so you can still start someone outside work hours. Only works with the app
   open.
+- **Idle employees leave** (Settings > Agents, on with 4 hours): whoever has nothing going on for
+  that long leaves the office, and the conversation continues from where it was when you bring them
+  back. A request being worked on, a background task, an answer from a colleague on the way and
+  typing in the terminal count as activity; opening the conversation to read does not. Who waits for
+  your approval or answer stays. Something the agent scheduled inside its own session (`/loop`) ends
+  with it.
 
 ## Claude or Codex
 

@@ -527,6 +527,15 @@
           </select>
           <p class="hint" data-i18n="settings.restoreHint"></p>
 
+          <label class="check"><input id="s-idle-leave" type="checkbox" /> <span data-i18n="settings.idleLeave"></span></label>
+          <div class="level-row">
+            <div class="level-field">
+              <label for="s-idle-hours" data-i18n="settings.idleLeaveHours"></label>
+              <input id="s-idle-hours" type="number" min="1" max="168" step="1" required />
+            </div>
+          </div>
+          <p class="hint" data-i18n="settings.idleLeaveHint"></p>
+
           <label data-i18n="settings.defaultCwd"></label>
           <div class="folder-row">
             <span id="s-cwd" class="folder-path"></span>
