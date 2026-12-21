@@ -218,6 +218,36 @@ test('the bar of the icons comes from the manifest and the user can change it', 
   assert.deepEqual(byId().top.options, { bar: 'activity' });
 });
 
+test('an extension can be available only in some projects', async () => {
+  const { dirs, host } = setup();
+  writeExt(path.join(dirs.bundledDir, 'one'), { id: 'one' }, {});
+  await host.start();
+  const a = path.resolve('/work/a');
+  const b = path.resolve('/work/b');
+  assert.equal(host.list()[0].projects, null);
+  assert.equal(host.availableIn('one', a), true);
+
+  assert.deepEqual(host.setProjects('one', [a, a]), { ok: true });
+  assert.deepEqual(host.list()[0].projects, [a]);
+  assert.equal(host.availableIn('one', a), true);
+  assert.equal(host.availableIn('one', b), false);
+  assert.equal(host.setProjects('one', ['relative']).error, 'badProjects');
+  assert.equal(host.setProjects('one', 'x').error, 'badProjects');
+  assert.equal(host.setProjects('ghost', [a]).error, 'notFound');
+
+  // The folder moved, and the choice is kept when the app opens again.
+  host.relinkProject(a, b);
+  const again = createExtensionHost({ ...dirs });
+  await again.start();
+  assert.deepEqual(again.list()[0].projects, [b]);
+
+  again.setProjects('one', []); // no project at all
+  assert.equal(again.availableIn('one', b), false);
+  again.setProjects('one', null);
+  assert.equal(again.availableIn('one', a), true);
+  assert.deepEqual(again.list()[0].options, {});
+});
+
 test('icon is a short text or an image file inside the folder', () => {
   const dir = tmp();
   writeExt(dir, { id: 'a', icon: '⚡' });

@@ -147,9 +147,10 @@ function createStorage(file) {
 function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, services = () => ({}), lang = () => FALLBACK_LANG, onChange = () => {}, prepare = async () => null }) {
   const loaded = new Map(); // id -> { dir, builtIn, manifest, catalogs, active, error, handlers, disposers, module, rev }
   let revs = 0; // each (re)load gets a new number: the window loads its part again when it changes
-  // disabled: ids turned off. options: { [id]: { [place]: false, bar? } }, places where an extension
+  // disabled: ids turned off. options: { [id]: { [place]: false, bar?, projects? } }, places where an extension
   // was hidden in Settings (view, palette, agentBar, buttons). A place not listed is shown. bar: the
-  // bar its icons go on, when the user picked another one than its manifest's.
+  // bar its icons go on, when the user picked another one than its manifest's. projects: the office
+  // folders it is available in (not there: all of them).
   let state = { disabled: [], options: {} };
   try {
     const raw = readJson(stateFile);
@@ -396,6 +397,42 @@ function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, servi
     return { ok: true };
   }
 
+  const projectsOf = (id) => {
+    const projects = state.options[id]?.projects;
+    return Array.isArray(projects) ? projects.filter((cwd) => typeof cwd === 'string') : null;
+  };
+
+  // Makes the extension available only in some projects (office folders); null: in all of them.
+  // It keeps running: the window and main.js hide it in the other offices.
+  function setProjects(id, projects) {
+    if (!loaded.get(id)?.manifest) return { error: 'notFound' };
+    if (projects !== null && !(Array.isArray(projects) && projects.every((cwd) => typeof cwd === 'string' && path.isAbsolute(cwd)))) return { error: 'badProjects' };
+    const opts = { ...state.options[id] };
+    if (projects) opts.projects = [...new Set(projects)];
+    else delete opts.projects;
+    if (Object.keys(opts).length) state.options[id] = opts;
+    else delete state.options[id];
+    saveState();
+    onChange();
+    return { ok: true };
+  }
+
+  const availableIn = (id, cwd) => projectsOf(id)?.includes(cwd) ?? true;
+
+  // An office's folder moved: the extensions of that project follow it.
+  function relinkProject(from, to) {
+    let changed = false;
+    for (const id of Object.keys(state.options)) {
+      const projects = projectsOf(id);
+      if (!projects?.includes(from)) continue;
+      state.options[id] = { ...state.options[id], projects: [...new Set(projects.map((cwd) => (cwd === from ? to : cwd)))] };
+      changed = true;
+    }
+    if (!changed) return;
+    saveState();
+    onChange();
+  }
+
   async function invoke(id, channel, args) {
     const ext = loaded.get(id);
     const fn = ext?.active && ext.handlers.get(String(channel));
@@ -458,6 +495,7 @@ function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, servi
       options: { ...state.options[ext.id] },
       bar: (BARS.includes(state.options[ext.id]?.bar) && state.options[ext.id].bar) || ext.manifest?.bar || DEFAULT_BAR,
       defaultBar: ext.manifest?.bar || DEFAULT_BAR,
+      projects: projectsOf(ext.id), // null: every project
       icon: ext.manifest?.icon || null,
       iconFile: ext.manifest?.iconFile || null,
       renderer: ext.manifest?.renderer || null,
@@ -488,7 +526,7 @@ function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, servi
     }
   }
 
-  return { start, reload, setEnabled, setOption, setBar, install, uninstall, invoke, callExposed, fileFor, phoneFiles, readme, list, strings, emit, get: (id) => loaded.get(id) };
+  return { start, reload, setEnabled, setOption, setBar, setProjects, availableIn, relinkProject, install, uninstall, invoke, callExposed, fileFor, phoneFiles, readme, list, strings, emit, get: (id) => loaded.get(id) };
 }
 
 module.exports = { createExtensionHost, readManifest, localized, createStorage, ID_RE, BARS };

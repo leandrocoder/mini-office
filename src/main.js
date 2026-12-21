@@ -44,6 +44,7 @@ const { createIdle } = require('./idle');
 const { createExtensionHost } = require('./extensions');
 const { createExtensionSources, OFFICIAL_REPO } = require('./extension-sources');
 const { ensureDeps } = require('./extension-deps');
+const { fetchSiteIcon, cleanIcon } = require('./site-icon');
 const { keysTo } = require('./menu');
 const { createRemoteApi } = require('./remote-api');
 const { createUploads } = require('./uploads');
@@ -1698,6 +1699,7 @@ function register(ext, list, item) {
 // A task passed between agents: the first extension that follows it owns the run.
 function delegateHook(info) {
   for (const hook of delegateHooks) {
+    if (!extensionHost.availableIn(hook.ext, info.target.cwd)) continue;
     try {
       const meta = hook.fn({ sender: publicAgentInfo(info.sender), target: publicAgentInfo(info.target), task: info.task });
       if (meta) return { owner: hook.ext, meta };
@@ -2128,6 +2130,7 @@ ipcMain.handle('ext:call', (_e, id, name, args) => extensionHost.callExposed(Str
 ipcMain.handle('ext:setEnabled', (_e, id, on) => extensionHost.setEnabled(id, !!on));
 ipcMain.handle('ext:setOption', (_e, id, place, on) => extensionHost.setOption(id, place, !!on));
 ipcMain.handle('ext:setBar', (_e, id, bar) => extensionHost.setBar(id, String(bar)));
+ipcMain.handle('ext:setProjects', (_e, id, projects) => extensionHost.setProjects(id, projects ?? null));
 ipcMain.handle('ext:reload', (_e, id) => extensionHost.reload(id));
 async function uninstallExtension(id) {
   const res = await extensionHost.uninstall(id);
@@ -2250,6 +2253,7 @@ function teamTools(me) {
 const mcpCaller = (agent) => ({ id: agent.id, name: agent.name, cwd: agent.cwd, profession: professionOf(agent) });
 
 function toolVisible(tool, caller) {
+  if (!extensionHost.availableIn(tool.ext, caller.cwd)) return false; // an extension of other projects
   if (typeof tool.visible !== 'function') return true;
   try {
     return tool.visible(caller) !== false;
@@ -2897,6 +2901,12 @@ handleShared('offices:update', (_e, cwd, patch) => {
     if (Object.keys(look).length) office.look = look;
     else delete office.look;
   }
+  if (patch.icon !== undefined) {
+    // The icon in place of the initials, and the site it came from (null: back to the initials).
+    const data = cleanIcon(patch.icon?.data);
+    if (data) office.icon = { data, url: String(patch.icon.url || '').slice(0, 2000) };
+    else delete office.icon;
+  }
   offices[cwd] = office;
   saveAgents();
   return { office, affected, projectError };
@@ -2928,6 +2938,9 @@ ipcMain.handle('rules:project', (_e, cwd) => (typeof cwd === 'string' && cwd ? t
 
 ipcMain.handle('mcp:servers', (_e, cwd) => (typeof cwd === 'string' && cwd ? mcpAccess.listServers(cwd, claudeJsonFiles()) : []));
 
+// The favicon of a site, for the office form: the page cannot fetch other sites.
+ipcMain.handle('offices:siteIcon', (_e, url) => fetchSiteIcon(url, { fetchFn: (address, opts) => net.fetch(address, opts) }));
+
 // A pasta do escritório foi renomeada ou movida: passa os agentes, os dados do escritório
 // e o histórico do Claude Code para o caminho novo.
 handleShared('offices:relink', (_e, from, to) => {
@@ -2950,6 +2963,7 @@ handleShared('offices:relink', (_e, from, to) => {
     ? officeOrder.filter((c) => c !== from)
     : officeOrder.map((c) => (c === from ? to : c));
   saveAgents();
+  extensionHost?.relinkProject(from, to);
   extensionHost?.emit('officeRelinked', from, to);
   checkFolders();
   return { agents: moved.map(publicAgent), offices, order: officeOrder };
@@ -3518,7 +3532,7 @@ ipcMain.handle('search:history', (_e, rawQuery) => {
   // Extensions search their own things too (the Tasks extension: the cards).
   const fromExtensions = searchProviders.flatMap((p) => {
     try {
-      return (p.fn(query, 10) || []).map((hit) => ({ ...hit, ext: p.ext }));
+      return (p.fn(query, 10) || []).filter((hit) => !hit.cwd || extensionHost.availableIn(p.ext, hit.cwd)).map((hit) => ({ ...hit, ext: p.ext }));
     } catch (err) {
       console.warn(`[ext:${p.ext}] search`, err.message);
       return [];

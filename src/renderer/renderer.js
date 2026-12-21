@@ -324,7 +324,7 @@ function layoutSidebar() {
         <div class="office-head" draggable="true">
           <span class="o-toggle" aria-hidden="true">▾</span>
           <div class="office-info">
-            <div class="office-name"><span class="o-warn" hidden>⚠️</span><span class="o-live" aria-hidden="true" hidden>💻</span><span class="o-title"></span><span class="office-count"></span></div>
+            <div class="office-name"><span class="o-warn" hidden>⚠️</span><span class="o-live" aria-hidden="true" hidden>💻</span><img class="o-icon" alt="" draggable="false" hidden /><span class="o-title"></span><span class="office-count"></span></div>
             <div class="office-desc"></div>
           </div>
           <div class="office-actions">
@@ -358,6 +358,9 @@ function layoutSidebar() {
     }
     const office = officeOf(cwd);
     section.querySelector('.o-title').textContent = office.name;
+    const icon = section.querySelector('.o-icon');
+    icon.hidden = !office.icon;
+    if (office.icon && icon.src !== office.icon.data) icon.src = office.icon.data;
     section.querySelector('.office-count').textContent = ` · ${list.length}`;
     section.classList.toggle('collapsed', !!office.collapsed);
     const desc = section.querySelector('.office-desc');
@@ -377,6 +380,7 @@ function layoutSidebar() {
   }
   paintOfficeLights();
   paintOfficeSwitch();
+  if (typeof ExtensionHost !== 'undefined') ExtensionHost.officeChanged(); // extensions of one project come and go
   if (typeof OfficeHub !== 'undefined') OfficeHub.refresh();
 }
 
@@ -434,6 +438,15 @@ function officeMark(name) {
   return (parts.length > 1 ? parts[0][0] + parts[1][0] : (parts[0] || '?').slice(0, 2)).toLowerCase();
 }
 
+// The office's mark: its icon (office form) or the initials of its name.
+function paintMark(el, name, icon) {
+  el.classList.toggle('has-icon', !!icon);
+  if (!icon) return void (el.textContent = officeMark(name));
+  const img = el.querySelector('img') || Object.assign(document.createElement('img'), { alt: '', draggable: false });
+  if (img.src !== icon) img.src = icon;
+  if (el.childNodes.length !== 1 || el.firstChild !== img) el.replaceChildren(img);
+}
+
 // Picks the office and tells whoever follows it; what is on the screen stays (the agent or the
 // panel that caused it is already there).
 function followOffice(cwd) {
@@ -481,7 +494,7 @@ function paintOfficeSwitch() {
   elsewhereEl.hidden = true;
   if (!cwd) return closeOfficeSwitch();
   const office = officeOf(cwd);
-  switchBtn.querySelector('.os-mark').textContent = officeMark(office.name);
+  paintMark(switchBtn.querySelector('.os-mark'), office.name, office.icon?.data);
   switchBtn.querySelector('.os-name').textContent = office.name;
   document.title = `${office.name} - Mini Office`; // tells the windows apart in the system's lists
   const waiting = waitingIn(cwd);
@@ -534,7 +547,8 @@ function renderOfficeSwitchList() {
     row.classList.toggle('current', cwd === current);
     row.classList.toggle('focus', i === switchIndex);
     row.title = cwd;
-    const mark = Object.assign(document.createElement('span'), { className: 'os-mark', textContent: officeMark(officeOf(cwd).name) });
+    const mark = Object.assign(document.createElement('span'), { className: 'os-mark' });
+    paintMark(mark, officeOf(cwd).name, officeOf(cwd).icon?.data);
     const info = Object.assign(document.createElement('span'), { className: 'os-info' });
     const name = Object.assign(document.createElement('span'), { className: 'os-row-name', textContent: officeOf(cwd).name });
     const people = team.length ? t(team.length === 1 ? 'officeSwitch.people.one' : 'officeSwitch.people', { n: team.length }) : t('officeSwitch.noTeam');
@@ -2536,11 +2550,133 @@ function renderLook() {
   if (editingOffice) OfficeRoom.preview(document.getElementById('o-look-preview'), editingOffice, roomIndex(editingOffice), draftRoom);
 }
 
+// ---------- Office icon ----------
+// An image file or a site's favicon (main.js gets it). Kept as a small PNG, so any format works
+// and nothing is read from the disk or the network again.
+const ICON_PX = 96;
+const oIconUrl = document.getElementById('o-icon-url');
+const oIconFile = document.getElementById('o-icon-file');
+const oIconFetch = document.getElementById('o-icon-fetch');
+const oIconClear = document.getElementById('o-icon-clear');
+const oIconStatus = document.getElementById('o-icon-status');
+let draftIcon = null; // { data, url } or null (the initials)
+let iconJob = 0; // only the last pick counts
+
+function paintIconEditor(status = '', failed = false) {
+  paintMark(document.getElementById('o-icon-preview'), oName.value.trim() || basename(editingOffice || ''), draftIcon?.data);
+  oIconClear.hidden = !draftIcon;
+  oIconStatus.textContent = status || t('officeForm.iconHint');
+  oIconStatus.classList.toggle('failed', failed);
+}
+
+// A black (or white) drawing on a transparent background would vanish in a dark (or light) theme:
+// the color to put behind it, or null when the icon does not need one.
+function iconPlate(px) {
+  let light = 0;
+  let alpha = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    alpha += px[i + 3];
+    light += px[i + 3] * (0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]);
+  }
+  const full = (px.length / 4) * 255;
+  if (!alpha || alpha > full * 0.95) return null; // nothing drawn, or it has its own background
+  const mean = light / alpha / 255;
+  return mean < 0.25 ? '#ffffff' : mean > 0.92 ? '#24262d' : null;
+}
+
+async function iconToPng(src) {
+  const img = new Image();
+  img.src = src;
+  await img.decode();
+  // An SVG without a size of its own has none here: it fills the square.
+  const w = img.naturalWidth || ICON_PX;
+  const h = img.naturalHeight || ICON_PX;
+  const canvas = Object.assign(document.createElement('canvas'), { width: ICON_PX, height: ICON_PX });
+  const g = canvas.getContext('2d', { willReadFrequently: true });
+  g.imageSmoothingQuality = 'high';
+  const draw = (size) => {
+    const scale = size / Math.max(w, h);
+    g.drawImage(img, (ICON_PX - w * scale) / 2, (ICON_PX - h * scale) / 2, w * scale, h * scale);
+  };
+  draw(ICON_PX);
+  const plate = iconPlate(g.getImageData(0, 0, ICON_PX, ICON_PX).data);
+  if (plate) {
+    g.clearRect(0, 0, ICON_PX, ICON_PX);
+    g.fillStyle = plate;
+    g.beginPath();
+    g.roundRect(0, 0, ICON_PX, ICON_PX, ICON_PX * 0.22);
+    g.fill();
+    draw(ICON_PX * 0.76);
+  }
+  return canvas.toDataURL('image/png');
+}
+
+// load() -> { src, url } or { error }. Resolves to true when the icon is in the form.
+async function pickIcon(load) {
+  const job = ++iconJob;
+  oIconFetch.disabled = true;
+  paintIconEditor(t('officeForm.iconLoading'));
+  let next = null;
+  let error = null;
+  try {
+    const res = await load();
+    if (res.error) error = res.error;
+    else next = { data: await iconToPng(res.src), url: res.url };
+  } catch {
+    error = 'badImage';
+  }
+  if (job !== iconJob) return false; // the form closed or another icon was picked meanwhile
+  oIconFetch.disabled = false;
+  if (next) {
+    draftIcon = next;
+    oIconUrl.value = next.url;
+  }
+  paintIconEditor(error ? t(`officeForm.iconError.${error}`) : '', !!error);
+  return !error;
+}
+
+const pickSiteIcon = () =>
+  pickIcon(async () => {
+    const res = await window.api.siteIcon(oIconUrl.value);
+    return res.error ? res : { src: res.icon, url: oIconUrl.value.trim() };
+  });
+
+const readAsDataUrl = (file) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+
+oIconFetch.addEventListener('click', pickSiteIcon);
+oIconUrl.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Enter') return;
+  ev.preventDefault(); // gets the icon instead of saving the form
+  if (!oIconFetch.disabled) pickSiteIcon();
+});
+document.getElementById('o-icon-pick').addEventListener('click', () => oIconFile.click());
+oIconFile.addEventListener('change', () => {
+  const file = oIconFile.files[0];
+  oIconFile.value = ''; // the same file can be picked again
+  if (file) pickIcon(async () => ({ src: await readAsDataUrl(file), url: '' }));
+});
+function setDraftIcon(icon) {
+  iconJob++;
+  draftIcon = icon;
+  oIconUrl.value = icon?.url || '';
+  oIconFetch.disabled = false;
+  paintIconEditor();
+}
+oIconClear.addEventListener('click', () => setDraftIcon(null));
+oName.addEventListener('input', () => !draftIcon && paintIconEditor(oIconStatus.textContent, oIconStatus.classList.contains('failed')));
+
 function openOfficeForm(cwd) {
   editingOffice = cwd;
   const office = officeOf(cwd);
   oName.value = office.name;
   oDesc.value = office.description;
+  setDraftIcon(office.icon || null);
   oCwd.textContent = tildify(cwd);
   oCwd.title = cwd;
   oSetup.value = office.setupScript || '';
@@ -2666,6 +2802,7 @@ const agentRulesImport = rulesImporter(fRules, document.getElementById('f-rules-
 function closeOfficeForm() {
   officeModal.classList.add('hidden');
   editingOffice = null;
+  iconJob++; // an icon still loading is dropped
   agents.get(activeId)?.term?.focus();
 }
 
@@ -2678,6 +2815,11 @@ officeForm.addEventListener('submit', async (ev) => {
     alert(t('officeForm.hoursInvalid'));
     return oHoursStart.focus();
   }
+  // An address typed and not used yet: get its icon before saving.
+  const typed = oIconUrl.value.trim();
+  if (typed && typed !== (draftIcon?.url || '')) {
+    if (!(await pickSiteIcon())) return void (editingOffice === cwd && oIconUrl.focus());
+  }
   const importedRules = officeRulesImport.imported();
   if (importedRules.length && !confirm(t('officeForm.rulesImportConfirm', { count: importedRules.length }))) return;
   const { office, affected, projectError } = await window.api.updateOffice(cwd, {
@@ -2687,6 +2829,7 @@ officeForm.addEventListener('submit', async (ev) => {
     runScript: oRun.value,
     hours,
     look: draftRoom,
+    icon: draftIcon,
     mcpAccess: draftMcp,
     toolRules: oRules.value,
     removeFromProject: importedRules,

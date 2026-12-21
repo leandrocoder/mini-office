@@ -190,6 +190,7 @@ const ExtensionStore = (() => {
     const meta = el('span', 'store-item-meta');
     meta.append(el('span', '', ext.author || (ext.source?.official ? 'Mini Office' : '')));
     if (ext.source?.official) meta.append(el('span', 'store-tag', t('store.official')));
+    if (ext.projects) meta.append(el('span', 'store-tag', t('store.projectTag')));
     if (ext.source?.update) meta.append(el('span', 'store-tag update', t('store.updateTag')));
     if (ext.error || ExtensionHost.windowError(ext.id)) meta.append(el('span', 'store-tag error', t('store.problem')));
     text.append(meta);
@@ -378,6 +379,8 @@ const ExtensionStore = (() => {
       box.append(bars);
     }
 
+    if (ext.active) box.append(...projectsBox(ext));
+
     const readme = el('div', 'store-readme');
     if (readmeFor === ext.id) {
       readme.append(readmeText ? markdown(readmeText) : el('p', 'hint', t('store.noReadme')));
@@ -399,6 +402,37 @@ const ExtensionStore = (() => {
     box.append(foot);
     if (ext.source) box.append(branchBox(ext));
     return box;
+  }
+
+  // Where it is available: every project or only the picked ones. Picking "only" starts with the
+  // office on the top bar.
+  function projectsBox(ext) {
+    const save = (projects) => act(() => window.api.extensions.setProjects(ext.id, projects));
+    const option = (type, checked, text, onChange) => {
+      const label = el('label', 'check');
+      const input = el('input');
+      input.type = type;
+      if (type === 'radio') input.name = `store-projects-${ext.id}`;
+      input.checked = checked;
+      input.addEventListener('change', () => onChange(input.checked));
+      label.append(input, el('span', '', text));
+      return label;
+    };
+    const modes = el('div', 'store-places');
+    modes.append(
+      el('h3', '', t('extensions.projectsTitle')),
+      option('radio', !ext.projects, t('extensions.projects.all'), () => save(null)),
+      option('radio', !!ext.projects, t('extensions.projects.some'), () => save([currentOfficeCwd()].filter(Boolean))),
+    );
+    if (!ext.projects) return [modes];
+    const list = el('div', 'store-places store-projects');
+    // A picked project without an office now stays on the list, so it can be unpicked.
+    for (const cwd of new Set([...officeCwds(), ...ext.projects])) {
+      const label = option('checkbox', ext.projects.includes(cwd), officeOf(cwd).name, (on) => save(on ? [...ext.projects, cwd] : ext.projects.filter((c) => c !== cwd)));
+      label.title = tildify(cwd);
+      list.append(label);
+    }
+    return [modes, list, el('p', 'hint', t(ext.projects.length ? 'extensions.projects.hint' : 'extensions.projects.none'))];
   }
 
   // Branch of the repo an extension came from: pick another one (or a tag) and install from it.

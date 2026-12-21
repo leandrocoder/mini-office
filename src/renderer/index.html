@@ -376,6 +376,17 @@
         <label for="o-name" data-i18n="officeForm.name"></label>
         <input id="o-name" type="text" maxlength="40" required />
 
+        <label for="o-icon-url" data-i18n="officeForm.icon"></label>
+        <div class="icon-editor">
+          <span id="o-icon-preview" class="os-mark" aria-hidden="true"></span>
+          <input id="o-icon-url" type="text" inputmode="url" spellcheck="false" maxlength="2000" data-i18n-placeholder="officeForm.iconPlaceholder" />
+          <button id="o-icon-fetch" type="button" data-i18n="officeForm.iconFetch"></button>
+          <button id="o-icon-pick" type="button" data-i18n="officeForm.iconPick"></button>
+          <button id="o-icon-clear" type="button" data-i18n="officeForm.iconClear"></button>
+          <input id="o-icon-file" type="file" accept="image/*,.ico,.svg" hidden />
+        </div>
+        <p id="o-icon-status" class="hint" role="status"></p>
+
         <label for="o-description" data-i18n="officeForm.description"></label>
         <textarea
           id="o-description"

@@ -55,6 +55,11 @@ office, so they have no list of offices of their own. Opening an agent of anothe
 a notification, the palette) switches to it. The foot of the side list says who waits for you in
 the other offices; clicking it goes there. The app remembers the last office.
 
+An office can have an **icon**, shown in the switcher and on the side list in place of the initials
+of its name: in **Edit office**, choose an image or type a site's address and the app gets its
+favicon (`src/site-icon.js`: the icons the page declares, then `/favicon.ico`; the address of an
+image works too). It is kept as a small PNG in `office.json`, so the site is not asked again.
+
 ## More than one window
 
 **File > New Window** (`⇧⌘N`, `Ctrl+Shift+N` on Linux and Windows), the palette (**New window**) or the
@@ -333,12 +338,19 @@ extension adds), and the Settings gear is at the bottom. An extension can put it
 bar instead, to the right of the search (`"bar": "top"` in its `extension.json`, like Open project);
 **Icons on** in its details moves them between the two bars.
 
+An extension can be available **per project**: in its details, **Available in** picks **All projects**
+(the default) or **Only these projects**. One of only some projects shows up just while one of them
+is the office picked on the top bar, with its icon below a second separator on the activity bar. In
+the other offices its screen, buttons, palette commands, office panel parts and MCP tools are gone
+(an open screen closes), but its `main.js` keeps running. The choice follows the office when its
+folder is moved.
+
 With **Extensions** selected, the side bar lists the extensions: a search field and the groups
 **Installed**, **Disabled** and **Problems**, and on top buttons to install from a git repo, install
 from a folder (copied to `<data>/extensions/<id>`), open the extensions folder and look for updates.
 Clicking an extension opens its details in the center: icon, author, version, **Update** when there
 is one, **Enable**/**Disable**, **Uninstall**, **Reload** after editing its files, **Show folder**,
-**Show in**, **Icons on**, its README.md, where it came from, folder and status. All of this works with the app
+**Show in**, **Icons on**, **Available in**, its README.md, where it came from, folder and status. All of this works with the app
 open.
 
 The conversation shows only with **Employees** selected. Clicking an extension's icon opens its own
@@ -723,7 +735,7 @@ data/
   settings.json               settings
   app.json                    your profile and the order of agents and offices
   agents/<id>.json            one agent
-  offices/<hash>/office.json  office name and description
+  offices/<hash>/office.json  office name, description and icon
   ui.json                     panel: hours worked, widths, open tab
   usage.json                  account usage
   artifacts/<agentId>/        pages the agents generate (shown by the Artifacts extension)
@@ -731,7 +743,8 @@ data/
   personas/<agentId>.md       "Other CLI" persona
   worktrees/                  agent worktrees
   extensions/<id>/            installed extensions (the official ones too)
-  extensions.json             extensions turned off, places hidden and the bar of their icons
+  extensions.json             extensions turned off, places hidden, the bar of their icons
+                              and the projects they are available in
   extension-sources.json      the repo each extension came from, pending updates
   extension-repos/            clones of those repos
   extension-data/<id>/        what each extension saves (the workflows, the task boards in

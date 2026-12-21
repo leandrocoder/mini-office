@@ -67,6 +67,10 @@ const ExtensionHost = (() => {
   const agentMarks = new Map(); // fn(agent) -> { text, title } | null, shown after the name
   const hubListeners = new Set(); // told when the office panel parts change (e.g. a score)
 
+  // An extension can belong to some projects only (info.projects, picked in its details): it shows up
+  // just while one of them is the current office, and its parts only for those offices.
+  const availableIn = (id, cwd) => live.get(id)?.info.projects?.includes(cwd) ?? true;
+
   // The marks after the agents' names in the side list (e.g. the crown of the employee of the month).
   function paintMarks() {
     for (const agent of agents.values()) {
@@ -74,6 +78,7 @@ const ExtensionHost = (() => {
       if (!name) continue;
       const marks = [];
       for (const [fn, extId] of agentMarks) {
+        if (!availableIn(extId, agent.def.cwd)) continue;
         try {
           const m = fn(agentInfo(agent));
           if (m?.text) marks.push(m);
@@ -100,6 +105,7 @@ const ExtensionHost = (() => {
   function collect(map, cwd, what) {
     const out = [];
     for (const [fn, extId] of map) {
+      if (!availableIn(extId, cwd)) continue;
       try {
         const item = fn(cwd);
         if (item) out.push(item);
@@ -113,6 +119,7 @@ const ExtensionHost = (() => {
   function hubScore(cwd, agentId, month) {
     let n = 0;
     for (const [fn, extId] of hubScores) {
+      if (!availableIn(extId, cwd)) continue;
       try {
         n += Number(fn(cwd, agentId, month)) || 0;
       } catch (err) {
@@ -146,7 +153,7 @@ const ExtensionHost = (() => {
   const placeOn = (entry, place) => entry.info.options?.[place] !== false;
 
   function applyContrib(entry, c) {
-    const on = live.get(entry.info.id) === entry && placeOn(entry, c.place);
+    const on = live.get(entry.info.id) === entry && placeOn(entry, c.place) && availableIn(entry.info.id, currentOfficeCwd());
     if (on && !c.detach) {
       try {
         c.detach = c.attach() || (() => {});
@@ -157,6 +164,20 @@ const ExtensionHost = (() => {
       const detach = c.detach;
       c.detach = null;
       detach();
+    }
+  }
+
+  // The office on the top bar changed (layoutSidebar calls it): the extensions of one project show
+  // up or go away. An open screen that goes away gives its place back to the conversation.
+  let shownOffice = null;
+  function officeChanged() {
+    const cwd = currentOfficeCwd();
+    if (cwd === shownOffice) return;
+    shownOffice = cwd;
+    // A screen left open last time, of another project: it must not open by itself later.
+    if (started && reopenId && live.has(reopenId)) reopenId = null;
+    for (const entry of live.values()) {
+      if (entry.info.projects) for (const c of entry.contribs) applyContrib(entry, c);
     }
   }
 
@@ -346,7 +367,9 @@ const ExtensionHost = (() => {
   // again and the bar would blink. A button is made again only when its item changed (an extension
   // reloaded). key -> { owner, button }.
   const activityButtons = new Map();
-  const activitySep = Object.assign(document.createElement('span'), { className: 'activity-sep' });
+  const makeSep = () => Object.assign(document.createElement('span'), { className: 'activity-sep' });
+  const activitySep = makeSep();
+  const projectSep = makeSep(); // before the icons of this project's extensions
 
   function activityButton(key, owner, icon, onClick) {
     const kept = activityButtons.get(key);
@@ -431,13 +454,14 @@ const ExtensionHost = (() => {
     ids.sort((a, b) => Number(!!views.get(b).builtIn) - Number(!!views.get(a).builtIn));
     // Each extension's screen icon, then its buttons, on the bar it picked.
     const extIds = [...new Set([...ids, ...[...extButtons.values()].map((x) => x.ext)])];
-    const on = { activity: [], top: [] };
+    const on = { activity: [], project: [], top: [] };
     for (const id of extIds) {
-      const bar = on[barOf(id)];
+      const place = barOf(id);
+      const bar = on[place === 'activity' && live.get(id)?.info.projects ? 'project' : place];
       if (ids.includes(id)) bar.push(viewButton(id));
       for (const [key, x] of extButtons) if (x.ext === id && live.has(id)) bar.push(extButton(key));
     }
-    fill(top, [...[...panes.keys()].map(paneButton), ...(on.activity.length ? [activitySep] : []), ...on.activity]);
+    fill(top, [...[...panes.keys()].map(paneButton), ...(on.activity.length ? [activitySep] : []), ...on.activity, ...(on.project.length ? [projectSep] : []), ...on.project]);
     fill(topbarEl, on.top);
     if (topbarEl) topbarEl.hidden = !on.top.length;
   }
@@ -987,11 +1011,19 @@ const ExtensionHost = (() => {
     }
     reloading.clear();
     // Same extension, new options: show or hide its places without loading it again.
+    let projectsChanged = false;
     for (const [id, entry] of live) {
+      const before = JSON.stringify(entry.info.projects);
       entry.info = want.get(id);
+      if (JSON.stringify(entry.info.projects) !== before) projectsChanged = true;
       for (const c of entry.contribs) applyContrib(entry, c);
     }
     paintActivity(); // the bar of the icons may have changed
+    if (projectsChanged) {
+      paintMarks();
+      repaintHub();
+      relayoutOffices(); // offices it keeps in the list
+    }
     for (const [id, info] of want) if (!live.has(id)) await load(info);
     paintSettings();
   }
@@ -1084,19 +1116,21 @@ const ExtensionHost = (() => {
     employeesSelected,
     showEmployees,
     agentsChanged,
+    officeChanged,
     roomAction: () => roomAction,
     hubTiles: (cwd) => collect(hubTiles, cwd, 'tile'),
     hubSections: (cwd) => collect(hubSections, cwd, 'section'),
     hubScore,
     hasScores: () => hubScores.size > 0,
     paintMarks,
-    keptOffices: () => [...new Set([...keeps.values()].flatMap((k) => [...k.cwds]))],
-    keepers: (cwd) => [...keeps.values()].filter((k) => k.cwds.has(cwd)),
+    keptOffices: () => [...new Set([...keeps].flatMap(([id, k]) => [...k.cwds].filter((cwd) => availableIn(id, cwd))))],
+    keepers: (cwd) => [...keeps].filter(([id, k]) => k.cwds.has(cwd) && availableIn(id, cwd)).map(([, k]) => k),
     // Items of the agent's ⋯ menu from extensions: [{ label, run(agentId) }].
     agentMenuItems: (agentId) => {
       const agent = agents.get(agentId);
       if (!agent) return [];
       return [...agentMenus].flatMap(([fn, extId]) => {
+        if (!availableIn(extId, agent.def.cwd)) return [];
         try {
           return (fn(agentInfo(agent)) || []).map((item) => ({ label: item.label, run: () => item.run(agentId) }));
         } catch (err) {
@@ -1106,6 +1140,8 @@ const ExtensionHost = (() => {
       });
     },
     openHit: (hit) => {
+      // An extension of some projects has no screen in the others: go to the hit's office first.
+      if (hit.cwd && live.get(hit.ext)?.info.projects) followOffice(hit.cwd);
       const fn = hitOpeners.get(hit.ext);
       if (fn) fn(hit);
     },
