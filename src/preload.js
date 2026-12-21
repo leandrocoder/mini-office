@@ -160,7 +160,6 @@ contextBridge.exposeInMainWorld('api', {
   restoreCheckpoint: (id, checkpointId) => ipcRenderer.invoke('checkpoints:restore', id, checkpointId),
 
 
-  sayToAgent: (id, text) => ipcRenderer.invoke('agents:say', id, text),
   extensions: {
     list: () => ipcRenderer.invoke('ext:list'),
     strings: (id) => ipcRenderer.invoke('ext:strings', id),

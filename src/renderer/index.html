@@ -81,7 +81,6 @@
         <div class="sidebar-header">
           <img class="app-logo" src="assets/logo.png" alt="Mini Office" draggable="false" />
           <div class="header-buttons">
-            <button id="open-settings" data-i18n-title="sidebar.settings" data-i18n-aria-label="settings.title">⚙︎</button>
             <button id="new-agent" data-i18n-title="sidebar.newAgent">+</button>
           </div>
         </div>
@@ -98,7 +97,6 @@
       </aside>
 
       <main id="main">
-        <!-- A conversa: na direita quando o painel do escritório está aberto. -->
         <section id="convo">
           <!-- hidden until an agent is open (paintConvoBar shows it); with no agents the
                empty avatar would show as a blank square. -->
@@ -163,7 +161,6 @@
             </section>
           </div>
         </div>
-        <div id="hub-resizer" data-i18n-title="hub.resize"></div>
       </main>
 
     </div>
@@ -365,94 +362,6 @@
       <button type="button" role="menuitem" data-action="delete" class="danger" data-i18n="menu.fire"></button>
     </div>
 
-    <div id="office-modal" class="modal page hidden">
-      <form id="office-form" class="dialog page-dialog" autocomplete="off">
-        <header class="page-head">
-          <button type="button" class="page-back" data-i18n-aria-label="form.back"><span aria-hidden="true">‹</span> <span data-i18n="form.back"></span></button>
-          <h2 data-i18n="officeForm.title"></h2>
-        </header>
-        <div class="page-body">
-
-        <label for="o-name" data-i18n="officeForm.name"></label>
-        <input id="o-name" type="text" maxlength="40" required />
-
-        <label for="o-icon-url" data-i18n="officeForm.icon"></label>
-        <div class="icon-editor">
-          <span id="o-icon-preview" class="os-mark" aria-hidden="true"></span>
-          <input id="o-icon-url" type="text" inputmode="url" spellcheck="false" maxlength="2000" data-i18n-placeholder="officeForm.iconPlaceholder" />
-          <button id="o-icon-fetch" type="button" data-i18n="officeForm.iconFetch"></button>
-          <button id="o-icon-pick" type="button" data-i18n="officeForm.iconPick"></button>
-          <button id="o-icon-clear" type="button" data-i18n="officeForm.iconClear"></button>
-          <input id="o-icon-file" type="file" accept="image/*,.ico,.svg" hidden />
-        </div>
-        <p id="o-icon-status" class="hint" role="status"></p>
-
-        <label for="o-description" data-i18n="officeForm.description"></label>
-        <textarea
-          id="o-description"
-          rows="5"
-          data-i18n-placeholder="officeForm.descriptionPlaceholder"
-        ></textarea>
-
-        <label data-i18n="officeForm.look"></label>
-        <div class="look-editor">
-          <canvas id="o-look-preview" class="look-preview" aria-hidden="true"></canvas>
-          <div class="look-parts">
-            <span class="look-label" data-i18n="officeForm.lookWall"></span>
-            <div id="o-look-wall" class="look-swatches" role="radiogroup" data-i18n-aria-label="officeForm.lookWall"></div>
-            <span class="look-label" data-i18n="officeForm.lookFloor"></span>
-            <div id="o-look-floor" class="look-swatches" role="radiogroup" data-i18n-aria-label="officeForm.lookFloor"></div>
-            <span class="look-label" data-i18n="officeForm.lookSofa"></span>
-            <div id="o-look-sofa" class="look-swatches" role="radiogroup" data-i18n-aria-label="officeForm.lookSofa"></div>
-          </div>
-        </div>
-        <p class="hint" data-i18n="officeForm.lookHint"></p>
-
-        <label data-i18n="officeForm.folder"></label>
-        <span id="o-cwd" class="folder-path"></span>
-
-        <label for="o-setup" data-i18n="officeForm.setup"></label>
-        <textarea id="o-setup" rows="3" spellcheck="false" class="mono" data-i18n-placeholder="officeForm.setupPlaceholder"></textarea>
-        <p class="hint" data-i18n="officeForm.setupHint"></p>
-
-        <label for="o-run" data-i18n="officeForm.run"></label>
-        <input id="o-run" type="text" spellcheck="false" class="mono" data-i18n-placeholder="officeForm.runPlaceholder" />
-        <p class="hint" data-i18n="officeForm.runHint"></p>
-
-        <label class="check"><input id="o-hours-on" type="checkbox" /> <span data-i18n="officeForm.hours"></span></label>
-        <div id="o-hours" hidden>
-          <div class="repeat-row">
-            <div>
-              <label for="o-hours-start" data-i18n="officeForm.hoursStart"></label>
-              <input id="o-hours-start" type="time" />
-            </div>
-            <div>
-              <label for="o-hours-end" data-i18n="officeForm.hoursEnd"></label>
-              <input id="o-hours-end" type="time" />
-            </div>
-          </div>
-          <div id="o-hours-days" class="hours-days" role="group" data-i18n-aria-label="officeForm.hoursDays"></div>
-        </div>
-        <p class="hint" data-i18n="officeForm.hoursHint"></p>
-
-        <label data-i18n="officeForm.mcp"></label>
-        <div id="o-mcp" class="mcp-list"></div>
-        <p class="hint" data-i18n="officeForm.mcpHint"></p>
-
-        <label for="o-rules" data-i18n="officeForm.rules"></label>
-        <textarea id="o-rules" rows="5" spellcheck="false" class="mono rules-box" data-i18n-placeholder="officeForm.rulesPlaceholder"></textarea>
-        <button type="button" id="o-rules-import" class="link rules-import" hidden></button>
-        <p class="hint" data-i18n="officeForm.rulesHint"></p>
-        </div>
-
-        <div class="form-actions page-foot">
-          <span class="spacer"></span>
-          <button type="button" id="o-cancel" data-i18n="form.cancel"></button>
-          <button type="submit" class="primary" data-i18n="form.save"></button>
-        </div>
-      </form>
-    </div>
-
     <div id="changes-modal" class="modal hidden">
       <div class="dialog changes-dialog" role="dialog" aria-labelledby="changes-title">
         <div class="changes-head">
@@ -486,7 +395,8 @@
         </header>
 
         <nav class="settings-tabs page-tabs" role="tablist">
-          <button type="button" role="tab" data-tab="general" class="on" data-i18n="settings.tab.general"></button>
+          <button type="button" role="tab" data-tab="office" class="on" data-i18n="settings.tab.office"></button>
+          <button type="button" role="tab" data-tab="general" data-i18n="settings.tab.general"></button>
           <button type="button" role="tab" data-tab="agents" data-i18n="settings.tab.agents"></button>
           <button type="button" role="tab" data-tab="terminal" data-i18n="settings.tab.terminal"></button>
           <button type="button" role="tab" data-tab="alerts" data-i18n="settings.tab.alerts"></button>
@@ -495,7 +405,72 @@
         </nav>
 
         <div class="page-body">
-        <section class="settings-pane" data-pane="general">
+        <!-- The office on the top bar. Saved with the rest of the form (saveOfficeForm). -->
+        <section class="settings-pane" data-pane="office">
+          <label for="o-name" data-i18n="officeForm.name"></label>
+          <input id="o-name" type="text" maxlength="40" />
+
+          <label for="o-icon-url" data-i18n="officeForm.icon"></label>
+          <div class="icon-editor">
+            <span id="o-icon-preview" class="os-mark" aria-hidden="true"></span>
+            <input id="o-icon-url" type="text" inputmode="url" spellcheck="false" maxlength="2000" data-i18n-placeholder="officeForm.iconPlaceholder" />
+            <button id="o-icon-fetch" type="button" data-i18n="officeForm.iconFetch"></button>
+            <button id="o-icon-pick" type="button" data-i18n="officeForm.iconPick"></button>
+            <button id="o-icon-clear" type="button" data-i18n="officeForm.iconClear"></button>
+            <input id="o-icon-file" type="file" accept="image/*,.ico,.svg" hidden />
+          </div>
+          <p id="o-icon-status" class="hint" role="status"></p>
+
+          <label for="o-description" data-i18n="officeForm.description"></label>
+          <textarea
+            id="o-description"
+            rows="5"
+            data-i18n-placeholder="officeForm.descriptionPlaceholder"
+          ></textarea>
+
+          <label data-i18n="officeForm.folder"></label>
+          <span id="o-cwd" class="folder-path"></span>
+
+          <label data-i18n="office.memory"></label>
+          <div class="folder-row">
+            <button type="button" id="o-memory" data-i18n="officeForm.memoryOpen"></button>
+          </div>
+
+          <label for="o-setup" data-i18n="officeForm.setup"></label>
+          <textarea id="o-setup" rows="3" spellcheck="false" class="mono" data-i18n-placeholder="officeForm.setupPlaceholder"></textarea>
+          <p class="hint" data-i18n="officeForm.setupHint"></p>
+
+          <label for="o-run" data-i18n="officeForm.run"></label>
+          <input id="o-run" type="text" spellcheck="false" class="mono" data-i18n-placeholder="officeForm.runPlaceholder" />
+          <p class="hint" data-i18n="officeForm.runHint"></p>
+
+          <label class="check"><input id="o-hours-on" type="checkbox" /> <span data-i18n="officeForm.hours"></span></label>
+          <div id="o-hours" hidden>
+            <div class="repeat-row">
+              <div>
+                <label for="o-hours-start" data-i18n="officeForm.hoursStart"></label>
+                <input id="o-hours-start" type="time" />
+              </div>
+              <div>
+                <label for="o-hours-end" data-i18n="officeForm.hoursEnd"></label>
+                <input id="o-hours-end" type="time" />
+              </div>
+            </div>
+            <div id="o-hours-days" class="hours-days" role="group" data-i18n-aria-label="officeForm.hoursDays"></div>
+          </div>
+          <p class="hint" data-i18n="officeForm.hoursHint"></p>
+
+          <label data-i18n="officeForm.mcp"></label>
+          <div id="o-mcp" class="mcp-list"></div>
+          <p class="hint" data-i18n="officeForm.mcpHint"></p>
+
+          <label for="o-rules" data-i18n="officeForm.rules"></label>
+          <textarea id="o-rules" rows="5" spellcheck="false" class="mono rules-box" data-i18n-placeholder="officeForm.rulesPlaceholder"></textarea>
+          <button type="button" id="o-rules-import" class="link rules-import" hidden></button>
+          <p class="hint" data-i18n="officeForm.rulesHint"></p>
+        </section>
+
+        <section class="settings-pane hidden" data-pane="general">
           <label for="s-language" data-i18n="settings.language"></label>
           <select id="s-language"></select>
           <label id="s-theme-label" data-i18n="settings.theme"></label>

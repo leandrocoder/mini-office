@@ -4,7 +4,7 @@ const Avatar = HabblaudAvatar;
 
 // id -> { def, running, term?, fit?, el?, item }
 const agents = new Map();
-let offices = {}; // cwd -> { name, description, collapsed }
+let offices = {}; // cwd -> { name, description, icon... }
 let officeOrder = []; // ordem dos escritórios (cwds)
 let missingFolders = new Set(); // cwds que não existem mais: os agentes deles não iniciam
 let activeId = null;
@@ -199,7 +199,6 @@ function renderItem(agent) {
     }
   }
   if (def.id === activeId) paintConvoBar();
-  paintOfficeLights();
   if (typeof ExtensionHost !== 'undefined') ExtensionHost.agentsChanged();
 }
 
@@ -250,11 +249,8 @@ function officeOf(cwd) {
 const extKeepers = (cwd) => (typeof ExtensionHost !== 'undefined' ? ExtensionHost.keepers(cwd) : []);
 const extKeptOffices = () => (typeof ExtensionHost !== 'undefined' ? ExtensionHost.keptOffices() : []);
 
-// Without agents, an office stays while an extension keeps it (open tasks, notes). O que está
-// aberto também fica, para não sumir na sua frente: ele sai ao fechar, se não sobrar nada.
-function keepsEmptyOffice(cwd) {
-  return extKeepers(cwd).length > 0 || OfficeHubOpenCwd() === cwd;
-}
+// Without agents, an office stays while an extension keeps it (open tasks, notes).
+const keepsEmptyOffice = (cwd) => extKeepers(cwd).length > 0;
 
 // Escritórios na ordem em que apareceram, cada um com seus agentes.
 function groupedAgents() {
@@ -265,9 +261,7 @@ function groupedAgents() {
     if (!groups.has(cwd)) groups.set(cwd, []);
     groups.get(cwd).push(agent);
   }
-  for (const cwd of [...extKeptOffices(), OfficeHubOpenCwd()]) {
-    if (cwd && !groups.has(cwd)) groups.set(cwd, []);
-  }
+  for (const cwd of extKeptOffices()) if (!groups.has(cwd)) groups.set(cwd, []);
   for (const [cwd, list] of groups) if (!list.length && !keepsEmptyOffice(cwd)) groups.delete(cwd);
   return groups;
 }
@@ -278,17 +272,6 @@ function orderedIds() {
 }
 
 const officeEls = new Map(); // cwd -> section
-
-// Escritório com alguém trabalhando fica "aceso": título mais claro e 💻 antes do nome.
-function paintOfficeLights() {
-  const lit = new Set();
-  for (const agent of agents.values()) if (agent.running) lit.add(agent.def.cwd);
-  for (const [cwd, section] of officeEls) {
-    const on = lit.has(cwd);
-    section.classList.toggle('lit', on);
-    section.querySelector('.o-live').hidden = !on;
-  }
-}
 
 // What shows in place of the agents in an empty office: one link per extension that keeps it
 // (e.g. Pending Tasks, Notes).
@@ -320,65 +303,13 @@ function layoutSidebar() {
     if (!section) {
       section = document.createElement('section');
       section.className = 'office';
-      section.innerHTML = `
-        <div class="office-head" draggable="true">
-          <span class="o-toggle" aria-hidden="true">▾</span>
-          <div class="office-info">
-            <div class="office-name"><span class="o-warn" hidden>⚠️</span><span class="o-live" aria-hidden="true" hidden>💻</span><img class="o-icon" alt="" draggable="false" hidden /><span class="o-title"></span><span class="office-count"></span></div>
-            <div class="office-desc"></div>
-          </div>
-          <div class="office-actions">
-          <button class="o-memory" data-i18n-title="office.memory"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.5h6M5 13.5h6M3.5 4.5h9v7h-9zM6 4.5v7M10 4.5v7" /></svg></button>
-          <button class="o-add" data-i18n-title="office.addAgent">+</button>
-          <button class="o-edit" data-i18n-title="office.edit">✎</button>
-          </div>
-        </div>
-        <ul></ul>`;
-      applyI18n(section);
-      section.querySelector('.o-add').addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        openForm(null, cwd);
-      });
-      section.querySelector('.o-memory').addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        toggleMemory(cwd);
-      });
-      section.querySelector('.o-edit').addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        openOfficeForm(cwd);
-      });
-      // O nome abre o painel do escritório; a setinha recolhe e expande.
-      section.querySelector('.o-toggle').addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        toggleOffice(cwd);
-      });
-      section.querySelector('.office-head').addEventListener('click', () => OfficeHub.toggle(cwd));
-      setupOfficeDrag(section, cwd);
+      section.append(document.createElement('ul'));
       officeEls.set(cwd, section);
     }
-    const office = officeOf(cwd);
-    section.querySelector('.o-title').textContent = office.name;
-    const icon = section.querySelector('.o-icon');
-    icon.hidden = !office.icon;
-    if (office.icon && icon.src !== office.icon.data) icon.src = office.icon.data;
-    section.querySelector('.office-count').textContent = ` · ${list.length}`;
-    section.classList.toggle('collapsed', !!office.collapsed);
-    const desc = section.querySelector('.office-desc');
-    desc.textContent = office.description;
-    desc.hidden = !office.description;
-    const missing = missingFolders.has(cwd);
-    section.classList.toggle('folder-missing', missing);
-    const warn = section.querySelector('.o-warn');
-    warn.hidden = !missing;
-    warn.setAttribute('aria-label', t('office.folderMissing'));
-    section.querySelector('.office-head').title = [office.name, office.description, cwd, missing && t('office.folderMissing'), t('office.openHub')]
-      .filter(Boolean)
-      .join('\n\n');
     section.querySelector('ul').replaceChildren(...(list.length ? list.map((a) => a.item) : renderOfficeLeftovers(cwd)));
     section.hidden = cwd !== current; // the list shows the office picked on the top bar
     listEl.appendChild(section); // mantém a ordem dos escritórios
   }
-  paintOfficeLights();
   paintOfficeSwitch();
   if (typeof ExtensionHost !== 'undefined') ExtensionHost.officeChanged(); // extensions of one project come and go
   if (typeof OfficeHub !== 'undefined') OfficeHub.refresh();
@@ -393,8 +324,8 @@ function setMissingFolders(folders) {
 window.api.onMissingFolders(setMissingFolders);
 
 // ---------- Current office (the switcher on the top bar) ----------
-// One office picked for the whole window: the employees list shows its team, and the office
-// panel and the extensions' screens follow it (ctx.offices.current / onChange). Opening an agent
+// One office picked for the whole window: the employees list shows its team, and the
+// first tab of Settings and the extensions' screens follow it (ctx.offices.current / onChange). Opening an agent
 // of another office (search, a notification, the palette) switches to that office.
 
 const CURRENT_OFFICE_KEY = 'current-office';
@@ -433,6 +364,9 @@ function officeShortcut(ev) {
 
 const shortcutLabel = (key) => (IS_MAC ? `⌘${key}` : key === 'O' ? 'Ctrl+Shift+O' : `Ctrl+${key}`);
 
+// The name, with a warning when the folder is gone.
+const officeLabel = (cwd) => `${missingFolders.has(cwd) ? '⚠️ ' : ''}${officeOf(cwd).name}`;
+
 function officeMark(name) {
   const parts = String(name).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   return (parts.length > 1 ? parts[0][0] + parts[1][0] : (parts[0] || '?').slice(0, 2)).toLowerCase();
@@ -447,8 +381,7 @@ function paintMark(el, name, icon) {
   if (el.childNodes.length !== 1 || el.firstChild !== img) el.replaceChildren(img);
 }
 
-// Picks the office and tells whoever follows it; what is on the screen stays (the agent or the
-// panel that caused it is already there).
+// Picks the office and tells whoever follows it; what is on the screen stays.
 function followOffice(cwd) {
   if (!cwd || cwd === currentOfficeCwd()) {
     if (cwd) currentOffice = cwd;
@@ -469,18 +402,20 @@ function followOffice(cwd) {
 }
 
 // The user picked an office: the center goes there too. An extension's screen stays open and
-// shows the new office; otherwise the panel or the conversation moves to it.
+// shows the new office; otherwise the conversation moves to it.
 function switchOffice(cwd) {
   closeOfficeSwitch();
   if (!cwd) return;
   followOffice(cwd);
-  if (OfficeHubOpenCwd()) return OfficeHub.open(cwd);
   if (extensionViewOpen()) return;
-  if (activeCwd() === cwd) return focusTerminal();
+  if (activeCwd() === cwd) {
+    setConvoOpen(true); // put away by an office without employees
+    return focusTerminal();
+  }
   const team = teamOf(cwd);
   const next = team.find((a) => a.attention) || team.find((a) => a.running) || team[0];
   if (next) activate(next.def.id);
-  else OfficeHub.open(cwd);
+  else setConvoOpen(false); // nobody here: the conversation is from another office
 }
 
 function focusTerminal() {
@@ -495,13 +430,13 @@ function paintOfficeSwitch() {
   if (!cwd) return closeOfficeSwitch();
   const office = officeOf(cwd);
   paintMark(switchBtn.querySelector('.os-mark'), office.name, office.icon?.data);
-  switchBtn.querySelector('.os-name').textContent = office.name;
+  switchBtn.querySelector('.os-name').textContent = officeLabel(cwd);
   document.title = `${office.name} - Mini Office`; // tells the windows apart in the system's lists
   const waiting = waitingIn(cwd);
   const badge = switchBtn.querySelector('.os-badge');
   badge.hidden = !waiting;
   badge.textContent = String(waiting);
-  switchBtn.title = `${t('officeSwitch.title')} (${shortcutLabel('O')})`;
+  switchBtn.title = [`${t('officeSwitch.title')} (${shortcutLabel('O')})`, missingFolders.has(cwd) && t('office.folderMissing')].filter(Boolean).join('\n\n');
   switchBtn.setAttribute('aria-label', t('officeSwitch.label', { name: office.name }));
   // Who is waiting in the other offices, at the foot of the list.
   const others = officeCwds()
@@ -529,6 +464,7 @@ function queueOfficeSwitchPaint() {
 }
 
 function renderOfficeSwitchList() {
+  if (dragging?.kind === 'office') return; // the row being dragged must stay
   const q = switchSearch.value.trim().toLowerCase();
   const all = officeCwds();
   const current = currentOfficeCwd();
@@ -546,11 +482,12 @@ function renderOfficeSwitchList() {
     row.setAttribute('aria-selected', String(cwd === current));
     row.classList.toggle('current', cwd === current);
     row.classList.toggle('focus', i === switchIndex);
-    row.title = cwd;
+    row.title = [officeOf(cwd).description, tildify(cwd), missingFolders.has(cwd) && t('office.folderMissing')].filter(Boolean).join('\n\n');
+    setupOfficeDrag(row, cwd);
     const mark = Object.assign(document.createElement('span'), { className: 'os-mark' });
     paintMark(mark, officeOf(cwd).name, officeOf(cwd).icon?.data);
     const info = Object.assign(document.createElement('span'), { className: 'os-info' });
-    const name = Object.assign(document.createElement('span'), { className: 'os-row-name', textContent: officeOf(cwd).name });
+    const name = Object.assign(document.createElement('span'), { className: 'os-row-name', textContent: officeLabel(cwd) });
     const people = team.length ? t(team.length === 1 ? 'officeSwitch.people.one' : 'officeSwitch.people', { n: team.length }) : t('officeSwitch.noTeam');
     const meta = Object.assign(document.createElement('span'), {
       className: 'os-row-meta',
@@ -684,19 +621,12 @@ async function relinkFolder(cwd, picked) {
   return result;
 }
 
-async function toggleOffice(cwd) {
-  const collapsed = !officeOf(cwd).collapsed;
-  offices[cwd] = { ...officeOf(cwd), collapsed };
-  layoutSidebar();
-  ({ office: offices[cwd] } = await window.api.updateOffice(cwd, { collapsed }));
-}
-
 // ---------- Arrastar e soltar (escritórios e agentes) ----------
 
 let dragging = null; // { kind: 'office', cwd } | { kind: 'agent', id, cwd }
 
 function clearDropMarks() {
-  for (const el of listEl.querySelectorAll('.drop-before, .drop-after, .dragging')) {
+  for (const el of document.querySelectorAll('.drop-before, .drop-after, .dragging')) {
     el.classList.remove('drop-before', 'drop-after', 'dragging');
   }
 }
@@ -707,7 +637,7 @@ function dropSide(ev, el) {
 }
 
 function markDrop(el, side) {
-  for (const other of listEl.querySelectorAll('.drop-before, .drop-after')) {
+  for (const other of document.querySelectorAll('.drop-before, .drop-after')) {
     if (other !== el) other.classList.remove('drop-before', 'drop-after');
   }
   el.classList.toggle('drop-before', side === 'before');
@@ -722,32 +652,33 @@ function moveInList(list, item, target, side) {
   return out;
 }
 
-function setupOfficeDrag(section, cwd) {
-  const head = section.querySelector('.office-head');
-  head.addEventListener('dragstart', (ev) => {
-    closeMenu();
+// The offices are reordered on the switcher's list.
+function setupOfficeDrag(row, cwd) {
+  row.draggable = true;
+  row.addEventListener('dragstart', (ev) => {
     dragging = { kind: 'office', cwd };
     ev.dataTransfer.effectAllowed = 'move';
     ev.dataTransfer.setData('text/plain', '');
-    section.classList.add('dragging');
+    row.classList.add('dragging');
   });
-  head.addEventListener('dragend', () => {
+  row.addEventListener('dragend', () => {
     dragging = null;
     clearDropMarks();
   });
-  section.addEventListener('dragover', (ev) => {
+  row.addEventListener('dragover', (ev) => {
     if (dragging?.kind !== 'office' || dragging.cwd === cwd) return;
     ev.preventDefault();
     ev.dataTransfer.dropEffect = 'move';
-    markDrop(section, dropSide(ev, section));
+    markDrop(row, dropSide(ev, row));
   });
-  section.addEventListener('drop', (ev) => {
+  row.addEventListener('drop', (ev) => {
     if (dragging?.kind !== 'office' || dragging.cwd === cwd) return;
     ev.preventDefault();
-    officeOrder = moveInList([...groupedAgents().keys()], dragging.cwd, cwd, dropSide(ev, section));
+    officeOrder = moveInList(officeCwds(), dragging.cwd, cwd, dropSide(ev, row));
+    dragging = null;
     window.api.reorderOffices(officeOrder);
     clearDropMarks();
-    layoutSidebar();
+    layoutSidebar(); // paints the list again
   });
 }
 
@@ -988,35 +919,28 @@ sidebarToggle.addEventListener('click', () => {
   focusActive();
 });
 
-// ---------- Conversa (direita) e painel do escritório (centro) ----------
-// Com o painel do escritório aberto, a conversa fica na direita. Os dois fecham: a conversa
-// pelo × da barra dela, o painel pelo × dele. Clicar num funcionário traz a conversa de volta.
+// ---------- Conversation (center) ----------
+// An extension's screen takes its place; clicking an employee brings the conversation back.
 
 const mainEl = document.getElementById('main');
 const convoEl = document.getElementById('convo');
 const nothingEl = document.getElementById('nothing-open');
-const HUB_WIDTH_KEY = 'hub-width';
 let convoOpen = true;
 
 const activeCwd = () => agents.get(activeId)?.def.cwd || null;
-// O painel é carregado depois deste arquivo.
-const OfficeHubOpenCwd = () => (typeof OfficeHub !== 'undefined' ? OfficeHub.current() : null);
-// An extension's screen (activity bar on the left) takes the same place as the office panel.
+// extensions.js loads after this file.
 const extensionViewOpen = () => (typeof ExtensionHost !== 'undefined' ? !!ExtensionHost.viewOpen() : false);
 
-// One main stage: the center shows one thing at a time, the conversation, the office panel, the
-// map or an extension's screen. The conversation belongs to the Employees icon of the activity
-// bar; opening the panel, the map or a screen puts it away, and opening an agent closes them.
-const convoAllowed = () => !OfficeHubOpenCwd() && (typeof ExtensionHost !== 'undefined' ? ExtensionHost.employeesSelected() : true);
+// One main stage: the center shows one thing at a time, the conversation or an extension's screen.
+// The conversation belongs to the Employees icon of the activity bar; opening a screen puts it
+// away, and opening an agent closes the screen.
+const convoAllowed = () => (typeof ExtensionHost !== 'undefined' ? ExtensionHost.employeesSelected() : true);
 
 function paintLayout() {
-  const hub = !!OfficeHubOpenCwd() || extensionViewOpen();
   const convo = convoOpen && convoAllowed();
-  mainEl.classList.toggle('hub-split', false);
-  mainEl.classList.toggle('hub-full', hub);
   mainEl.classList.toggle('convo-off', !convo);
   convoEl.hidden = !convo;
-  nothingEl.hidden = convo || hub;
+  nothingEl.hidden = convo || extensionViewOpen();
   window.api.setViewing(convo ? activeId : null);
   paintConvoBar();
   requestAnimationFrame(fitActive);
@@ -1044,8 +968,8 @@ function paintConvoBar() {
 }
 
 document.getElementById('convo-office').addEventListener('click', () => {
-  const cwd = activeCwd();
-  if (cwd) OfficeHub.open(cwd);
+  followOffice(activeCwd());
+  openSettings();
 });
 document.getElementById('convo-close').addEventListener('click', () => setConvoOpen(false));
 document.getElementById('convo-clear').addEventListener('click', () => clearConversation(activeId));
@@ -1080,37 +1004,6 @@ function focusActive() {
   if (agent?.running) agent.term?.focus();
   else if (agent) awayStart.focus();
 }
-
-try {
-  const w = parseInt(window.api.ui.get(HUB_WIDTH_KEY), 10);
-  if (w > 0) mainEl.style.setProperty('--hub-w', `${w}px`);
-} catch {}
-
-document.getElementById('hub-resizer').addEventListener('pointerdown', (ev) => {
-  ev.preventDefault();
-  const handle = ev.currentTarget;
-  handle.setPointerCapture(ev.pointerId);
-  mainEl.classList.add('hub-resizing');
-  const box = mainEl.getBoundingClientRect();
-  let width = document.querySelector('#hub:not(.hidden), #ext-view:not(.hidden)')?.offsetWidth || 0;
-  const move = (e) => {
-    width = Math.round(Math.min(box.width - 320, Math.max(360, e.clientX - box.left)));
-    moved = true;
-    mainEl.style.setProperty('--hub-w', `${width}px`);
-  };
-  let moved = false;
-  const up = () => {
-    mainEl.classList.remove('hub-resizing');
-    handle.removeEventListener('pointermove', move);
-    handle.removeEventListener('pointerup', up);
-    try {
-      if (moved) window.api.ui.set(HUB_WIDTH_KEY, width);
-    } catch {}
-    fitActive();
-  };
-  handle.addEventListener('pointermove', move);
-  handle.addEventListener('pointerup', up);
-});
 
 // ---------- Mapa dos escritórios ----------
 
@@ -1223,9 +1116,8 @@ async function activate(id, { reveal = true } = {}) {
   const agent = agents.get(id);
   if (!agent) return;
   if (reveal) {
-    // The conversation takes the main stage: the panel, the map or a screen leave it.
+    // The conversation takes the main stage: an open screen leaves it.
     if (typeof ExtensionHost !== 'undefined') ExtensionHost.showEmployees();
-    if (OfficeHub.isOpen()) OfficeHub.close({ focus: false });
   }
   activeId = id;
   convoOpen = true;
@@ -1246,8 +1138,6 @@ async function activate(id, { reveal = true } = {}) {
 
   updateAway();
   renderStatusProject();
-  // O painel aberto passa para o escritório de quem está na conversa.
-  if (OfficeHubOpenCwd() && OfficeHubOpenCwd() !== agent.def.cwd) OfficeHub.open(agent.def.cwd);
   paintLayout();
   await new Promise(requestAnimationFrame);
   fitActive();
@@ -1997,7 +1887,7 @@ function openForm(id = null, presetCwd = null) {
   fProfession.value = def && !def.role ? def.profession || '' : '';
   paintRole();
   showFormProvider(def ? def.provider : settings.defaultProvider);
-  formCwd = def?.cwd || presetCwd || lastCwd || defaultCwd;
+  formCwd = def?.cwd || presetCwd || currentOfficeCwd() || lastCwd || defaultCwd;
   draftLook = def ? { ...def.appearance } : Avatar.randomAppearance();
   paintLook();
   fCwd.textContent = tildify(formCwd || '');
@@ -2454,10 +2344,8 @@ document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && !changesModal.classList.contains('hidden')) closeChanges();
 });
 
-// ---------- Formulário do escritório ----------
+// ---------- Office settings (the first tab of Settings) ----------
 
-const officeModal = document.getElementById('office-modal');
-const officeForm = document.getElementById('office-form');
 const oName = document.getElementById('o-name');
 const oDesc = document.getElementById('o-description');
 const oCwd = document.getElementById('o-cwd');
@@ -2506,49 +2394,6 @@ function formHours() {
 let draftMcp = {}; // servidor -> ids com acesso (só os restritos)
 const oRules = document.getElementById('o-rules');
 let editingOffice = null;
-let draftRoom = {}; // { wall, floor, sofa }: índice na paleta do mapa, ausente = automático
-
-// Index of an office's automatic room theme: the order of the offices with people (the office map
-// gives the rooms their themes in the same order).
-function roomIndex(cwd) {
-  const list = [...groupedAgents()].filter(([, agentsHere]) => agentsHere.length).map(([key]) => key);
-  const i = list.indexOf(cwd);
-  return i < 0 ? list.length : i;
-}
-
-// Visual do escritório no mapa: uma fileira de amostras por parte da sala, com uma prévia.
-function renderLook() {
-  const { walls, floors, sofas } = OfficeRoom.palette;
-  const parts = [
-    ['wall', walls.map((w) => `linear-gradient(${w.wall} 55%, ${w.trim} 55%)`)],
-    ['floor', floors.map((f) => `repeating-linear-gradient(${f.style === 'tile' ? '45deg' : '0deg'}, ${f.fa} 0 5px, ${f.fb} 5px 10px)`)],
-    ['sofa', sofas],
-  ];
-  for (const [part, colors] of parts) {
-    const box = document.getElementById(`o-look-${part}`);
-    const pick = (value) => {
-      if (value === null) delete draftRoom[part];
-      else draftRoom[part] = value;
-      renderLook();
-    };
-    const swatch = (value, bg) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = value === null ? 'look-swatch auto' : 'look-swatch';
-      b.setAttribute('role', 'radio');
-      b.setAttribute('aria-checked', String((draftRoom[part] ?? null) === value));
-      if (value === null) {
-        b.textContent = 'A';
-        b.title = t('officeForm.lookAuto');
-      } else b.style.background = bg;
-      b.setAttribute('aria-label', value === null ? t('officeForm.lookAuto') : `${t(`officeForm.look${part[0].toUpperCase()}${part.slice(1)}`)} ${value + 1}`);
-      b.addEventListener('click', () => pick(value));
-      return b;
-    };
-    box.replaceChildren(swatch(null), ...colors.map((bg, i) => swatch(i, bg)));
-  }
-  if (editingOffice) OfficeRoom.preview(document.getElementById('o-look-preview'), editingOffice, roomIndex(editingOffice), draftRoom);
-}
 
 // ---------- Office icon ----------
 // An image file or a site's favicon (main.js gets it). Kept as a small PNG, so any format works
@@ -2671,7 +2516,7 @@ function setDraftIcon(icon) {
 oIconClear.addEventListener('click', () => setDraftIcon(null));
 oName.addEventListener('input', () => !draftIcon && paintIconEditor(oIconStatus.textContent, oIconStatus.classList.contains('failed')));
 
-function openOfficeForm(cwd) {
+function fillOfficeForm(cwd) {
   editingOffice = cwd;
   const office = officeOf(cwd);
   oName.value = office.name;
@@ -2688,15 +2533,10 @@ function openOfficeForm(cwd) {
   oHoursEnd.value = hours?.end || '18:00';
   draftDays = new Set(hours?.days || [1, 2, 3, 4, 5]);
   renderHoursDays();
-  draftRoom = { ...(office.look || {}) };
-  renderLook();
   draftMcp = JSON.parse(JSON.stringify(office.mcpAccess || {}));
   loadMcpServers(cwd);
   oRules.value = (office.toolRules || []).join('\n');
   officeRulesImport.reset(cwd);
-  openPage(officeModal);
-  oName.focus();
-  oName.select();
 }
 
 // Servidores MCP que as sessões desta pasta enxergam, cada um liberado para todos ou só
@@ -2799,54 +2639,53 @@ function rulesImporter(textarea, button, label) {
 const officeRulesImport = rulesImporter(oRules, document.getElementById('o-rules-import'), 'officeForm.rulesImport');
 const agentRulesImport = rulesImporter(fRules, document.getElementById('f-rules-import'), 'form.rulesImport');
 
-function closeOfficeForm() {
-  officeModal.classList.add('hidden');
-  editingOffice = null;
-  iconJob++; // an icon still loading is dropped
-  agents.get(activeId)?.term?.focus();
-}
+document.getElementById('o-memory').addEventListener('click', () => {
+  const cwd = editingOffice;
+  closeSettings();
+  openMemory(cwd);
+});
 
-officeForm.addEventListener('submit', async (ev) => {
-  ev.preventDefault();
-  if (!editingOffice) return;
+// Saves the office tab. null: something needs the user first (or they closed the form); otherwise
+// what to say after the form closes: { affected, projectError }.
+async function saveOfficeForm() {
   const cwd = editingOffice;
   const hours = formHours();
   if (hours?.invalid) {
     alert(t('officeForm.hoursInvalid'));
-    return oHoursStart.focus();
+    showSettingsTab('office');
+    oHoursStart.focus();
+    return null;
   }
   // An address typed and not used yet: get its icon before saving.
   const typed = oIconUrl.value.trim();
   if (typed && typed !== (draftIcon?.url || '')) {
-    if (!(await pickSiteIcon())) return void (editingOffice === cwd && oIconUrl.focus());
+    if (!(await pickSiteIcon())) {
+      if (editingOffice === cwd) {
+        showSettingsTab('office');
+        oIconUrl.focus();
+      }
+      return null;
+    }
   }
   const importedRules = officeRulesImport.imported();
-  if (importedRules.length && !confirm(t('officeForm.rulesImportConfirm', { count: importedRules.length }))) return;
+  if (importedRules.length && !confirm(t('officeForm.rulesImportConfirm', { count: importedRules.length }))) return null;
   const { office, affected, projectError } = await window.api.updateOffice(cwd, {
     name: oName.value,
     description: oDesc.value,
     setupScript: oSetup.value,
     runScript: oRun.value,
     hours,
-    look: draftRoom,
     icon: draftIcon,
     mcpAccess: draftMcp,
     toolRules: oRules.value,
     removeFromProject: importedRules,
   });
   offices[cwd] = office;
-  closeOfficeForm();
   layoutSidebar();
+  paintConvoBar();
   if (typeof ExtensionHost !== 'undefined') ExtensionHost.agentsChanged();
-  if (projectError) alert(t('officeForm.rulesProjectError'));
-  // Quem está no escritório só pega a mudança ao reiniciar (a conversa continua).
-  offerRestart(affected);
-});
-
-document.getElementById('o-cancel').addEventListener('click', closeOfficeForm);
-officeModal.addEventListener('mousedown', (ev) => {
-  if (ev.target === officeModal) closeOfficeForm();
-});
+  return { affected, projectError };
+}
 
 // ---------- Ajustes ----------
 
@@ -3005,18 +2844,28 @@ function showSettingsTab(name) {
   for (const b of settingsForm.querySelectorAll('.settings-tabs button')) b.classList.toggle('on', b.dataset.tab === name);
   for (const p of settingsForm.querySelectorAll('.settings-pane')) p.classList.toggle('hidden', p.dataset.pane !== name);
   settingsForm.querySelector('.page-body').scrollTop = 0;
+  // They act on the app's settings only.
+  document.getElementById('s-reset').hidden = document.getElementById('s-reveal').hidden = name === 'office';
 }
 
 function openSettings() {
   closeMenu();
   fillSettingsForm(settings);
-  showSettingsTab('general');
+  document.getElementById('s-chime').checked = OfficeHub.chimeOn();
+  // The first tab is the office on the top bar; without any office, only the app's settings.
+  const cwd = currentOfficeCwd();
+  const officeTab = settingsForm.querySelector('.settings-tabs [data-tab="office"]');
+  officeTab.hidden = !cwd;
+  if (cwd) fillOfficeForm(cwd);
+  showSettingsTab(cwd ? 'office' : 'general');
   openPage(settingsModal);
-  sLanguage.focus();
+  settingsForm.querySelector('.settings-tabs .on').focus();
 }
 
 function closeSettings() {
   settingsModal.classList.add('hidden');
+  editingOffice = null;
+  iconJob++; // an icon still loading is dropped
   agents.get(activeId)?.term?.focus();
 }
 
@@ -3033,8 +2882,24 @@ document.getElementById('s-pick').addEventListener('click', async () => {
   sCwd.title = dir;
 });
 
+// A field the browser refuses may be on a hidden tab: show it, so its message has where to appear.
+settingsForm.addEventListener('invalid', (ev) => showSettingsTab(ev.target.closest('.settings-pane').dataset.pane), true);
+
+let savingSettings = false;
 settingsForm.addEventListener('submit', async (ev) => {
   ev.preventDefault();
+  if (savingSettings) return; // an icon may take a while
+  savingSettings = true;
+  try {
+    await submitSettings();
+  } finally {
+    savingSettings = false;
+  }
+});
+
+async function submitSettings() {
+  const office = editingOffice ? await saveOfficeForm() : {};
+  if (!office) return;
   setSettings(
     await window.api.saveSettings({
       language: sLanguage.value,
@@ -3068,7 +2933,10 @@ settingsForm.addEventListener('submit', async (ev) => {
   );
   applyTerminalSettings();
   closeSettings();
-});
+  if (office.projectError) alert(t('officeForm.rulesProjectError'));
+  // Whoever is in the office only gets the change on a restart (the conversation continues).
+  if (office.affected) offerRestart(office.affected);
+}
 
 // ---------- Ajustes: Git ----------
 
@@ -3091,7 +2959,6 @@ sCheckpoints.addEventListener('change', () => (sCheckpointsKeep.disabled = !sChe
 document.getElementById('s-reset').addEventListener('click', () => fillSettingsForm(settings.defaults));
 document.getElementById('s-reveal').addEventListener('click', () => window.api.revealSettings());
 document.getElementById('s-cancel').addEventListener('click', closeSettings);
-document.getElementById('open-settings').addEventListener('click', openSettings);
 settingsModal.addEventListener('mousedown', (ev) => {
   if (ev.target === settingsModal) closeSettings();
 });
@@ -3493,11 +3360,6 @@ document.addEventListener('keydown', (ev) => {
   if (!modal.classList.contains('hidden')) {
     if (ev.key === 'Escape') closeForm();
     if (ev.key === 'Enter' && ev.metaKey) form.requestSubmit();
-    return;
-  }
-  if (!officeModal.classList.contains('hidden')) {
-    if (ev.key === 'Escape') closeOfficeForm();
-    if (ev.key === 'Enter' && ev.metaKey) officeForm.requestSubmit();
     return;
   }
   if (!settingsModal.classList.contains('hidden')) {
@@ -3946,10 +3808,6 @@ const MEMORY_TYPES = () => ({
   reference: t('memory.typeReference'),
 });
 
-function paintMemoryButtons() {
-  for (const [cwd, section] of officeEls) section.classList.toggle('memory-open', cwd === memoryCwd);
-}
-
 async function loadMemory() {
   const cwd = memoryCwd;
   const data = await window.api.listMemory(cwd);
@@ -3965,12 +3823,12 @@ async function loadMemory() {
 
 function openMemory(cwd) {
   closeMenu();
+  ExtensionHost.showEmployees(); // it covers the conversation, not a screen
   memoryCwd = cwd;
   memoryData = null;
   memorySelected = null;
   setBackgroundInert(true);
   memoryEl.classList.remove('hidden');
-  paintMemoryButtons();
   renderMemory();
   window.api.watchMemory(cwd);
   loadMemory();
@@ -3983,14 +3841,8 @@ function closeMemory() {
   window.api.watchMemory(null);
   memoryEl.classList.add('hidden');
   setBackgroundInert(false);
-  paintMemoryButtons();
   const agent = agents.get(activeId);
   if (agent?.running) agent.term?.focus();
-}
-
-function toggleMemory(cwd) {
-  if (memoryCwd === cwd) closeMemory();
-  else openMemory(cwd);
 }
 
 function renderMemory() {

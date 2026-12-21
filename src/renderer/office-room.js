@@ -1,6 +1,6 @@
 // Office room art: the pixel-art room of an office (walls, floor, sofa, desks, chairs), with the
-// look picked in the office form. The app uses it for the room on the office panel and the look
-// preview; extensions get it as ext.art.room (the office map draws its rooms with it).
+// office's look. Extensions get it as ext.art.room (the office map draws its rooms with it, and is
+// where the look is picked).
 window.OfficeRoom = (() => {
   const T = 16; // tamanho do tile em pixels do mundo
   const DESKS_PER_ROW = 4;
@@ -294,7 +294,7 @@ window.OfficeRoom = (() => {
     px(ctx, '#353a46', d.seatX - 6, d.seatY - 11, 12, 4);
   }
 
-  // Preview of a room with a look, for the office form and the office panel.
+  // Preview of a room with a look.
   // key: the office (cwd); idx: the room's position on the map (for the parts left automatic).
   function preview(canvas, key, idx, look) {
     const room = { key, W: ROOM_W, H: 9, theme: themeFor(idx, look), doorX: 8, ox: 6, oy: 6 };

@@ -5,9 +5,9 @@ title, a working folder and personality/role instructions, and is a real shell (
 node-pty) that starts Claude Code or the Codex CLI.
 
 Agents are grouped by folder: each folder is an **office**, with an editable name and
-description (✎ on the header; the + on the header creates an agent already in that folder).
-Clicking the header collapses/expands the office. Offices and agents are reordered by dragging
-(agents only inside their own office). The order and the collapsed state are saved.
+description (first tab of **Settings**). The side list shows the team of the office picked on the
+top bar, and the + above it hires someone there. Agents are reordered by dragging them on the list,
+and offices by dragging them on the office list of the top bar. The order is saved.
 
 Agents and offices are saved in `~/Library/Application Support/mini-office/data/` and come back
 when the app reopens (see [Where the data lives](#where-the-data-lives)). The instructions go to
@@ -49,14 +49,14 @@ for you there. Click it or press ⌘O (Ctrl+Shift+O on Linux and Windows) to swi
 search, who is waiting in each office and "Open another folder as office", which picks a folder
 and opens the hire form for it. ⌘1 to ⌘9 (Ctrl+1 to Ctrl+9) go straight to an office.
 
-The pick is for the whole window, and each window has its own: the side list shows that office's team, and the office panel and
+The pick is for the whole window, and each window has its own: the side list shows that office's team, and the first tab of Settings and
 the extensions' screens (Tasks, Notes, Workflows, Artifacts, Employee of the month) show that
 office, so they have no list of offices of their own. Opening an agent of another office (search,
 a notification, the palette) switches to it. The foot of the side list says who waits for you in
 the other offices; clicking it goes there. The app remembers the last office.
 
-An office can have an **icon**, shown in the switcher and on the side list in place of the initials
-of its name: in **Edit office**, choose an image or type a site's address and the app gets its
+An office can have an **icon**, shown in the switcher in place of the initials
+of its name: in **Settings > Office**, choose an image or type a site's address and the app gets its
 favicon (`src/site-icon.js`: the icons the page declares, then `/favicon.ico`; the address of an
 image works too). It is kept as a small PNG in `office.json`, so the site is not asked again.
 
@@ -79,37 +79,27 @@ Dock icon's menu opens another window. To open an office straight in another win
 - Sounds play in one window, and a notification opens the window that already shows that agent, or
   the one used last.
 
-## Office panel
+## Office settings
 
-Clicking the office name in the side list opens its panel in the center (the ▾ arrow still
-collapses the office). Everything about the office lives there: Claude
-memory, settings and "hire", plus what extensions add (the Tasks board summary, the latest notes,
-the latest artifacts). Esc or × closes the panel.
+The first tab of **Settings** (the gear at the bottom of the activity bar, or ⌘,) is the office picked
+on the top bar: name, icon, description, folder, Claude memory, setup and run scripts, working hours,
+MCP servers and blocked tools. The other tabs are for the whole app. Clicking the office name on the
+conversation bar opens it too.
 
-The center is one main stage: it shows one thing at a time, the conversation, the office panel, the
-office map or an extension's screen. Opening the panel or the map puts the conversation away, and
-clicking an employee (in the list, the panel, the map or the search) closes them and shows the
-conversation. Closing the panel or the map brings the conversation back.
+The center is one main stage: it shows one thing at a time, the conversation or an extension's
+screen (the office map, the board...). Opening a screen puts the conversation away, and clicking an
+employee (in the list, the map or the search) closes it and shows the conversation. Going to an
+office without employees puts the conversation away too.
 
 The conversation has a bar on top with the employee's avatar and name (click opens their profile)
 and a × that closes the conversation.
 
-- **Top**: the room drawn with the office colors, greeting, name, description and folder. With the
-  Office map extension on, clicking the room opens the map focused on this office.
-- **Numbers**: who is working and hours worked today with the day's tokens. Extensions add their
-  own: the Tasks extension shows open tasks and tasks done today, Pull requests the open PRs.
-- **Overview**: one card per employee with status, what they are doing, hours today and tokens.
-  **Message** sends a text straight to them without opening the conversation (it arrives as a
-  request from you). Next to it, the boxes extensions add (the board summary with Tasks on, the
-  latest notes with Notes on, the latest artifacts with Artifacts on, who leads the month with
-  Employee of the month on, the open PRs with Pull requests on). **Changes** opens the employee's diff.
-
 The time clock counts 10 s for every 10 s the employee is working (same rule as the map) and keeps
 70 days in `data/ui.json`.
 
-Other features tied to the panel:
+Also:
 
-- **Command palette (⌘P)**: opens the panel or memory of any office (and what extensions add: board,
+- **Command palette (⌘P)**: goes to any office or opens its memory (and what extensions add: board,
   notes, artifacts, ranking), talks to or starts an employee, turns on focus mode, sound and more.
 - **Focus mode**: the 🌙 in the bottom bar silences the Dock bounce and notifications for 30 min,
   1 h or 2 h (each click steps forward). The dot in the list and the Dock number stay.
@@ -122,12 +112,12 @@ Other features tied to the panel:
 - **Automatic queue** (Tasks > ⚙ Settings): whoever is in the office and free picks up the next card
   in their column on their own, top to bottom. Recurring and triggered cards follow their own
   schedule.
-- **Approve without opening the conversation**: when someone asks for approval, their card in the
-  office panel and on the map shows what they want to run, with **Approve** and **Deny**. On macOS
+- **Approve without opening the conversation**: when someone asks for approval, their card on the
+  map shows what they want to run, with **Approve** and **Deny**. On macOS
   the notification also has both buttons. Approve picks the "Yes" in the on-screen menu; deny picks
   "No" (the agent stops and waits for you to say what to do). A regular question still needs the
   conversation.
-- **Stuck alert**: ⚠️ in the list, the panel and the map when the employee calls the same tool with
+- **Stuck alert**: ⚠️ in the list and on the map when the employee calls the same tool with
   the same input 5 times in a row, or goes 20 min without any signal while the screen still shows
   it working. It notifies once and goes away when the agent moves on.
 - **Handoff** (on the card, "When it's done"): up to 4 steps, for example Ana and then You. When
@@ -341,7 +331,7 @@ bar instead, to the right of the search (`"bar": "top"` in its `extension.json`,
 An extension can be available **per project**: in its details, **Available in** picks **All projects**
 (the default) or **Only these projects**. One of only some projects shows up just while one of them
 is the office picked on the top bar, with its icon below a second separator on the activity bar. In
-the other offices its screen, buttons, palette commands, office panel parts and MCP tools are gone
+the other offices its screen, buttons, palette commands and MCP tools are gone
 (an open screen closes), but its `main.js` keeps running. The choice follows the office when its
 folder is moved.
 
@@ -356,7 +346,7 @@ open.
 The conversation shows only with **Employees** selected. Clicking an extension's icon opens its own
 screen, which takes the whole width, with its own side bar if it has one; a screen without one hides
 the side bar, so it never shows another item's list. × or Esc closes the screen and the employees and
-the conversation come back. Opening an agent (from the list, the search, a notification) also goes back to Employees. Extensions never go inside the office panel. **Show in**
+the conversation come back. Opening an agent (from the list, the search, a notification) also goes back to Employees. **Show in**
 picks where each extension appears: its screen, its buttons, the palette (⌘P) or the agent page,
 next to the agent's name. Extensions run with the same access as the app, so only install ones you
 trust.
@@ -424,7 +414,7 @@ many are running. There are two kinds of step:
   is waiting for you to answer something or leaves the office.
 
 Each workflow has a **Runs as** agent: **Current agent** (the default) or a fixed employee. The
-current agent is the one you run it from: on the agent page it is that agent; from the panel or the
+current agent is the one you run it from: on the agent page it is that agent; from the
 palette it is the agent whose conversation is open, if they are in the office (otherwise the run
 is refused with a message). An agent step uses the workflow's agent unless it picks another one.
 The avatars of the agents a workflow talks to show next to its name, on the screen and in the agent
@@ -450,16 +440,15 @@ until the app closes. The palette (⌘P) has **Run workflow: name** for each one
 Every office seen from above, in a pixel-art world, live. Each office is a room with one desk per
 employee: who is working types at the computer, who is free sometimes gets up for a coffee, the sofa
 or a chat with a coworker, who is calling raises a hand and who is away is not there (walks out and
-in through the door). Its icon on the activity bar opens it on its own screen; clicking the room on
-the office panel opens it on that office, and the palette (⌘P) has **Office map**.
+in through the door). Its icon on the activity bar opens it on its own screen, and the palette (⌘P) has **Office map**.
 
 Drag to move, scroll to zoom, `0` or **See all** shows every office, `+` and `-` zoom. Clicking an
 employee opens a card with what they are doing, **Follow** (the camera follows them), **Approve** or
 **Deny** when they ask for a permission, and **Open conversation** (double click does the same).
 Esc closes the card, then the map.
 
-The room look (walls, floor, sofa) is picked in the office form and stays in the app, so the office
-panel draws the room even with the map turned off. Code in `office-map/` of
+**Room look**, on the map, picks the walls, floor and sofa of each room. It is saved with the office,
+so it stays with the map turned off. Code in `office-map/` of
 [mini-office-extensions](https://github.com/leandrocoder/mini-office-extensions); the room art is
 `src/renderer/office-room.js`, given to extensions as `ext.art.room`.
 
@@ -581,7 +570,7 @@ The page needs the Mini Office window open on the computer to start an agent tha
 
 ## Desktop mode in a browser
 
-The whole window (agents and their terminals, the office panel, settings, themes, the extensions) in a
+The whole window (agents and their terminals, settings, themes, the extensions) in a
 browser on another computer. In the **Remote** extension, turn on **Allow access from a browser**, copy
 the link and open it there. A new browser waits until it is approved on the Remote screen of this
 computer, where both sides show the same code. This computer has to be awake, with the app open.
@@ -640,12 +629,12 @@ in `data/app.json` and applies to every office.
 
 The task board is an official extension (`tasks/` in [mini-office-extensions](https://github.com/leandrocoder/mini-office-extensions)). Turned off (Extensions > Tasks), tasks leave the
 whole app: the screen, the board tools the agents get, recurring and triggered cards, the automatic
-queue, the board on the phone and the office panel parts. Turned on again, everything is back,
+queue and the board on the phone. Turned on again, everything is back,
 since the data stays in its folder.
 
 Its icon on the activity bar opens the board screen: the offices on the side bar (with the number of
-open cards), the board of the selected one in the center. The palette (⌘P) has **Board: office**, the
-office panel's **Open board** and the search hits for cards open it too. Each office has its own
+open cards), the board of the selected one in the center. The palette (⌘P) has **Board: office**, and
+the search hits for cards open it too. Each office has its own
 board. The columns are **To do**, one per agent in the folder and **Done**. Type in the **To do** box
 and press `Enter` to create a task, drag to change column or position, double click to edit. `Esc`
 or clicking Employees closes the board.
@@ -736,7 +725,7 @@ data/
   app.json                    your profile and the order of agents and offices
   agents/<id>.json            one agent
   offices/<hash>/office.json  office name, description and icon
-  ui.json                     panel: hours worked, widths, open tab
+  ui.json                     hours worked, widths, what was open
   usage.json                  account usage
   artifacts/<agentId>/        pages the agents generate (shown by the Artifacts extension)
   uploads/<agentId>/          files sent from the phone
@@ -769,7 +758,7 @@ the next launch.
 ## Notes (official extension)
 
 The notes are an official extension (`notes/` in [mini-office-extensions](https://github.com/leandrocoder/mini-office-extensions)). Turned off (Extensions > Notes), they leave the
-whole app: the screen, the `read_notes`/`edit_notes` tools, the box on the office panel, the item in
+whole app: the screen, the `read_notes`/`edit_notes` tools, the item in
 the agent's menu and its screen on the phone. Turned on again, everything is back.
 
 Its icon on the activity bar opens the notes screen: the offices on the side bar (with how many
@@ -790,7 +779,7 @@ access in the settings; the extension moves both on the first launch.
 ## Artifacts (official extension)
 
 The artifacts are an official extension (`artifacts/` in [mini-office-extensions](https://github.com/leandrocoder/mini-office-extensions)). Turned off (Extensions > Artifacts), they
-leave the whole app: the screen, the `open_page` tool, the box on the office panel and its screen on
+leave the whole app: the screen, the `open_page` tool and its screen on
 the phone. Turned on again, everything is back.
 
 Its icon on the activity bar opens the screen: the offices on the side bar, the HTML pages of the
@@ -811,8 +800,8 @@ The ranking is an official extension (`employee-of-the-month/` in [mini-office-e
 the screen: the offices on the side bar (with who leads each one), the podium and the table of the
 selected office, and `‹`/`›` to see other months. Points: 1 for each 15 minutes worked (the time
 clock) plus what other extensions give (Tasks: 10 per card finished). The leader of each office gets
-a 👑 after their name in the side list, and the office panel has a box with who leads. Turned off, the
-screen, the box and the crowns leave the app. It saves nothing of its own.
+a 👑 after their name in the side list. Turned off, the
+screen and the crowns leave the app. It saves nothing of its own.
 
 ## Claude memory
 

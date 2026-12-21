@@ -54,18 +54,13 @@ const ExtensionHost = (() => {
     }, 50);
   }
 
-  // What clicking the room on the office panel does (the office map opens there).
-  let roomAction = null;
-
-  // ---------- Office panel parts, kept offices and search hits from extensions ----------
-  const hubTiles = new Map(); // fn(cwd) -> { icon, value, label, sub, open } | null   (fn -> ext id)
-  const hubSections = new Map(); // fn(cwd) -> Node | null
+  // ---------- Points, kept offices and search hits from extensions ----------
   const hubScores = new Map(); // fn(cwd, agentId, month) -> number of tasks done
   const keeps = new Map(); // ext id -> { cwds: Set, label, open(cwd) }
   const hitOpeners = new Map(); // ext id -> fn(hit)
   const agentMenus = new Map(); // fn(agent) -> [{ label, run }]   (fn -> ext id)
   const agentMarks = new Map(); // fn(agent) -> { text, title } | null, shown after the name
-  const hubListeners = new Set(); // told when the office panel parts change (e.g. a score)
+  const hubListeners = new Set(); // told when a score changes
 
   // An extension can belong to some projects only (info.projects, picked in its details): it shows up
   // just while one of them is the current office, and its parts only for those offices.
@@ -102,20 +97,6 @@ const ExtensionHost = (() => {
     }
   }
 
-  function collect(map, cwd, what) {
-    const out = [];
-    for (const [fn, extId] of map) {
-      if (!availableIn(extId, cwd)) continue;
-      try {
-        const item = fn(cwd);
-        if (item) out.push(item);
-      } catch (err) {
-        console.warn(`[ext:${extId}] hub ${what}`, err);
-      }
-    }
-    return out;
-  }
-
   function hubScore(cwd, agentId, month) {
     let n = 0;
     for (const [fn, extId] of hubScores) {
@@ -130,7 +111,6 @@ const ExtensionHost = (() => {
   }
 
   const repaintHub = () => {
-    if (typeof OfficeHub !== 'undefined') OfficeHub.refresh();
     for (const fn of hubListeners) {
       try {
         fn();
@@ -195,8 +175,7 @@ const ExtensionHost = (() => {
 
   // ---------- Activity bar and extension screens ----------
   // Each extension with a view gets an icon in the bar on the left edge. Clicking it opens the
-  // extension's screen in the center (where the office panel goes, conversation on the right);
-  // clicking again closes it. One screen in the center at a time: panel, map or extension.
+  // extension's screen in the center, in place of the conversation. One screen at a time.
   const VIEW_KEY = 'ext-view';
   const activityEl = document.getElementById('activity-bar');
   const topbarEl = document.getElementById('topbar-ext'); // the extensions' icons on the top bar
@@ -251,8 +230,7 @@ const ExtensionHost = (() => {
     }
   };
 
-  // Settings (the gear at the bottom of the bar) opens the same way as the sidebar's ⚙︎.
-  document.getElementById('activity-settings')?.addEventListener('click', () => document.getElementById('open-settings').click());
+  document.getElementById('activity-settings').addEventListener('click', () => openSettings());
 
   // ---------- Side bar panes ----------
   // The side bar shows one pane at a time, like VS Code: the employees (the app's list), the
@@ -477,7 +455,7 @@ const ExtensionHost = (() => {
     if (iconBox.firstChild !== head.node || iconBox.childNodes.length !== 1) iconBox.replaceChildren(head.node);
     viewEl.querySelector('.ext-view-title').textContent = viewTitle(openId);
     const close = viewEl.querySelector('.ext-view-close');
-    close.title = t('hub.close');
+    close.title = t('changes.close');
     close.setAttribute('aria-label', close.title);
   }
 
@@ -509,7 +487,6 @@ const ExtensionHost = (() => {
     if (openId === id) return renderView();
     if (openId) leaveView();
     closeMenu();
-    if (OfficeHub.isOpen()) OfficeHub.close({ focus: false });
     if (memoryCwd) closeMemory();
     openId = id;
     window.api.ui.set(VIEW_KEY, id);
@@ -526,7 +503,7 @@ const ExtensionHost = (() => {
     paintLayout();
   }
 
-  // layout: false when whoever closes it repaints the layout itself (the panel or the map).
+  // layout: false when whoever closes it repaints the layout itself.
   function closeView({ layout = true } = {}) {
     if (!openId) return;
     leaveView();
@@ -800,7 +777,7 @@ const ExtensionHost = (() => {
       },
       offices: {
         list: () => [...officeEls.keys()].map((cwd) => ({ cwd, name: officeOf(cwd).name, look: officeOf(cwd).look || {} })),
-        open: (cwd) => OfficeHub.open(cwd), // the office panel
+        open: (cwd) => switchOffice(cwd), // goes to the office, like picking it on the top bar
         // The office picked on the top bar, for the whole window. A screen shows this one and
         // follows onChange; set(cwd) picks another (e.g. a search hit of another office).
         current: () => currentOfficeCwd(),
@@ -825,32 +802,21 @@ const ExtensionHost = (() => {
             });
           }
         },
-        // Clicking the room on the office panel calls fn(cwd). Comes with the screen.
-        setRoomAction: (fn) =>
-          own(
-            contribute(entry, 'view', () => {
-              roomAction = fn;
-              OfficeHub.relabel();
-              return () => {
-                if (roomAction === fn) roomAction = null;
-                OfficeHub.relabel();
-              };
-            }),
-          ),
+        // The office's room: { wall, floor, sofa }, indexes of art.room.palette (without one: automatic).
+        setLook: async (cwd, look) => {
+          const { office } = await window.api.updateOffice(cwd, { look });
+          offices[cwd] = office;
+          agentsChanged();
+          return office.look || {};
+        },
+        // The office panel is gone, and so is its room: kept so older extensions still load.
+        setRoomAction: () => () => {},
       },
-      // The office panel: tiles on top, boxes on the overview, points in the ranking.
-      // Each fn gets the office's cwd and returns null to show nothing there.
+      // Points in the ranking. tile and section were parts of the office panel, which is gone: they
+      // do nothing, kept so older extensions still load.
       hub: {
-        tile: (fn) => {
-          hubTiles.set(fn, id);
-          repaintHub();
-          return own(() => hubTiles.delete(fn) && repaintHub());
-        },
-        section: (fn) => {
-          hubSections.set(fn, id);
-          repaintHub();
-          return own(() => hubSections.delete(fn) && repaintHub());
-        },
+        tile: () => () => {},
+        section: () => () => {},
         // fn(cwd, agentId, month 'YYYY-MM') -> tasks the agent finished that month (10 points each).
         score: (fn) => {
           hubScores.set(fn, id);
@@ -862,7 +828,7 @@ const ExtensionHost = (() => {
         // whether any extension scores at all.
         scoreOf: (cwd, agentId, month) => hubScore(cwd, agentId, month),
         hasScores: () => hubScores.size > 0,
-        // fn() when a part of the panel changed (an extension called refresh, a score changed).
+        // fn() when an extension called refresh or a score changed.
         onRefresh: (fn) => {
           hubListeners.add(fn);
           return own(() => hubListeners.delete(fn));
@@ -1117,11 +1083,6 @@ const ExtensionHost = (() => {
     showEmployees,
     agentsChanged,
     officeChanged,
-    roomAction: () => roomAction,
-    hubTiles: (cwd) => collect(hubTiles, cwd, 'tile'),
-    hubSections: (cwd) => collect(hubSections, cwd, 'section'),
-    hubScore,
-    hasScores: () => hubScores.size > 0,
     paintMarks,
     keptOffices: () => [...new Set([...keeps].flatMap(([id, k]) => [...k.cwds].filter((cwd) => availableIn(id, cwd))))],
     keepers: (cwd) => [...keeps].filter(([id, k]) => k.cwds.has(cwd) && availableIn(id, cwd)).map(([, k]) => k),

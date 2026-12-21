@@ -79,7 +79,7 @@ let dataDir = null; // <userData>/data: tudo que o app grava (ver data-dir.js)
 const running = new Map(); // agentId -> pty
 const idle = createIdle(); // since when each working agent has nothing going on
 let agents = []; // definições persistidas
-let offices = {}; // cwd -> { name, description, collapsed }: cada pasta é um escritório
+let offices = {}; // cwd -> { name, description, icon... }: cada pasta é um escritório
 let officeOrder = []; // ordem dos escritórios na lista (cwds)
 let me = {}; // a pessoa que usa o app: { name, appearance }; vale para todos os escritórios
 // Notes from before the Notes extension: kept as they are on disk until the extension copies
@@ -1557,25 +1557,6 @@ async function deliverToAgent(target, message) {
   return { wasRunning };
 }
 
-// Recado do painel do escritório: entra como um pedido seu no campo do agente.
-// Só para quem está no escritório e não está esperando você responder algo.
-ipcMain.handle('agents:say', async (_e, id, rawText) => {
-  const target = findAgent(id);
-  const text = cleanTask(String(rawText || ''));
-  if (!target || !text) return { error: 'empty' };
-  if (!running.has(target.id)) return { error: 'away' };
-  if (waitingForUser.has(target.id)) return { error: 'waiting' };
-  if (deliveringTo.has(target.id)) return { error: 'busy' };
-  deliveringTo.add(target.id);
-  try {
-    const { error } = await deliverToAgent(target, text);
-    if (!error) openTurns.set(target.id, Date.now());
-    return { error: error || null };
-  } finally {
-    deliveringTo.delete(target.id);
-  }
-});
-
 // ---------- Services for extensions ----------
 // Running a command in a folder and asking an agent for something, as extensions see them
 // (ctx.shell.run and ctx.agents.ask). The host itself is in extensions.js.
@@ -2868,7 +2849,6 @@ handleShared('offices:update', (_e, cwd, patch) => {
   const office = { name: path.basename(cwd), description: '', ...offices[cwd] };
   if (patch.name !== undefined) office.name = patch.name.trim() || path.basename(cwd);
   if (patch.description !== undefined) office.description = patch.description.trim();
-  if (patch.collapsed !== undefined) office.collapsed = !!patch.collapsed;
   const here = agents.filter((a) => a.cwd === cwd);
   const blocked = (a) => [mcpAccess.deniedFor(office.mcpAccess, a.id).join(), toolRules.rulesFor(office, a).join()].join('|');
   const before = new Map(here.map((a) => [a.id, blocked(a)]));
@@ -4229,7 +4209,6 @@ function runSmoke() {
           paneBtn('Employees').click();
           if (document.querySelector('.om-root')) return 'map did not close';
           if (sidebar.dataset.pane !== 'agents' || getComputedStyle(sidebar).display === 'none') return 'employees not back';
-          if (typeof ExtensionHost.roomAction() !== 'function') return 'no room action for the office panel';
           // Tasks is an extension: a card added keeps its office on the side list, the board shows it.
           const tasksExt = (await window.api.extensions.list()).find((e) => e.id === 'tasks');
           if (!tasksExt?.active || tasksExt.error) return 'tasks not active ' + (tasksExt?.error || '');
