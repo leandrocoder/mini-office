@@ -548,7 +548,9 @@ On the page:
 - **One agent**: the tool it wants to use (the command, the file), the options of the open menu as
   buttons, the terminal screen, keys (`↑` `↓` `⏎` `Esc` `Tab` `⇧Tab` `^C`) and a text field. **Send**
   sends the text as a request from you (pastes and presses Enter, like a board task); **Type only**
-  writes to the terminal without Enter, to answer an "Other" in a question. The 🎤 next to it turns
+  writes to the terminal without Enter. In a multiple-choice question a tap ticks an option and the
+  **Send** / **Next** button under them submits; with a "Type something else" option open, the text
+  field's **Send** answers the question with your text. The 🎤 next to it turns
   speech into text in the field, live (the browser's speech recognition); you check it and tap
   **Send**. When the agent is out of the office, you can start work or continue the last session.
 - **Hire and edit**: the **+** in the list opens the new agent form and an agent's ⋮ has **Edit
@@ -1052,8 +1054,14 @@ The ⚙︎ at the top of the list (or `⌘,`) opens the app settings:
   every window, the extensions and the agents' terminals; also in the palette (`⌘P`, "Theme: ..."). The
   agents keep working: Claude Code runs with its `auto` theme and repaints itself (unless you picked a
   theme of your own there, such as a colorblind one); Codex takes the new colors the next time its
-  session starts. The themes are in `src/renderer/themes.js`. Also here: language and **Keep the Mac awake** while there are recurring or triggered tasks in an
-  agent's column (only prevents idle sleep; closing the lid still puts it to sleep).
+  session starts. The themes are in `src/renderer/themes.js`. Also here: language and **Keep the computer
+  awake**: never, while there are recurring or triggered tasks in an agent's column, or always while
+  the app is open (only prevents idle sleep: the screen can still turn off, and closing the lid still
+  puts it to sleep). It doesn't count as you using the computer, so chat apps still show you as away.
+- **Permissions** (Mac): whether Full Disk Access, Accessibility and the microphone are on, with a button
+  that opens each one in System Settings. macOS has no permission for everything at once and only you
+  can turn them on. They apply to the whole app, agents and extensions included, and stay after an
+  update because every build is signed with the same certificate.
 - **Git**: whether new agents start on a separate branch, the worktrees folder (applies to new
   copies), the branch prefix (`mini-office/` by default; applies to new branches), opening PRs as
   drafts, and whether the app takes a checkpoint on every request and how many it keeps per agent.

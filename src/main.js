@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, ipcMain: electronIpc, screen, dialog, shell, Notification, powerSaveBlocker, protocol, net, nativeTheme, safeStorage } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain: electronIpc, screen, dialog, shell, Notification, powerSaveBlocker, protocol, net, nativeTheme, safeStorage, systemPreferences } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -46,6 +46,7 @@ const { createExtensionSources, OFFICIAL_REPO } = require('./extension-sources')
 const { ensureDeps } = require('./extension-deps');
 const { fetchSiteIcon, cleanIcon } = require('./site-icon');
 const { keysTo } = require('./menu');
+const { createPermissions } = require('./permissions');
 const { createRemoteApi } = require('./remote-api');
 const { createUploads } = require('./uploads');
 const { createUpdateChecker } = require('./updates');
@@ -135,7 +136,7 @@ const SETTINGS_DEFAULTS = {
   notifications: true,
   dockBounce: true,
   dockBadge: true,
-  keepAwake: false, // não deixa o Mac dormir com tarefa recorrente ou gatilho ativo
+  keepAwake: 'off', // não deixa o computador dormir: 'tasks' (tarefa recorrente ou gatilho ativo) ou 'always' (app aberto)
   updateCheck: true, // checks version.json on GitHub Pages for a newer main (src/updates.js)
   checkpoints: true, // foto da pasta de trabalho a cada pedido
   checkpointsKeep: 40,
@@ -147,6 +148,7 @@ const SETTINGS_DEFAULTS = {
 
 const VISIBILITIES = ['all', 'office'];
 const RESTORES = ['all', 'office', 'active'];
+const KEEP_AWAKES = ['off', 'tasks', 'always'];
 // Do mais fechado ao mais aberto: só as notas que o agente criou; todas as do escritório
 // dele; também as de outros escritórios. ('team' era um nível antigo e vira 'project'.)
 const NOTES_ACCESS = ['self', 'project', 'all'];
@@ -186,7 +188,9 @@ function cleanSettings(raw, base) {
   bool('dockBadge');
   // Legacy: the phone access was in the app; the Remote extension reads it once (ctx.legacy).
   if (raw.remoteEnabled === true) out.remoteEnabled = true;
-  bool('keepAwake');
+  // Era liga/desliga: ligado valia só com tarefas.
+  if (typeof raw.keepAwake === 'boolean') out.keepAwake = raw.keepAwake ? 'tasks' : 'off';
+  else if (KEEP_AWAKES.includes(raw.keepAwake)) out.keepAwake = raw.keepAwake;
   bool('updateCheck');
   bool('checkpoints');
   num('checkpointsKeep', 5, 200);
@@ -524,7 +528,8 @@ function hookSettings(agent) {
   return JSON.stringify({
     // As ferramentas da equipe não pedem aprovação: delegar é o trabalho delas.
     permissions: {
-      allow: TEAM_TOOLS.map((name) => `mcp__mini-office__${name}`),
+      // As de extensão que só leem (readOnly) também não.
+      allow: [...TEAM_TOOLS, ...mcpExtTools.filter((tool) => tool.readOnly === true).map((tool) => tool.name)].map((name) => `mcp__mini-office__${name}`),
       ...(deny.length ? { deny } : {}),
       // Arquivos que você mandou pelo celular: o agente lê sem pedir licença.
       // A pasta de artefatos também: é onde ele salva as páginas do painel.
@@ -1300,13 +1305,17 @@ ipcMain.handle('agents:stuck', () => Object.fromEntries(stuck));
 // ---------- Aprovar ou negar sem abrir a conversa ----------
 
 // Escolhe a opção n do menu aberto: setas até ela, confere na tela e só então Enter.
-async function chooseMenuOption(id, n) {
+// text: a resposta digitada na opção livre ("Type something else"). Na múltipla escolha,
+// digitar já marca a opção, e quem envia é o Submit.
+async function chooseMenuOption(id, n, text = '') {
   const proc = running.get(id);
   if (!proc) return { error: 'notRunning' };
   await screens.settled(id);
   const menu = screens.menu(id);
   if (!menu) return { error: 'noMenu' };
-  if (!menu.options.some((o) => o.n === n)) return { error: 'noOption' };
+  const option = menu.options.find((o) => o.n === n);
+  const typed = String(text).replace(/[\x00-\x1f\x7f-\x9f]+/g, ' ').trim();
+  if (!option || (typed && !option.other)) return { error: 'noOption' };
   const keys = keysTo(menu, n);
   if (keys) {
     proc.write(keys);
@@ -1314,7 +1323,12 @@ async function chooseMenuOption(id, n) {
     await screens.settled(id);
     if (screens.menu(id)?.selected !== n || running.get(id) !== proc) return { error: 'menuMoved' };
   }
-  proc.write('\r');
+  if (typed) {
+    proc.write(typed);
+    await sleep(pasteWait(typed));
+    if (running.get(id) !== proc) return { error: 'notRunning' };
+  }
+  if (!typed || option.checked === undefined) proc.write('\r');
   markSeen(id);
   return { ok: true };
 }
@@ -1664,7 +1678,7 @@ const officeInfo = (cwd) => ({ cwd, name: offices[cwd]?.name || path.basename(cw
 // ---------- What extensions register in the app ----------
 // MCP tools for the agents, search providers, a hook on tasks passed between agents, and
 // handlers for the phone. Each one goes away when its extension stops (ext.disposers).
-const mcpExtTools = []; // { ext, name, description, inputSchema, run(caller, args) }
+const mcpExtTools = []; // { ext, name, description, inputSchema, run(caller, args), readOnly? }
 const searchProviders = []; // { ext, fn(query, limit) -> hits }
 const delegateHooks = []; // { ext, fn({ sender, target, task }) -> meta | null }
 const phoneHandlers = new Map(); // extension id -> Map(name -> fn), from ctx.remote.handle
@@ -2622,6 +2636,11 @@ function buildMenus() {
 
 ipcMain.handle('settings:get', () => publicSettings());
 
+// Settings → Permissions (macOS).
+const permissions = createPermissions({ prefs: systemPreferences, openUrl: (url) => shell.openExternal(url) });
+ipcMain.handle('permissions:list', () => permissions.list());
+ipcMain.handle('permissions:open', (_e, id) => permissions.open(String(id)));
+
 handleShared('settings:set', (_e, patch) => {
   const before = settings.language;
   settings = cleanSettings(patch || {}, settings);
@@ -3464,7 +3483,7 @@ function checkIdle() {
 const awakeRequests = new Set(); // extension ids
 let awakeBlocker = null;
 function updateKeepAwake() {
-  const active = settings.keepAwake && awakeRequests.size > 0;
+  const active = settings.keepAwake === 'always' || (settings.keepAwake === 'tasks' && awakeRequests.size > 0);
   if (active && awakeBlocker === null) awakeBlocker = powerSaveBlocker.start('prevent-app-suspension');
   if (!active && awakeBlocker !== null) {
     powerSaveBlocker.stop(awakeBlocker);
@@ -3927,8 +3946,9 @@ function remoteApi() {
     },
 
     // Escolhe a opção n do menu aberto: setas até ela, confere na tela e só então Enter.
-    choose(id, n) {
-      return chooseMenuOption(id, n);
+    // text: a resposta digitada, quando a opção é a livre.
+    choose(id, n, text) {
+      return chooseMenuOption(id, n, text);
     },
 
     // Teclas soltas (setas, Esc, Enter...) e texto digitado, sem Enter no fim.
@@ -4308,6 +4328,7 @@ app.whenReady().then(async () => {
   dataDir = prepareDataDir(app.getPath('userData'));
   loadUi();
   loadSettings();
+  updateKeepAwake();
   applyTheme();
   loadUsage();
   pages.handleProtocol(protocol, net);

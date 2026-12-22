@@ -1970,6 +1970,43 @@ button.sb-item[aria-expanded='true'] {
   display: none;
 }
 
+.permissions-list {
+  margin: 14px 0 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.permissions-list li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.permissions-list li > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.permissions-list .hint {
+  margin-top: 4px;
+}
+
+.permissions-list button {
+  flex: none;
+}
+
+.permission-status {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.permission-status.on {
+  color: var(--ok);
+}
+
 .settings-pane .level-field input {
   width: 100%;
   box-sizing: border-box;

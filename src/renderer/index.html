@@ -401,6 +401,7 @@
           <button type="button" role="tab" data-tab="terminal" data-i18n="settings.tab.terminal"></button>
           <button type="button" role="tab" data-tab="alerts" data-i18n="settings.tab.alerts"></button>
           <button type="button" role="tab" data-tab="git" data-i18n="settings.tab.git"></button>
+          <button type="button" role="tab" data-tab="permissions" data-i18n="settings.tab.permissions" hidden></button>
           <button type="button" role="tab" data-tab="about" data-i18n="settings.tab.about"></button>
         </nav>
 
@@ -476,7 +477,12 @@
           <label id="s-theme-label" data-i18n="settings.theme"></label>
           <div id="s-themes" class="theme-list" role="radiogroup" aria-labelledby="s-theme-label"></div>
           <p class="hint" data-i18n="settings.themeHint"></p>
-          <label class="check"><input id="s-keep-awake" type="checkbox" /> <span data-i18n="settings.keepAwake"></span></label>
+          <label for="s-keep-awake" data-i18n="settings.keepAwake"></label>
+          <select id="s-keep-awake">
+            <option value="off" data-i18n="settings.keepAwakeOff"></option>
+            <option value="tasks" data-i18n="settings.keepAwakeTasks"></option>
+            <option value="always" data-i18n="settings.keepAwakeAlways"></option>
+          </select>
           <p class="hint" data-i18n="settings.keepAwakeHint"></p>
           <p class="hint" data-i18n="settings.languageHint"></p>
         </section>
@@ -610,6 +616,13 @@
           <p class="hint" data-i18n="settings.checkpointsHint"></p>
         </section>
 
+
+        <!-- macOS only: what the system lets the app do (src/permissions.js). Not part of the form. -->
+        <section class="settings-pane hidden" data-pane="permissions">
+          <p class="hint permissions-intro" data-i18n="permissions.intro"></p>
+          <ul id="permissions-list" class="permissions-list"></ul>
+          <p class="hint" data-i18n="permissions.hint"></p>
+        </section>
 
         <section class="settings-pane hidden" data-pane="about">
           <dl class="about-info">

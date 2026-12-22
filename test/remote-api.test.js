@@ -8,7 +8,7 @@ function setup() {
     hello: () => ({ me: { name: 'Me' } }),
     state: () => ({ agents: [] }),
     agent: (id) => (id === 'a1' ? { agent: { id } } : null),
-    choose: (id, n) => (calls.push(['choose', id, n]), { ok: true }),
+    choose: (id, n, text) => (calls.push(['choose', id, n, text]), { ok: true }),
     keys: (id, b) => (calls.push(['keys', id, b]), { ok: true }),
     message: (id, text) => (text ? { ok: true } : { error: 'empty' }),
     start: () => ({ ok: true }),
@@ -36,7 +36,7 @@ test('routes call the API with the right parameters', async () => {
   assert.equal((await dispatch('POST', '/api/agents/a1/choose', { option: 2 })).status, 200);
   assert.equal((await dispatch('POST', '/api/agents/a1/keys', { key: 'esc' })).status, 200);
   assert.deepEqual(calls, [
-    ['choose', 'a1', 2],
+    ['choose', 'a1', 2, ''],
     ['keys', 'a1', { key: 'esc' }],
   ]);
   assert.equal((await dispatch('GET', '/api/agents/nope')).status, 404);

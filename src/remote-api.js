@@ -13,7 +13,7 @@ function routesFor(api) {
     ['GET', /^\/api\/agents\/([\w-]+)$/, (m) => api.agent(m[1])],
     ['GET', /^\/api\/agents\/([\w-]+)\/profile$/, (m) => api.profile(m[1])],
     ['POST', /^\/api\/agents\/([\w-]+)\/profile$/, (m, b) => api.update(m[1], b)],
-    ['POST', /^\/api\/agents\/([\w-]+)\/choose$/, (m, b) => api.choose(m[1], Number(b.option))],
+    ['POST', /^\/api\/agents\/([\w-]+)\/choose$/, (m, b) => api.choose(m[1], Number(b.option), String(b.text || ''))],
     ['POST', /^\/api\/agents\/([\w-]+)\/keys$/, (m, b) => api.keys(m[1], b)],
     ['POST', /^\/api\/agents\/([\w-]+)\/message$/, (m, b) => api.message(m[1], String(b.text || ''))],
     ['POST', /^\/api\/agents\/([\w-]+)\/upload$/, (m, b) => api.upload(m[1], b)],

@@ -2829,7 +2829,7 @@ function fillSettingsForm(s) {
   sBadge.checked = s.dockBadge;
   sBounce.checked = s.dockBounce;
   sNotify.checked = s.notifications;
-  sKeepAwake.checked = s.keepAwake;
+  sKeepAwake.value = s.keepAwake;
   sUpdateCheck.checked = s.updateCheck;
   sWorktreeDefault.checked = s.worktreeDefault;
   paintWorktreeDir(s.worktreeDir);
@@ -2844,9 +2844,47 @@ function showSettingsTab(name) {
   for (const b of settingsForm.querySelectorAll('.settings-tabs button')) b.classList.toggle('on', b.dataset.tab === name);
   for (const p of settingsForm.querySelectorAll('.settings-pane')) p.classList.toggle('hidden', p.dataset.pane !== name);
   settingsForm.querySelector('.page-body').scrollTop = 0;
+  if (name === 'permissions') paintPermissions();
   // They act on the app's settings only.
   document.getElementById('s-reset').hidden = document.getElementById('s-reveal').hidden = name === 'office';
 }
+
+// macOS only, and not in a browser on another computer: System Settings would open on this one.
+const permissionsTab = settingsForm.querySelector('.settings-tabs [data-tab="permissions"]');
+
+async function paintPermissions() {
+  const items = await window.api.getPermissions();
+  document.getElementById('permissions-list').replaceChildren(
+    ...items.map(({ id, granted }) => {
+      const row = document.createElement('li');
+      const info = document.createElement('div');
+      const name = document.createElement('strong');
+      name.textContent = t(`permissions.${id}`);
+      const about = document.createElement('p');
+      about.className = 'hint';
+      about.textContent = t(`permissions.${id}Hint`);
+      info.append(name, about);
+      const status = document.createElement('span');
+      status.className = `permission-status${granted ? ' on' : ''}`;
+      status.textContent = t(granted ? 'permissions.on' : 'permissions.off');
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.textContent = t('permissions.open');
+      open.setAttribute('aria-label', `${t('permissions.open')}: ${name.textContent}`);
+      open.addEventListener('click', async () => {
+        await window.api.openPermission(id);
+        paintPermissions();
+      });
+      row.append(info, status, open);
+      return row;
+    }),
+  );
+}
+
+// Back from System Settings: show what changed there.
+window.addEventListener('focus', () => {
+  if (!settingsModal.classList.contains('hidden') && permissionsTab.classList.contains('on')) paintPermissions();
+});
 
 function openSettings() {
   closeMenu();
@@ -2856,6 +2894,7 @@ function openSettings() {
   const cwd = currentOfficeCwd();
   const officeTab = settingsForm.querySelector('.settings-tabs [data-tab="office"]');
   officeTab.hidden = !cwd;
+  permissionsTab.hidden = !!window.RemoteDesktop || !document.documentElement.classList.contains('platform-darwin');
   if (cwd) fillOfficeForm(cwd);
   showSettingsTab(cwd ? 'office' : 'general');
   openPage(settingsModal);
@@ -2921,7 +2960,7 @@ async function submitSettings() {
       dockBadge: sBadge.checked,
       dockBounce: sBounce.checked,
       notifications: sNotify.checked,
-      keepAwake: sKeepAwake.checked,
+      keepAwake: sKeepAwake.value,
       updateCheck: sUpdateCheck.checked,
       worktreeDefault: sWorktreeDefault.checked,
       worktreeDir: draftWorktreeDir,

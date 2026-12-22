@@ -86,6 +86,8 @@ contextBridge.exposeInMainWorld('api', {
   saveSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
   resetSettings: () => ipcRenderer.invoke('settings:reset'),
   revealSettings: () => ipcRenderer.send('settings:reveal'),
+  getPermissions: () => ipcRenderer.invoke('permissions:list'),
+  openPermission: (id) => ipcRenderer.invoke('permissions:open', id),
   getAbout: () => ipcRenderer.invoke('app:about'),
   getUpdates: () => ipcRenderer.invoke('updates:get'),
   checkUpdates: () => ipcRenderer.invoke('updates:check'),
