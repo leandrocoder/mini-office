@@ -4187,11 +4187,12 @@ function runSmoke() {
               for (let i = 0; i < 25 && !fn(); i++) await new Promise((r) => setTimeout(r, 200));
               return fn();
             };
-            const onTop = () => document.querySelectorAll('#topbar-ext .activity-btn').length === 2;
+            // Only its own buttons: other extensions put theirs there too.
+            const own = () => document.querySelectorAll('#topbar-ext .activity-btn[data-ext="open-project"]').length;
+            const onTop = () => own() === 2 && !document.getElementById('topbar-ext').hidden;
             if (!(await wait(onTop))) return 'open-project buttons not on the top bar';
-            if (document.getElementById('topbar-ext').hidden) return 'top bar icons hidden';
             await window.api.extensions.setBar('open-project', 'activity');
-            const onLeft = () => !document.querySelector('#topbar-ext .activity-btn') && document.getElementById('topbar-ext').hidden;
+            const onLeft = () => own() === 0 && document.querySelectorAll('#activity-bar .activity-btn[data-ext="open-project"]').length === 2;
             if (!(await wait(onLeft))) return 'open-project buttons did not leave the top bar';
             await window.api.extensions.setBar('open-project', 'top');
             if (!(await wait(onTop))) return 'open-project buttons did not come back to the top bar';

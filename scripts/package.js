@@ -103,6 +103,8 @@ function extensionsRepoEnv() {
   return fs.existsSync(path.join(local, '.git')) ? { MINI_OFFICE_EXTENSIONS_REPO: local } : {};
 }
 
+const smokeLine = (out) => String(out || '').split('\n').find((l) => l.startsWith('SMOKE '));
+
 function smokeTest(appPath) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'mini-office-smoke-'));
   const bin = MAC ? path.join(appPath, 'Contents', 'MacOS', 'Mini Office') : path.join(appPath, LINUX_BIN);
@@ -117,8 +119,10 @@ function smokeTest(appPath) {
       timeout: 120000,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    const line = out.split('\n').find((l) => l.startsWith('SMOKE '));
-    if (line !== 'SMOKE OK') throw new Error(line || `sem resposta do app:\n${out}`);
+    if (smokeLine(out) !== 'SMOKE OK') throw new Error(smokeLine(out) || `sem resposta do app:\n${out}`);
+  } catch (err) {
+    // The app exits with 1 when the test fails: the reason is in what it printed.
+    throw smokeLine(err.stdout) ? new Error(smokeLine(err.stdout)) : err;
   } finally {
     fs.rmSync(profile, { recursive: true, force: true });
   }

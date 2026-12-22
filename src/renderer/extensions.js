@@ -417,6 +417,7 @@ const ExtensionHost = (() => {
       title = String((typeof def.title === 'function' ? def.title() : def.title) || '');
     } catch {}
     setButtonState(b, { on: false, title, badge: null });
+    b.dataset.ext = ext;
     return b;
   }
 
