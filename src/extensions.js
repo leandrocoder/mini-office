@@ -148,7 +148,7 @@ function createExtensionHost({ bundledDir, userDir, stateFile, storageDir, servi
   const loaded = new Map(); // id -> { dir, builtIn, manifest, catalogs, active, error, handlers, disposers, module, rev }
   let revs = 0; // each (re)load gets a new number: the window loads its part again when it changes
   // disabled: ids turned off. options: { [id]: { [place]: false, bar?, projects? } }, places where an extension
-  // was hidden in Settings (view, palette, agentBar, buttons). A place not listed is shown. bar: the
+  // was hidden in Settings (view, panel, palette, agentBar, buttons). A place not listed is shown. bar: the
   // bar its icons go on, when the user picked another one than its manifest's. projects: the office
   // folders it is available in (not there: all of them).
   let state = { disabled: [], options: {} };

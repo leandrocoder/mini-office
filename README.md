@@ -759,6 +759,17 @@ warns you and loads everything else. On first launch, the old `agents.json` is c
 `agents.json.v1.bak`. If the conversion fails, the app keeps using `agents.json` and tries again on
 the next launch.
 
+## Checklists (official extension)
+
+Checklists per office (`checklists/` in [mini-office-extensions](https://github.com/leandrocoder/mini-office-extensions)),
+made by you or by the employees (`create_checklist`, `update_checklist`, `read_checklists`,
+`delete_checklist`). **☑** next to the agent's name opens them in a panel on the right of the
+conversation, both on screen together; the icon on the activity bar opens the full screen.
+
+The panel is a place any extension can use (`ext.panel`, in `src/renderer/extensions.js`). One shows at
+a time, it can be resized by its edge, and the open one and its width are kept in `ui.json`. Each
+extension's details page can hide it (**Show in**).
+
 ## Notes (official extension)
 
 The notes are an official extension (`notes/` in [mini-office-extensions](https://github.com/leandrocoder/mini-office-extensions)). Turned off (Extensions > Notes), they leave the

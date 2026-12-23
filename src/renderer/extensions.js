@@ -129,7 +129,7 @@ const ExtensionHost = (() => {
     const { id, dark, ui, term } = AppTheme.current();
     return { id, dark, colors: { ui: { ...ui }, term: { ...term } } };
   };
-  const PLACES = ['view', 'buttons', 'palette', 'agentBar'];
+  const PLACES = ['view', 'panel', 'buttons', 'palette', 'agentBar'];
   const placeOn = (entry, place) => entry.info.options?.[place] !== false;
 
   function applyContrib(entry, c) {
@@ -536,9 +536,127 @@ const ExtensionHost = (() => {
     true,
   );
 
+  // ---------- Panel beside the conversation ----------
+  // An extension's panel (ext.panel.set) on the right of the open conversation, both on screen at
+  // the same time. One at a time. It shows only with the conversation, and which one is open and
+  // its width come back on the next launch.
+  const PANEL_KEY = 'convo-panel';
+  const PANEL_WIDTH_KEY = 'convo-panel-width';
+  const PANEL_MIN = 240;
+  const PANEL_MAX = 900;
+  const panels = new Map(); // ext id -> { title?, render(body, agent), keep?(agent), leave?() }
+  const convoSection = document.getElementById('convo');
+  const panelEl = document.getElementById('convo-panel');
+  const panelBody = panelEl.querySelector('.convo-panel-body');
+  const panelGrip = panelEl.querySelector('.convo-panel-grip');
+  // The one the user left open. It stays while its extension reloads or is away (another
+  // project's), and shows again when it is back.
+  let panelId = window.api.ui.get(PANEL_KEY);
+  let panelShown = null; // the one drawn now
+  let panelAgent = null; // the conversation it was drawn for
+
+  const openPanelId = () => (panels.has(panelId) ? panelId : null);
+
+  function setPanelWidth(px, save) {
+    const width = Math.round(Math.max(PANEL_MIN, Math.min(PANEL_MAX, px)));
+    convoSection.style.setProperty('--convo-panel-w', `${width}px`);
+    if (save) window.api.ui.set(PANEL_WIDTH_KEY, width);
+  }
+  const savedWidth = Number(window.api.ui.get(PANEL_WIDTH_KEY));
+  if (savedWidth) setPanelWidth(savedWidth);
+
+  function paintPanelHead() {
+    if (!panelShown) return;
+    let title = '';
+    try {
+      title = panels.get(panelShown).title?.() || '';
+    } catch {}
+    panelEl.querySelector('.convo-panel-title').textContent = title || live.get(panelShown)?.info.name || panelShown;
+  }
+
+  // Draws the open panel, or takes it away. Without force, a panel that says keep(agent) stays as
+  // it is (e.g. something being typed).
+  function paintPanel({ force = false } = {}) {
+    const id = openPanelId();
+    const agent = agents.has(activeId) ? agentInfo(agents.get(activeId)) : null;
+    const changed = id !== panelShown;
+    if (changed && panelShown) {
+      try {
+        panels.get(panelShown)?.leave?.();
+      } catch (err) {
+        console.warn(`[ext:${panelShown}] panel leave`, err);
+      }
+    }
+    panelShown = id;
+    panelEl.hidden = !id;
+    convoSection.classList.toggle('with-panel', !!id);
+    if (!id) return panelBody.replaceChildren();
+    if (changed) panelEl.querySelector('.convo-panel-icon').replaceChildren(iconNode(live.get(id)?.info));
+    const def = panels.get(id);
+    if (!force && !changed && def.keep?.(agent)) return;
+    panelAgent = activeId;
+    paintPanelHead();
+    const scroll = changed ? 0 : panelBody.scrollTop;
+    panelBody.replaceChildren();
+    try {
+      def.render(panelBody, agent);
+    } catch (err) {
+      console.warn(`[ext:${id}] panel`, err);
+      panelBody.append(Object.assign(document.createElement('p'), { className: 'hint', textContent: String(err?.message || err) }));
+    }
+    panelBody.scrollTop = scroll;
+  }
+
+  function openPanel(id) {
+    if (!panels.has(id)) return;
+    panelId = id;
+    window.api.ui.set(PANEL_KEY, id);
+    paintPanel();
+    // It lives beside the conversation: a screen in the center gives its place back.
+    showEmployees();
+    setConvoOpen(true);
+    paintAgentBar();
+  }
+
+  function closePanel(id) {
+    if (!panelId || (id && panelId !== id)) return;
+    panelId = null;
+    window.api.ui.set(PANEL_KEY, null);
+    const typing = panelEl.contains(document.activeElement);
+    paintPanel();
+    paintAgentBar();
+    if (typing) focusActive();
+  }
+
+  panelEl.querySelector('.convo-panel-close').addEventListener('click', () => closePanel());
+
+  // The grip on its left edge: drag it, or use the arrow keys. The terminal follows (it watches
+  // its own size).
+  panelGrip.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    panelGrip.setPointerCapture(ev.pointerId);
+    panelGrip.classList.add('dragging');
+    const right = panelEl.getBoundingClientRect().right;
+    const move = (e) => setPanelWidth(right - e.clientX);
+    const end = () => {
+      panelGrip.removeEventListener('pointermove', move);
+      panelGrip.classList.remove('dragging');
+      setPanelWidth(panelEl.offsetWidth, true);
+    };
+    panelGrip.addEventListener('pointermove', move);
+    panelGrip.addEventListener('lostpointercapture', end, { once: true });
+  });
+  panelGrip.addEventListener('keydown', (ev) => {
+    const step = { ArrowLeft: 20, ArrowRight: -20 }[ev.key];
+    if (!step) return;
+    ev.preventDefault();
+    setPanelWidth(panelEl.offsetWidth + step, true);
+  });
+
   // ---------- Agent bar ----------
   // Buttons next to the agent's name at the top of the conversation. A provider gets the open
-  // agent and returns [{ icon, label, title, run, busy, state, menu }]. With `menu` (a list of
+  // agent and returns [{ icon, label, title, run, on, busy, state, menu }]. With `menu` (a list of
   // entries, or a function that returns one) the button opens a dropdown menu like the app's
   // menus. Entry: { icon, avatar, label, hint, title, run, busy, state, disabled, danger } or
   // { separator: true }.
@@ -605,6 +723,7 @@ const ExtensionHost = (() => {
   }
 
   function paintAgentBar() {
+    if (panelShown && panelAgent !== activeId) paintPanel(); // another conversation
     if (!agentBarEl) return;
     const agent = agents.get(activeId);
     const items = [];
@@ -624,7 +743,7 @@ const ExtensionHost = (() => {
     agentBarEl.replaceChildren(
       ...items.map((item) => {
         const key = barKey(item);
-        const cls = ['convo-ext-btn', item.menu && 'has-menu', ...stateCls(item)].filter(Boolean).join(' ');
+        const cls = ['convo-ext-btn', item.menu && 'has-menu', item.on && 'on', ...stateCls(item)].filter(Boolean).join(' ');
         const b = button(cls, '', () => {
           if (!item.menu) return item.run();
           if (barMenuKey === key) return closeBarMenu();
@@ -632,6 +751,7 @@ const ExtensionHost = (() => {
           barMenuKey = key;
           paintBarMenu();
         }, item.title || item.label || '');
+        if (typeof item.on === 'boolean') b.setAttribute('aria-pressed', String(item.on));
         if (item.menu) {
           b.setAttribute('aria-haspopup', 'menu');
           b.addEventListener('mousedown', (ev) => ev.stopPropagation()); // the click toggles it
@@ -713,6 +833,37 @@ const ExtensionHost = (() => {
           else badges.delete(id);
           paintActivity();
         },
+      },
+      // Its panel on the right of the conversation, both on screen together:
+      // set({ title?, render(body, agent), keep?(agent), leave?() }). agent is the open conversation's
+      // (or null); render runs again when another one opens.
+      panel: {
+        set: (panel) =>
+          own(
+            contribute(entry, 'panel', () => {
+              panels.set(id, panel);
+              if (panelId === id) paintPanel({ force: true });
+              paintAgentBar();
+              return () => {
+                try {
+                  if (panelShown === id) panel.leave?.();
+                } catch (err) {
+                  console.warn(`[ext:${id}] panel leave`, err);
+                }
+                panels.delete(id);
+                if (panelShown === id) paintPanel();
+                paintAgentBar();
+              };
+            }),
+          ),
+        open: () => openPanel(id),
+        close: () => closePanel(id),
+        toggle: () => (openPanelId() === id && !convoSection.hidden ? closePanel(id) : openPanel(id)),
+        // On screen now: open, and the conversation is showing.
+        isOpen: () => openPanelId() === id && !convoSection.hidden,
+        // false when the user hid this place in the extension's details.
+        available: () => panels.has(id),
+        rerender: () => panelShown === id && paintPanel(),
       },
       // Buttons that run something, on the extension's bar (left or top, see barOf):
       // add({ icon, title, run }). icon: an image file of the extension, SVG markup or an emoji;
@@ -1031,6 +1182,7 @@ const ExtensionHost = (() => {
     paintViewHead();
     renderView({ force: true });
     renderSide({ force: true });
+    paintPanel({ force: true });
     paintAgentBar();
     paintSettings();
   });

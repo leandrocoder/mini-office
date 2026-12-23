@@ -480,6 +480,8 @@ const TEAM_TOOLS = [
   'delete_task',
   'read_notes',
   'edit_notes',
+  'create_checklist',
+  'update_checklist',
   'set_current_task',
   'set_work_summary',
   'open_page',

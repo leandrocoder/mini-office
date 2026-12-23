@@ -140,6 +140,16 @@
           <button id="empty-new" data-i18n="empty.create"></button>
         </div>
           </div>
+          <!-- An extension's panel beside the conversation (ext.panel). -->
+          <aside id="convo-panel" hidden>
+            <div class="convo-panel-grip" role="separator" aria-orientation="vertical" tabindex="0" data-i18n-aria-label="convo.panelResize"></div>
+            <header class="convo-panel-head">
+              <span class="convo-panel-icon"></span>
+              <h2 class="convo-panel-title"></h2>
+              <button type="button" class="convo-panel-close" data-i18n-title="convo.panelClose" data-i18n-aria-label="convo.panelClose">×</button>
+            </header>
+            <div class="convo-panel-body"></div>
+          </aside>
         </section>
         <div id="nothing-open" class="hint" data-i18n="convo.nothing" hidden></div>
         <div id="memory" class="hidden">

@@ -3307,6 +3307,7 @@ canvas.confetti {
   white-space: nowrap;
 }
 
+.convo-ext-btn.on,
 .convo-ext-btn.open {
   border-color: var(--accent);
   color: var(--text);
@@ -3460,6 +3461,127 @@ canvas.confetti {
   position: relative;
   display: flex;
   flex-direction: column;
+}
+
+/* An extension's panel beside the conversation: full height, on the right. It never takes more
+   than 60% of the width, so the terminal stays usable in a small window. */
+#convo.with-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(var(--convo-panel-w, 340px), 60%);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+#convo.with-panel[hidden],
+#convo-panel[hidden] {
+  display: none;
+}
+
+#convo.with-panel > #convo-bar {
+  grid-area: 1 / 1;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+#convo.with-panel #convo-who {
+  overflow: hidden;
+}
+
+/* A narrow conversation: New conversation keeps only its icon. */
+@container (max-width: 380px) {
+  #convo.with-panel #convo-clear [data-i18n] {
+    display: none;
+  }
+}
+
+#convo.with-panel > #convo-body {
+  grid-area: 2 / 1;
+  min-width: 0;
+}
+
+#convo-panel {
+  grid-area: 1 / 2 / 3 / 3;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.convo-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  padding: 0 6px 0 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--sidebar-bg);
+}
+
+.convo-panel-icon {
+  display: flex;
+  font-size: 14px;
+}
+
+.convo-panel-icon img {
+  width: 16px;
+  height: 16px;
+}
+
+.convo-panel-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.convo-panel-close {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+}
+
+.convo-panel-close:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.convo-panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  container-type: inline-size;
+}
+
+.convo-panel-grip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  z-index: 1;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.convo-panel-grip:hover,
+.convo-panel-grip:focus-visible,
+.convo-panel-grip.dragging {
+  outline: 0;
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
 #nothing-open {
