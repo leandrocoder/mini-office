@@ -522,15 +522,17 @@ What stays in the app and what is the extension's:
   the phones what changed through `ctx.remote.serve`. See the extension's README for how it
   connects and its security.
 
-On the phone the top screen is the office picked in the side menu (the button with three lines):
-who needs you first, then the team. The menu also lists every extension the computer runs. One with
-a `phone.js` opens its own screen there (Tasks, Notes, Artifacts, Workflows and Code have one), and the
+On the phone the first screen is the office: who needs you first, then the team, then who is out. A
+tap on the title switches the office, on the extensions' screens too. The bar at the bottom has the team, the first three
+extensions of the menu's order (Workflows, Tasks and Notes until you change it) and **More**, the menu
+with every extension the computer runs. One with a `phone.js` opens its own screen there (Tasks, Notes, Artifacts, Workflows and Code have one), and the
 phone downloads that file from the computer through `/api/extensions/ui`, so a new extension gets
 a phone screen without an app update. **Manage extensions** sets the order of the menu, turns each
 installed extension on and off, updates and uninstalls it, checks the repos for updates and adds
 extensions from a git repo. Remote itself can only be updated from there (it carries the
-connection): the phone drops for a moment and comes back with the new version. The extensions can also put shortcuts above the message box in an
-agent's chat.
+connection): the phone drops for a moment and comes back with the new version. The extensions can also put actions behind the ⚡ next to the message
+box in an agent's chat: the office's workflows are there, and one that is running stays above the box
+with its step and a stop button.
 
 The loader changed? Publish to Pages (push to `main`). If the `MoLoader` contract changes, bump
 `LOADER_VERSION` in `loader.js` and `MIN_LOADER` in Remote's `ui.js`: the old loader shows "reload
