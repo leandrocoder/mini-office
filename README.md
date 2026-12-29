@@ -544,7 +544,7 @@ To test the page without publishing: `npm run build:site`, serve the `site/` fol
 
 On the page:
 
-- **Agents**: the list by office, with what each one is doing. Whoever is waiting for you (approval,
+- **Agents**: the list by office, with each one's tool (Claude, Codex or CLI) next to the name and what they are doing. Whoever is waiting for you (approval,
   question or a menu open on screen) moves up to **Waiting for you**, and the page vibrates and
   alerts when someone new lands there.
 - **One agent**: the tool it wants to use (the command, the file), the options of the open menu as
