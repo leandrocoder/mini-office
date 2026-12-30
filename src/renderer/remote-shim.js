@@ -185,6 +185,79 @@ const RemoteShim = (() => {
     }
   }
 
+  // ---------- Voice ----------
+  // The voice of Claude Code listens to the microphone of the computer it runs on, not to this one.
+  // Here the browser turns the speech into text, and it goes to the terminal without Enter. The
+  // recognition is the outer page's: this frame is not allowed the microphone.
+
+  let voice = null; // { rec, agent, hold }
+  let voiceButton = null;
+  let spaceHeld = false; // one hold starts it once, even if it ends before the key goes up
+
+  function paintVoice(said = '') {
+    voiceButton?.setAttribute('aria-pressed', String(!!voice));
+    let bubble = document.querySelector('.rd-voice');
+    if (!voice) return bubble?.remove();
+    if (!bubble) document.body.append((bubble = el('div', { class: 'rd-voice', role: 'status' })));
+    bubble.textContent = said || text('voiceListening');
+  }
+
+  function startVoice(agent, hold = false) {
+    if (voice) return;
+    const failed = (key) => Toast.show({ text: text(key), tone: 'error' });
+    if (!agent?.running || !agent.term) return failed('voiceNoAgent');
+    const Recognition = window.parent.SpeechRecognition || window.parent.webkitSpeechRecognition;
+    if (!Recognition) return failed('voiceUnsupported');
+    const rec = new Recognition();
+    const session = { rec, agent, hold };
+    let said = '';
+    rec.lang = document.documentElement.lang || 'en';
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.onresult = (ev) => {
+      said = [...ev.results].map((r) => r[0].transcript).join(' ').replace(/\s+/g, ' ').trim();
+      if (voice === session) paintVoice(said);
+    };
+    rec.onerror = (ev) => {
+      if (ev.error === 'aborted') return;
+      failed(ev.error === 'not-allowed' || ev.error === 'service-not-allowed' ? 'voiceDenied' : ev.error === 'no-speech' ? 'voiceNothing' : 'voiceFailed');
+    };
+    // The last words come after stop(), so the text only goes when it is over.
+    rec.onend = () => {
+      if (voice === session) voice = null;
+      paintVoice();
+      if (said && agent.running) agent.term?.paste(`${said} `);
+    };
+    try {
+      rec.start();
+    } catch {
+      return failed('voiceFailed');
+    }
+    voice = session;
+    paintVoice();
+  }
+
+  const stopVoice = () => voice?.rec.stop();
+
+  // Holding Space in a terminal, like in Claude Code. The first one is typed as usual; the
+  // repeated ones stay here, or the other computer would start to listen. True: dealt with.
+  function voiceKey(agent, ev) {
+    if (ev.code !== 'Space' || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return false;
+    if (ev.type !== 'keydown') return spaceHeld;
+    if (!ev.repeat) return false;
+    ev.preventDefault();
+    if (!spaceHeld) {
+      spaceHeld = true;
+      startVoice(agent, true);
+    }
+    return true;
+  }
+
+  function releaseSpace() {
+    spaceHeld = false;
+    if (voice?.hold) stopVoice();
+  }
+
   // ---------- Links ----------
 
   function openExternal(url) {
@@ -378,15 +451,22 @@ const RemoteShim = (() => {
     document.documentElement.dataset.remote = '';
     dot = el('span', { class: 'rd-dot' });
     const button = el('button', { type: 'button', class: 'tb-button rd-button', 'aria-haspopup': 'menu', onclick: () => menu(button) }, dot);
-    document.querySelector('.tb-right').append(button);
+    voiceButton = el('button', { type: 'button', class: 'tb-button rd-mic', 'aria-pressed': 'false', onclick: () => (voice ? stopVoice() : startVoice(agents.get(activeId))) });
+    voiceButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>';
+    voiceButton.addEventListener('mousedown', (ev) => ev.preventDefault()); // the terminal keeps the focus
+    document.querySelector('.tb-right').append(voiceButton, button);
     // The texts come a moment later (and can change language).
     const label = () => {
       button.setAttribute('aria-label', text('menu'));
+      voiceButton.setAttribute('aria-label', text('voice'));
+      voiceButton.title = text('voice');
       paintStatus();
     };
     Promise.resolve(call('i18n:get')).then(() => setTimeout(label));
     window.api.onI18n(() => setTimeout(label));
     document.addEventListener('keydown', shortcuts, true);
+    document.addEventListener('keyup', (ev) => ev.code === 'Space' && setTimeout(releaseSpace), true);
+    window.addEventListener('blur', releaseSpace);
     for (const w of [window, window.parent]) {
       w.addEventListener('focus', () => setTimeout(tellFocus));
       w.addEventListener('blur', () => setTimeout(tellFocus));
@@ -402,6 +482,7 @@ const RemoteShim = (() => {
     showPage,
     upload,
     clipboardImages,
+    voiceKey,
   };
 
   return {

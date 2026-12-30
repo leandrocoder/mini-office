@@ -22,6 +22,26 @@
   background: var(--accent);
 }
 
+.rd-mic[aria-pressed='true'] {
+  color: var(--danger);
+}
+
+.rd-voice {
+  position: fixed;
+  z-index: 60;
+  bottom: 28px;
+  left: 50%;
+  max-width: min(640px, calc(100vw - 48px));
+  padding: 8px 14px;
+  color: var(--text);
+  background: var(--sidebar-bg);
+  border: 1px solid var(--danger);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 35%);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
 .rd-menu {
   position: fixed;
   z-index: 60;

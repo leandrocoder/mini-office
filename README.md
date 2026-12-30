@@ -584,6 +584,9 @@ sessions, and the last one that resized a terminal sets its size. What is differ
 
 - Folders are picked in a dialog of the app. Files dropped on a terminal and images pasted in it are
   sent to this computer first (up to 20 MB) and the agent gets their path.
+- To speak, hold Space in a terminal or click the 🎤 at the top. That browser listens and writes the text
+  in the terminal, without Enter (Chrome, Edge or Safari; their speech recognition may send the audio to
+  Google, Microsoft or Apple). Claude Code's own voice would listen to the microphone of this computer.
 - Links open in that browser. An address like `localhost` only exists on this computer.
 - What opens something here is hidden: the Finder and editor buttons, and the app's own update.
 - The browser keeps ⌘T, ⌘N and ⌘W. Use ⌥⌘T (hire) and ⌥⌘N (new window), or Alt+Shift+T and

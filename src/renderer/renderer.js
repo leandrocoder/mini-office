@@ -843,6 +843,7 @@ function ensureTerminal(agent) {
     if ((ev.metaKey || ev.ctrlKey) && ev.shiftKey && ev.code === 'KeyN') return false; // new window (menu)
     if (clearShortcut(ev)) return false; // nova conversa
     if (remoteClipboardKey(agent, ev)) return false;
+    if (window.RemoteDesktop?.voiceKey(agent, ev)) return false; // holding Space talks
     // Shift+Enter = nova linha no Claude Code (envia ESC + CR).
     if (ev.key === 'Enter' && ev.shiftKey && !ev.metaKey && !ev.ctrlKey) {
       if (ev.type === 'keydown' && agent.running) window.api.write(id, '\x1b\r');
