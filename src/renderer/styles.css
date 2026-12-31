@@ -4289,6 +4289,31 @@ canvas.confetti {
   font-size: 12px;
 }
 
+.store-settings {
+  margin-top: 16px;
+  padding: 12px 14px;
+  max-width: 820px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.store-settings-body {
+  margin-top: 10px;
+}
+
+.store-settings .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.store-settings .hint {
+  margin: 6px 0 0;
+}
+
+.store-settings h3,
 .store-places h3 {
   width: 100%;
   margin: 0;

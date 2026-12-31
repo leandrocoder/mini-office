@@ -886,6 +886,23 @@ const ExtensionHost = (() => {
         // Where the buttons are now: 'activity' (the bar on the left) or 'top'.
         bar: () => barOf(id),
       },
+      // Its settings, on its details page in the Extensions screen: set({ render(body) }). They show
+      // while it is on, whatever its places and projects are. rerender() when what they show changes.
+      settings: {
+        set: (settings) => {
+          entry.settings = settings;
+          paintSettings();
+          return own(() => {
+            if (entry.settings !== settings) return;
+            entry.settings = null;
+            paintSettings();
+          });
+        },
+        rerender: () => {
+          const body = document.querySelector(`.store-settings-body[data-ext="${id}"]`);
+          if (body) renderSettings(id, body);
+        },
+      },
       // Its own side bar, shown in the app's side bar (with scroll) while its screen is open.
       // Comes with the screen, so it follows the "side bar" place.
       side: {
@@ -1201,6 +1218,17 @@ const ExtensionHost = (() => {
     }
   }
 
+  // Fills a box of the details page with the extension's own settings (ext.settings.set).
+  function renderSettings(id, body) {
+    body.replaceChildren();
+    try {
+      live.get(id)?.settings?.render(body);
+    } catch (err) {
+      console.warn(`[ext:${id}] settings`, err);
+      body.append(Object.assign(document.createElement('p'), { className: 'hint', textContent: String(err?.message || err) }));
+    }
+  }
+
   // A built-in screen (the extension details). hidden: no icon on the bar, it opens from the
   // side bar instead.
   function addView(id, def) {
@@ -1264,6 +1292,8 @@ const ExtensionHost = (() => {
     errorText,
     // Places the extension's window part registered in (known once it ran).
     placesOf: (id) => PLACES.filter((place) => live.get(id)?.contribs.some((c) => c.place === place)),
+    hasSettings: (id) => !!live.get(id)?.settings,
+    renderSettings,
     windowError: (id) => live.get(id)?.error || null,
     markReloading: (id) => reloading.add(id),
   };

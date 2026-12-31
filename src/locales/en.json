@@ -598,6 +598,7 @@
   "extensions.error.notFromRepo": "This extension was not installed from a repo.",
   "extensions.error.failed": "The extension failed to start: {detail}",
   "extensions.error.windowFailed": "The window part failed to load.",
+  "extensions.settings": "Settings",
   "extensions.showIn": "Show in:",
   "extensions.place.palette": "Command palette (⌘P)",
   "extensions.place.agentBar": "Agent page, next to the name",

@@ -345,6 +345,16 @@ const ExtensionStore = (() => {
     const problem = ext.error || ExtensionHost.windowError(ext.id);
     if (problem) box.append(el('pre', 'store-error', problem));
 
+    // The extension's own settings come before the app's options about it.
+    if (ext.active && ExtensionHost.hasSettings(ext.id)) {
+      const settings = el('section', 'store-settings');
+      const body = el('div', 'store-settings-body');
+      body.dataset.ext = ext.id;
+      ExtensionHost.renderSettings(ext.id, body);
+      settings.append(el('h3', '', t('extensions.settings')), body);
+      box.append(settings);
+    }
+
     // Where it shows up: one checkbox per place it registered in.
     const used = ExtensionHost.placesOf(ext.id);
     if (ext.active && used.length) {

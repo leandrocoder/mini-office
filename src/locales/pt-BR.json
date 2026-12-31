@@ -598,6 +598,7 @@
   "extensions.error.notFromRepo": "Esta extensão não foi instalada de um repositório.",
   "extensions.error.failed": "A extensão falhou ao iniciar: {detail}",
   "extensions.error.windowFailed": "A parte da janela falhou ao carregar.",
+  "extensions.settings": "Configurações",
   "extensions.showIn": "Mostrar em:",
   "extensions.place.palette": "Paleta de comandos (⌘P)",
   "extensions.place.agentBar": "Página do agente, ao lado do nome",

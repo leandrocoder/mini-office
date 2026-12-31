@@ -4214,6 +4214,14 @@ function runSmoke() {
           const places = document.querySelectorAll('.store-places input').length;
           if (places < 3) return 'places in the store: ' + places;
           if (!document.querySelector('#ext-view .store-readme .store-md h2')) return 'README not shown';
+          // An extension's own settings are on its details, with no button on the bars.
+          if (document.querySelector('.store-settings')) return 'Workflows shows settings it does not have';
+          const stayItem = [...document.querySelectorAll('#side-extensions .store-item')].find((b) => b.textContent.includes('Stay active'));
+          if (!stayItem) return 'side bar does not list Stay active';
+          stayItem.click();
+          await new Promise((r) => setTimeout(r, 500));
+          if (document.querySelectorAll('.store-settings-body[data-ext="stay-active"] input').length !== 1) return 'Stay active settings not shown';
+          if (document.querySelector('.activity-btn[data-ext="stay-active"]')) return 'Stay active still has a button on a bar';
           ExtensionHost.closeView();
           paneBtn('Employees').click();
           if (document.getElementById('sidebar').dataset.pane !== 'agents') return 'side bar did not switch back';

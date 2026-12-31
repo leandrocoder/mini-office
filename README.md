@@ -340,6 +340,7 @@ With **Extensions** selected, the side bar lists the extensions: a search field 
 from a folder (copied to `<data>/extensions/<id>`), open the extensions folder and look for updates.
 Clicking an extension opens its details in the center: icon, author, version, **Update** when there
 is one, **Enable**/**Disable**, **Uninstall**, **Reload** after editing its files, **Show folder**,
+its own **Settings** when it has any (for example, turning Stay active on or off),
 **Show in**, **Icons on**, **Available in**, its README.md, where it came from, folder and status. All of this works with the app
 open.
 
